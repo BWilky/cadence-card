@@ -17,6 +17,18 @@
  *   Auto mode off (or Cadence not running):
  *     A one-line Cadence strip (tap = Cadence sheet) above the zone rows,
  *     which stay open as before.
+ *   Away mode (Cadence 0.9.0+; nothing shows on older versions):
+ *     While an away period runs, a banner says until when and what the
+ *     building is doing (away lights on, someone is here, going back), with
+ *     "End away" (asks first) and, during a visit, "Away lights now". It sits
+ *     in the Cadence panel, and under the top row while the zone rows show.
+ *     An "Away" button (beside the template button; in the strip while auto
+ *     mode is off; with `actions` a tile while the row stays within five
+ *     columns, else a line under it) opens a sheet: where it stands,
+ *     the away times queued (removing one asks first) and "Add away time":
+ *     start today or on a date, end after 1 day to 2 weeks or on a date.
+ *     Whole days in Home Assistant's time zone. A queued away time shows as
+ *     one line in the same place as the banner.
  *
  * Config:
  *   type: custom:station-cadence-view
@@ -66,6 +78,7 @@
  * 1.7.0: zones_footer: a stamped status line (no card) under the open zone list. The bottom fade is gone.
  * 1.7.1: the footer scrolls with the zone list (its last item); a soft fade at the top of the list
  *        shows once it is scrolled, so a half-hidden zone row does not look chopped.
+ * 1.8.0: Away mode: banner, start / schedule / end, queue (Cadence 0.9.0+).
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -81,7 +94,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.7.1";
+  const VERSION = "1.8.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -138,6 +151,20 @@
       return { date: d.toISOString().slice(0, 10), min: d.getHours() * 60 + d.getMinutes() };
     }
   };
+  /* whole days ("YYYY-MM-DD", as away periods are): noon UTC stands for the day, so no zone can move it */
+  const dayMs = (ymd) => {
+    const m = String(ymd || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], 12) : NaN;
+  };
+  const addDays = (ymd, n) => { const t = dayMs(ymd); return isNaN(t) ? "" : new Date(t + n * 86400000).toISOString().slice(0, 10); };
+  const daysApart = (a, b) => Math.round((dayMs(b) - dayMs(a)) / 86400000);
+  /* "Sat, Dec 27"; wd "long": "Saturday, Dec 27"; wd false: "Dec 27" */
+  const fmtDay = (hass, ymd, wd = "short") => {
+    const t = dayMs(ymd);
+    if (isNaN(t)) return "";
+    try { return new Date(t).toLocaleDateString(hass?.locale?.language || [], { ...(wd ? { weekday: wd } : {}), month: "short", day: "numeric", timeZone: "UTC" }); }
+    catch (e) { return String(ymd).slice(0, 10); }
+  };
   const dur = (min) => {
     if (min == null || min < 0) return "";
     if (min < 60) return `${min} min`;
@@ -165,6 +192,8 @@
       templates: Array.isArray(a.templates) ? a.templates : null, template_id: a.template_id ?? null,
       template_kind: a.template_kind || null, template_reason: a.template_reason || null,
       day_detached: !!a.day_detached, last_command: a.last_command || null,
+      // Cadence 0.9.0+: Away mode (absent on older versions: then there is no Away UI anywhere)
+      away: a.away && typeof a.away === "object" ? a.away : undefined,
     };
   }
   const stateOf = (m) => (!m || !m.auto_active ? "off" : m.hold?.active ? "hold" : !m.chapter ? "idle" : "auto");
@@ -241,6 +270,42 @@
     return m.next ? `Resumes when ${m.next.name} starts${m.next.at && !m.next.pending ? ` · ${fmtT(hass, m.next.at)}` : ""}` : "Resumes at the next chapter";
   }
   const nextShort = (hass, m) => (m.next ? `next ${m.next.name}${m.next.at && !m.next.pending ? ` ${fmtT(hass, m.next.at)}` : ""}` : "");
+
+  /* ---------- Away mode: the same words wherever it shows ---------- */
+  const AWAY_ICON = "mdi:home-export-outline";
+  const AWAY_STATE_ICON = { away: AWAY_ICON, visit: "mdi:walk", returning: "mdi:transition" };
+  const awayOf = (m) => (m && m.away && typeof m.away === "object" ? m.away : null);
+  const awayPeriods = (a) => (Array.isArray(a?.periods) ? a.periods.filter((p) => p && p.start && p.end) : []);
+  const awayNext = (a) => awayPeriods(a).find((p) => !p.current) || null;   // soonest first: the next one queued
+  const awayEnd = (a) => a.period?.end || awayPeriods(a).find((p) => p.current)?.end || "";
+  const spanText = (hass, p) => (p.start === p.end ? fmtDay(hass, p.start) : `${fmtDay(hass, p.start)} to ${fmtDay(hass, p.end)}`);
+  const awayFrom = (hass, p) => (p.start === p.end ? `Away on ${fmtDay(hass, p.start)}` : `Away from ${spanText(hass, p)}`);
+  const awayUntil = (hass, a, wd) => (awayEnd(a) ? `Away until ${fmtDay(hass, awayEnd(a), wd)}` : "Away");
+  function awayLine(hass, a) {
+    if (a.state === "visit") {
+      if (a.sensor_down) return "Sensors unavailable · staying as it is";
+      if (a.sensor_active) return `Someone is here${a.normal_template ? ` · ${a.normal_template}` : ""}`;
+      return `Someone was here${a.back_at ? ` · away lights at ${fmtT(hass, a.back_at)}` : ""}`;
+    }
+    if (a.state === "returning") {
+      const left = a.fade_ends_at ? Math.ceil((Date.parse(a.fade_ends_at) - Date.now()) / 60000) : 0;
+      return `Going back to away lights${left >= 1 ? ` · ${left} min left` : ""}`;
+    }
+    return "Away lights on";
+  }
+  /* under the name of the Away button; short for a tile, where the name "Away" starts the sentence */
+  function awayHint(hass, a, short) {
+    if (a.active) return short ? (awayEnd(a) ? `until ${fmtDay(hass, awayEnd(a), false)}` : "On") : `${awayUntil(hass, a)} · ${awayLine(hass, a)}`;
+    const q = awayNext(a);
+    if (q) return short ? `from ${fmtDay(hass, q.start, false)}` : awayFrom(hass, q);
+    return a.configured ? "Off" : "Not set up";
+  }
+  const endAwayOpts = (a) => ({
+    icon: "mdi:home-import-outline", tone: "var(--cad-away)",
+    title: "End away mode now?",
+    text: `The building goes back to its normal days${a.normal_template ? `: today is ${a.normal_template}` : ""}. Away times still to come stay in the list.`,
+    go: "End away",
+  });
 
   /* Today's chapters as blocks [{r, a, b, cur, past}] */
   function blocksOf(m, nowMin) {
@@ -386,6 +451,8 @@
       --cad-hold: var(--orange-color, #ff9800);
       --cad-off: var(--disabled-color, #8a8a8a);
       --cad-idle: #7d8ea3;
+      --cad-away: #5c6bc0;
+      --cad-away-text: color-mix(in srgb, var(--cad-away) 70%, var(--primary-text-color, #e1e1e1));
       --danger: var(--error-color, #db4437);
       --lamp: var(--amber-color, #ffc107);
       --rail: var(--divider-color, rgba(120,120,120,.25));
@@ -397,6 +464,49 @@
     button:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
     @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
     @keyframes cf-up { from { opacity: 0; transform: translateY(16px) scale(.97); } to { opacity: 1; transform: none; } }
+  `;
+
+  /* The Away banner (in the card and in the Away sheet): until when, what the building is doing,
+     "End away" and, while someone is in, "Away lights now". o: { busy, spin, end(e), now(e), open(e) };
+     with open the text is a button (the card: it opens the Away sheet) */
+  const awayBox = (hass, a, o) => html`
+    <div class="awaybox" role="group" aria-label="Away mode">
+      ${o.open ? html`
+        <button class="ab-main" @click=${o.open} aria-label=${`${awayUntil(hass, a)}. ${awayLine(hass, a)}. Open Away mode`}>
+          <ha-icon .icon=${AWAY_STATE_ICON[a.state] || AWAY_ICON}></ha-icon>
+          <span class="ab-text"><b>${awayUntil(hass, a)}</b><span>${awayLine(hass, a)}</span></span>
+          <ha-icon class="ab-go" icon="mdi:chevron-right"></ha-icon>
+        </button>` : html`
+        <div class="ab-main">
+          <ha-icon .icon=${AWAY_STATE_ICON[a.state] || AWAY_ICON}></ha-icon>
+          <span class="ab-text"><b>${awayUntil(hass, a)}</b><span>${awayLine(hass, a)}</span></span>
+        </div>`}
+      <div class="ab-btns">
+        ${a.state === "visit" ? html`
+          <button class="ab-now" ?disabled=${!!o.busy} @click=${o.now}>
+            ${o.spin === "now" ? html`<span class="spin"></span>` : html`<ha-icon icon="mdi:lightbulb-night-outline"></ha-icon>`}Away lights now
+          </button>` : ""}
+        <button class="ab-end" ?disabled=${!!o.busy} @click=${o.end}>${o.spin === "end" ? html`<span class="spin"></span>` : ""}End away</button>
+      </div>
+    </div>`;
+  const awayBoxCss = css`
+    .awaybox { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 10px 10px 12px; border-radius: 14px; background: var(--soft); }
+    .ab-main { flex: 1 1 170px; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0; border: none; background: none; text-align: left; }
+    button.ab-main { cursor: pointer; border-radius: 8px; }
+    .ab-main > ha-icon { color: var(--cad-away); --mdc-icon-size: 22px; flex-shrink: 0; }
+    .ab-main > .ab-go { color: var(--secondary-text-color); --mdc-icon-size: 18px; margin-left: -6px; }
+    .ab-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 12.5px; line-height: 17px; }
+    .ab-text b { font-size: 13.5px; font-weight: 600; }
+    .ab-text span { color: var(--secondary-text-color); }
+    .ab-btns { display: flex; gap: 6px; margin-left: auto; }
+    .ab-btns button { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; padding: 7px 13px; border: none; border-radius: 999px;
+      font-size: 12.5px; line-height: 17px; white-space: nowrap; cursor: pointer; }
+    .ab-btns ha-icon { --mdc-icon-size: 17px; }
+    .ab-btns .spin { width: 13px; height: 13px; }
+    .ab-end { background: var(--soft2); font-weight: 500; }
+    .ab-now { padding-left: 10px; background: var(--cad-away); color: #fff !important; font-weight: 600; }
+    .ab-btns button:active { filter: brightness(.92); }
+    .ab-btns button:disabled { opacity: .5; }
   `;
 
   /* ================================================================== */
@@ -547,19 +657,26 @@
       const h = this.card._hass;
       const list = m.templates || [];
       const pick = this._pick;
-      const reason = m.template_kind === "custom" ? "chosen for today" : m.template_kind === "rule" ? "set by a rule" : m.template_kind === "default" ? "default" : m.template_kind === "own" ? "today's own chapters" : "";
       const nxt = m.next && !m.next.pending && m.next.at ? `${m.next.name} · ${fmtT(h, m.next.at)}` : m.next ? m.next.name : null;
+      // while Away is on, the picker edits the day's own template: what someone walking in gets
+      const aw = awayOf(m)?.active ? m.away : null;
+      const curId = aw ? aw.normal_template_id ?? null : m.template_id;
+      const kind = aw ? aw.normal_template_kind || null : m.template_kind; // how the day's own template was chosen
+      const reason = kind === "custom" ? "chosen for today" : kind === "rule" ? "set by a rule" : kind === "default" ? "default" : kind === "own" ? "today's own chapters" : "";
       return html`
         <div class="scrim ${this._closing ? "out" : ""}" @click=${() => this._close()}></div>
         <div class="sheet s1 ${pick ? "under" : ""} ${this._closing ? "out" : ""}" role="dialog" aria-label="Today's template">
           <div class="grab"></div>
           <div class="sh-head">
             <div class="sh-title">Today's template</div>
-            <div class="sh-sub">${m.template || (m.day_detached ? "Today's own chapters" : "Nothing runs")}${reason && m.template ? ` · ${reason}` : ""}</div>
+            <div class="sh-sub">${aw
+              ? (aw.normal_template ? `Someone walking in gets ${aw.normal_template}` : "Someone walking in gets no template today")
+              : html`${m.template || (m.day_detached ? "Today's own chapters" : "Nothing runs")}${reason && m.template ? ` · ${reason}` : ""}`}</div>
           </div>
+          ${aw ? html`<div class="warn away"><ha-icon icon=${AWAY_ICON}></ha-icon>Away mode is on. The away lights still return whenever the building is quiet.</div>` : ""}
           <div class="list">
             ${list.map((t) => {
-              const cur = t.id === m.template_id;
+              const cur = t.id === curId;
               return html`
                 <button class="item ${cur ? "cur" : ""}" ?disabled=${cur} @click=${() => this._choose(t)}>
                   <i class="dot" style="--c:${t.color || "var(--soft2)"}"></i>
@@ -568,7 +685,7 @@
                   ${cur ? html`<ha-icon class="check" icon="mdi:check"></ha-icon>` : html`<ha-icon class="go" icon="mdi:chevron-right"></ha-icon>`}
                 </button>`;
             })}
-            ${m.template_kind === "custom" ? html`
+            ${kind === "custom" ? html`
               <button class="item auto" @click=${() => this._choose({ id: "default", name: "Back to automatic", auto: true })}>
                 <ha-icon class="it-ic" icon="mdi:calendar-refresh-outline"></ha-icon>
                 <span class="it-text"><span class="it-name">Back to automatic</span><span class="it-sub">Today's rule or the default template</span></span>
@@ -582,7 +699,9 @@
             <div class="grab"></div>
             <div class="sh-head">
               <div class="sh-title">${pick.auto ? "Back to automatic?" : html`Switch to ${pick.name}?`}</div>
-              <div class="sh-sub">${pick.auto ? "Today goes back to its rule or the default template." : "The current chapter re-applies from this template."}</div>
+              <div class="sh-sub">${pick.auto ? "Today goes back to its rule or the default template."
+                : aw && aw.state !== "visit" ? "It runs while someone is in the building. Away mode stays on."
+                : "The current chapter re-applies from this template."}</div>
             </div>
             ${m.day_detached && !pick.auto ? html`<div class="warn"><ha-icon icon="mdi:alert-outline"></ha-icon>Today has its own chapters. Switching replaces them.</div>` : ""}
             <button class="opt now" ?disabled=${!!this._busy} @click=${() => this._go({ fade_minutes: 0 }, "now")}>
@@ -651,6 +770,7 @@
         .warn, .err { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; line-height: 17px; background: var(--soft); }
         .warn ha-icon, .err ha-icon { --mdc-icon-size: 18px; flex-shrink: 0; }
         .warn ha-icon { color: var(--cad-hold); }
+        .warn.away ha-icon { color: var(--cad-away); }
         .err { color: var(--danger); }
         .opt { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; text-align: left; border-radius: 14px; cursor: pointer;
           border: 1px solid var(--divider-color, rgba(120,120,120,.25)); background: var(--bg); transition: transform .1s, background-color .15s; }
@@ -692,6 +812,250 @@
     }
   }
   if (!customElements.get("station-cadence-templates")) customElements.define("station-cadence-templates", CadenceTemplates);
+
+  /* ================================================================== */
+  /* Away mode (Cadence 0.9.0+): a sheet with where it stands and the    */
+  /* away times queued, then a stacked sheet to add one (start, end,     */
+  /* what will happen). Same chrome and same wait as the template sheet. */
+  /* ================================================================== */
+  const AWAY_LENGTHS = [[1, "1 day"], [2, "2 days"], [3, "3 days"], [7, "1 week"], [14, "2 weeks"]];
+  class CadenceAway extends Base {
+    static get properties() {
+      return { _form: { state: true }, _start: { state: true }, _len: { state: true }, _end: { state: true }, _busy: { state: true }, _err: { state: true }, _msg: { state: true }, _closing: { state: true }, _tick: { state: true } };
+    }
+    constructor() { super(); this._start = ""; this._len = null; this._end = ""; }
+    connectedCallback() {
+      super.connectedCallback();
+      // a prompt on top of the sheet answers Escape itself
+      this._onKey = (e) => { if (e.key === "Escape" && !this._asking) { e.stopPropagation(); this._form ? this._back() : this._close(); } };
+      window.addEventListener("keydown", this._onKey, true);
+      this._iv = setInterval(() => { this._tick = (this._tick || 0) + 1; }, 1000); // follow the sensor while open
+    }
+    disconnectedCallback() {
+      window.removeEventListener("keydown", this._onKey, true);
+      clearInterval(this._iv);
+      clearInterval(this._wait);
+      super.disconnectedCallback();
+    }
+    get m() { return this.card?._model().m || null; }
+    get a() { return awayOf(this.m); }
+    willUpdate() { if (!this.a) this._close(); } // Cadence stopped, or it no longer publishes Away
+    updated() {
+      // stacked look: lift the first sheet so its top peeks out above the second
+      const s1 = this.renderRoot.querySelector(".s1"), s2 = this.renderRoot.querySelector(".s2");
+      if (!s1) return;
+      if (s2 && !this._closing) {
+        const lift = Math.max(0, s2.offsetHeight - s1.offsetHeight) + 14;
+        s1.style.transform = `translateY(${-lift}px) scale(.93)`;
+      } else if (!this._closing) s1.style.transform = "";
+    }
+    _close() {
+      if (this._closing) return;
+      this._closing = true;
+      clearInterval(this._wait);
+      setTimeout(() => this.remove(), 230);
+    }
+    _back() { if (this._busy) return; haptic("selection"); this._form = false; this._err = null; }
+    _openForm() { haptic("selection"); this._err = null; this._msg = null; this._form = true; }
+    async _ask(opts) {
+      this._asking = true;
+      try { return await ask(opts, this.card); } finally { this._asking = false; }
+    }
+    /* the days picked in the form; end is "" until one is chosen */
+    _range() {
+      const today = nowParts(this.card._hass).date;
+      const start = this._start > today ? this._start : today;
+      const end = this._len ? addDays(start, this._len - 1) : this._end || "";
+      return { today, start, end };
+    }
+    /* send an away command and wait for Cadence's answer on last_command. stay: keep the sheet open and show the answer in it */
+    async _go(data, which, stay) {
+      if (this._busy) return;
+      const card = this.card;
+      const lc0 = this.m?.last_command;
+      const before = lc0?.at ? Date.parse(lc0.at) : 0;
+      this._busy = which;
+      this._err = null;
+      this._msg = null;
+      haptic("medium");
+      try {
+        await card._call({ command: "away", ...data });
+      } catch (err) {
+        this._busy = null;
+        this._err = err?.message || "Could not reach Home Assistant";
+        haptic("failure");
+        return;
+      }
+      const t0 = Date.now();
+      clearInterval(this._wait);
+      this._wait = setInterval(() => {
+        const lc = this.m?.last_command;
+        const at = lc?.at ? Date.parse(lc.at) : 0;
+        if (lc && lc.command === "away" && at > before) {
+          clearInterval(this._wait);
+          this._busy = null;
+          if (!lc.ok) { haptic("failure"); this._err = cap(lc.message) || "Cadence refused that"; return; }
+          haptic("success");
+          if (stay) { this._msg = cap(lc.message) || "Done"; this._form = false; this._start = ""; this._len = null; this._end = ""; }
+          else { card._toast(cap(lc.message) || "Done"); this._close(); }
+        } else if (Date.now() - t0 > 6000) {
+          clearInterval(this._wait);
+          this._busy = null;
+          this._err = "Cadence did not answer. Check the Cadence app is running.";
+          haptic("failure");
+        }
+      }, 200);
+    }
+    async _endAway() {
+      const a = this.a;
+      if (this._busy || !a) return;
+      if (await this._ask(endAwayOpts(a))) this._go({ action: "end" }, "end");
+    }
+    async _remove(p) {
+      if (this._busy) return;
+      const yes = await this._ask({
+        icon: "mdi:calendar-remove-outline", title: "Remove this away time?",
+        text: `${spanText(this.card._hass, p)}. The building runs its normal days then.`, go: "Remove",
+      });
+      if (yes) this._go({ action: "remove", period_id: p.id }, `rm:${p.id}`, true);
+    }
+    _add() {
+      const { start, end } = this._range();
+      if (!end || end < start) return;
+      this._go({ action: "add", start, end }, "add", true);
+    }
+    /* a chip that is a native date input: the picked day shows as its label */
+    _date(which, value, min) {
+      const set = (e) => {
+        haptic("selection");
+        const v = e.target.value || "";
+        if (which === "start") this._start = v;
+        else { this._end = v; if (v) this._len = null; }
+      };
+      // phones open their picker on the tap; with a mouse the field needs asking
+      const open = (e) => { if (window.matchMedia("(pointer: fine)").matches) { try { e.target.showPicker?.(); } catch (err) { /* ignore */ } } };
+      return html`
+        <label class="chip date ${value ? "on" : ""}">
+          <ha-icon icon="mdi:calendar-blank-outline"></ha-icon><span>${value ? fmtDay(this.card._hass, value) : "Pick a date"}</span>
+          <input type="date" aria-label=${which === "start" ? "Start date" : "End date"} .value=${value} min=${min} ?disabled=${!!this._busy} @change=${set} @click=${open} />
+        </label>`;
+    }
+    render() {
+      const m = this.m, a = this.a;
+      if (!m || !a) return html``;
+      const h = this.card._hass;
+      const busy = !!this._busy;
+      const periods = awayPeriods(a);
+      const r = this._range();
+      const today = r.start === r.today;
+      const bad = !!r.end && r.end < r.start;
+      const quiet = a.timeout_minutes ? ` for ${a.timeout_minutes} min` : "";
+      const sum = !r.end ? "Pick when it ends."
+        : bad ? "The end is before the start. Pick a later end."
+        : today ? `Away from now until the end of ${r.end === r.today ? "today" : fmtDay(h, r.end, "long")}. Lights change once the building has been quiet${quiet}.`
+        : `Away from the start of ${fmtDay(h, r.start, "long")} until the end of ${fmtDay(h, r.end, "long")}. If someone is in the building then, lights change once it has gone quiet.`;
+      return html`
+        <div class="scrim ${this._closing ? "out" : ""}" @click=${() => this._close()}></div>
+        <div class="sheet s1 ${this._form ? "under" : ""} ${this._closing ? "out" : ""}" role="dialog" aria-label="Away mode">
+          <div class="grab"></div>
+          <div class="sh-head">
+            <div class="sh-title">Away mode</div>
+            <div class="sh-sub">${a.configured ? `${a.active ? "On" : "Off"} · the ${a.template || "Away"} template runs while the building is empty` : "Not set up yet"}</div>
+          </div>
+          <div class="list">
+            ${a.active ? awayBox(h, a, { busy, spin: this._busy, end: () => this._endAway(), now: () => this._go({ action: "now" }, "now") }) : ""}
+            ${!a.configured ? html`
+              <div class="warn"><ha-icon icon="mdi:cog-outline"></ha-icon><span>Away mode is not set up yet${a.problem ? `: ${a.problem}` : ""}. Set it up in the Cadence app under Settings → Away mode.</span></div>` : ""}
+            ${periods.length ? html`<div class="sec">Away times</div>` : ""}
+            ${periods.map((p) => {
+              const n = daysApart(p.start, p.end) + 1, wait = daysApart(r.today, p.start);
+              const sub = [p.current ? "" : wait === 1 ? "Starts tomorrow" : wait > 1 ? `Starts in ${wait} days` : "", `${n} day${n === 1 ? "" : "s"}`, p.note].filter(Boolean).join(" · ");
+              return html`
+                <div class="item per ${p.current ? "cur" : ""}">
+                  <ha-icon class="it-ic" icon=${p.current ? AWAY_ICON : "mdi:calendar-clock-outline"}></ha-icon>
+                  <span class="it-text"><span class="it-name">${spanText(h, p)}</span><span class="it-sub">${sub}</span></span>
+                  ${p.current ? html`<span class="tag">Now</span>` : html`
+                    <button class="rm" ?disabled=${busy} aria-label=${`Remove the away time ${spanText(h, p)}`} @click=${() => this._remove(p)}>
+                      ${this._busy === `rm:${p.id}` ? html`<span class="spin"></span>` : html`<ha-icon icon="mdi:close"></ha-icon>`}
+                    </button>`}
+                </div>`;
+            })}
+            ${a.configured ? html`
+              <button class="item auto" ?disabled=${busy} @click=${() => this._openForm()}>
+                <ha-icon class="it-ic" icon="mdi:calendar-plus-outline"></ha-icon>
+                <span class="it-text"><span class="it-name">Add away time</span><span class="it-sub">Start today or on a date, for whole days</span></span>
+                <ha-icon class="go" icon="mdi:chevron-right"></ha-icon>
+              </button>` : ""}
+          </div>
+          ${this._msg ? html`<div class="warn ok" role="status"><ha-icon icon="mdi:check-circle-outline"></ha-icon><span>${this._msg}</span></div>` : ""}
+          ${this._err && !this._form ? html`<div class="err" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._err}</span></div>` : ""}
+        </div>
+        ${this._form ? html`
+          <div class="scrim2 ${this._closing ? "out" : ""}" @click=${() => this._back()}></div>
+          <div class="sheet s2 ${this._closing ? "out" : ""}" role="dialog" aria-label="Add away time">
+            <div class="grab"></div>
+            <div class="sh-head">
+              <div class="sh-title">Add away time</div>
+              <div class="sh-sub">Whole days. The away lights run while the building is empty.</div>
+            </div>
+            <div class="field">
+              <span class="f-label">Starts</span>
+              <span class="chips">
+                <button class="chip ${today ? "on" : ""}" aria-pressed=${today ? "true" : "false"} ?disabled=${busy}
+                  @click=${() => { haptic("selection"); this._start = ""; }}>Today</button>
+                ${this._date("start", today ? "" : r.start, r.today)}
+              </span>
+            </div>
+            <div class="field">
+              <span class="f-label">Ends</span>
+              <span class="chips">
+                ${AWAY_LENGTHS.map(([n, label]) => html`<button class="chip ${this._len === n ? "on" : ""}" aria-pressed=${this._len === n ? "true" : "false"} ?disabled=${busy}
+                  @click=${() => { haptic("selection"); this._len = n; this._end = ""; }}>${label}</button>`)}
+                ${this._date("end", this._len ? "" : this._end, r.start)}
+              </span>
+            </div>
+            <div class="sum ${!r.end ? "todo" : bad ? "bad" : ""}" role="status"><ha-icon icon=${bad ? "mdi:alert-outline" : AWAY_ICON}></ha-icon><span>${sum}</span></div>
+            ${this._err ? html`<div class="err" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._err}</span></div>` : ""}
+            <button class="opt now" ?disabled=${busy || !r.end || bad} @click=${() => this._add()}>
+              <ha-icon class="o-ic" icon=${today ? AWAY_ICON : "mdi:calendar-check-outline"}></ha-icon>
+              <span class="o-text"><b>${today ? "Start away" : "Schedule"}</b></span>
+              ${this._busy === "add" ? html`<span class="spin"></span>` : ""}
+            </button>
+            <button class="cancel" ?disabled=${busy} @click=${() => this._back()}>Back</button>
+          </div>` : ""}`;
+    }
+    static get styles() {
+      // the template sheet's chrome (sheets, items, chips, options), plus what Away adds
+      return [...CadenceTemplates.styles, awayBoxCss, css`
+        .sec, .f-label { font-size: 12px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--secondary-text-color); }
+        .sec { padding: 6px 4px 0; }
+        .item.per { cursor: default; }
+        .item.per:active:not(:disabled) { transform: none; background: var(--bg); }
+        .item.per.cur:active:not(:disabled) { background: var(--soft); }
+        .item.per.cur .it-ic { color: var(--cad-away); }
+        .item:disabled { opacity: .55; }
+        .rm { width: 34px; height: 34px; margin: -6px -4px -6px 0; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--soft2); }
+        .rm ha-icon { --mdc-icon-size: 18px; color: var(--secondary-text-color); }
+        .rm:active:not(:disabled) { background: color-mix(in srgb, var(--danger) 16%, transparent); }
+        .rm:disabled { opacity: .5; }
+        .warn.ok ha-icon { color: var(--cad-auto); }
+        .field { display: flex; flex-direction: column; padding: 2px 4px; }
+        .chip { cursor: pointer; }
+        .chip:disabled { opacity: .55; }
+        .chip.date { position: relative; display: inline-flex; align-items: center; gap: 5px; padding-left: 9px; }
+        .chip.date ha-icon { --mdc-icon-size: 15px; }
+        .chip.date input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: none; opacity: 0; cursor: pointer;
+          -webkit-appearance: none; appearance: none; }
+        .chip.date:focus-within { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
+        .sum { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 18px; background: var(--soft); }
+        .sum ha-icon { --mdc-icon-size: 18px; flex-shrink: 0; color: var(--cad-away); }
+        .sum.todo { color: var(--secondary-text-color); }
+        .sum.todo ha-icon { color: inherit; }
+        .sum.bad ha-icon { color: var(--cad-hold); }
+      `];
+    }
+  }
+  if (!customElements.get("station-cadence-away")) customElements.define("station-cadence-away", CadenceAway);
 
   /* ================================================================== */
   /* The card                                                            */
@@ -743,6 +1107,7 @@
       clearTimeout(this._tt);
       clearTimeout(this._actT);
       this._tplSheet?.remove();
+      this._awaySheet?.remove();
       super.disconnectedCallback();
     }
 
@@ -889,6 +1254,28 @@
       document.body.appendChild(el);
       this._tplSheet = el;
     }
+    _openAway(e) {
+      e?.stopPropagation();
+      if (this._awaySheet?.isConnected) return;
+      haptic("light");
+      const el = document.createElement("station-cadence-away");
+      el.card = this;
+      applyTheme(el, this);
+      document.body.appendChild(el);
+      this._awaySheet = el;
+    }
+    async _awayEnd(e) {
+      e?.stopPropagation();
+      const a = awayOf(this._model().m);
+      if (this._busy || !a) return;
+      if (await ask(endAwayOpts(a), this)) this._send({ command: "away", action: "end" }, "Away ended");
+    }
+    _awayNow(e) {
+      e?.stopPropagation();
+      if (this._busy) return;
+      haptic("medium");
+      this._send({ command: "away", action: "now" }, "Going to the away lights");
+    }
     _onTlScroll() { if (!this._prog) this._userAt = Date.now(); }
 
     /* ---------- render ---------- */
@@ -905,13 +1292,46 @@
       const foot = !!c.zones_footer;
       const dark = !!this._hass.themes?.darkMode;
       const cls = `wrap ${auto ? "is-auto" : "is-off"} ${zopen ? "zopen" : ""} ${zgap ? "zgap" : ""} ${foot ? "has-foot" : ""} ${dark ? "dark" : ""}`;
+      // Away: in the panel while it shows; under the top row while the zones show (auto off included).
+      // Its button is a tile while the tile row has room (5 columns), else a line under the row.
+      const awayTile = tiles && c.actions.length <= 2;
+      const away = this._awayNote(m, tiles && !awayTile);
       return html`
         <div class=${cls} style="--h:${c.height || DEF.height};--gap-panel:${pg};--gap-zones:${zg}">
-          ${tiles ? this._tiles(m, st, zopen, missing) : auto ? this._switch(m, st, zopen) : html`<div class="slot strip-slot">${this._strip(m, st, missing)}</div>`}
-          ${auto ? html`<div class="slot panel-slot" ?inert=${zopen}>${this._panel(m, st)}</div>` : ""}
+          ${tiles ? this._tiles(m, st, zopen, missing, awayTile) : auto ? this._switch(m, st, zopen) : html`<div class="slot strip-slot">${this._strip(m, st, missing)}</div>`}
+          ${away ? html`<div class="slot away-slot" ?inert=${!zopen} aria-hidden=${zopen ? "false" : "true"}><ha-card class="awaycard">${away}</ha-card></div>` : ""}
+          ${auto ? html`<div class="slot panel-slot" ?inert=${zopen}>${this._panel(m, st, awayTile)}</div>` : ""}
           <div class="slot zones" ?inert=${!zopen} aria-hidden=${zopen ? "false" : "true"} @scroll=${(e) => this._onZScroll(e)}><div class="ztop" aria-hidden="true"></div>${this._zonesEl || ""}${foot ? this._foot() : ""}</div>
           ${this._toastMsg ? html`<div class="toast" role="status">${this._toastMsg}</div>` : ""}
         </div>`;
+    }
+
+    /* Away where the card shows it: the banner while a period runs, one line while one is queued, else nothing;
+       with entry (no other Away button in sight) the line stays: "Away mode · Off". All of them open the Away sheet. */
+    _awayNote(m, entry) {
+      const a = awayOf(m);
+      if (!a) return "";
+      const open = (e) => this._openAway(e);
+      if (a.active) return awayBox(this._hass, a, { busy: this._busy, end: (e) => this._awayEnd(e), now: (e) => this._awayNow(e), open });
+      const q = awayNext(a);
+      if (!q && !entry) return "";
+      const txt = q ? awayFrom(this._hass, q) : "Away mode";
+      const tail = q ? "" : awayHint(this._hass, a);
+      return html`
+        <button class="awayq ${q ? "" : "idle"}" @click=${open} aria-label=${`${txt}${tail ? `: ${tail}` : ""}. Open Away mode`}>
+          <ha-icon icon=${AWAY_ICON}></ha-icon><span>${txt}</span>${tail ? html`<i>${tail}</i>` : ""}<ha-icon class="aq-go" icon="mdi:chevron-right"></ha-icon>
+        </button>`;
+    }
+    /* the Away button as a pill: beside the template button, and in the strip while auto mode is off */
+    _awayPill(m, cls) {
+      const a = awayOf(m);
+      if (!a) return "";
+      const on = a.active || !!awayNext(a);
+      return html`
+        <button class="${cls} ${on ? "on" : ""}" aria-label=${`Away mode: ${awayHint(this._hass, a)}. Open`}
+          @click=${(e) => this._openAway(e)} @keydown=${(e) => e.stopPropagation()}>
+          <ha-icon icon=${AWAY_ICON}></ha-icon><span>Away</span>
+        </button>`;
     }
 
     /* one-line strip above the zones while auto mode is off (or Cadence is missing) */
@@ -936,12 +1356,14 @@
             <span class="s-name">${primary}</span>
             <span class="s-sub">${secondary}</span>
           </div>
+          ${this._awayPill(m, "awaybtn")}
           <ha-icon class="s-go" icon="mdi:chevron-right"></ha-icon>
         </ha-card>`;
     }
 
-    _panel(m, st) {
+    _panel(m, st, awayTile) {
       const h = this._hass;
+      const aw = awayOf(m)?.active;
       const now = nowParts(h);
       const nowMin = now.date === m.date ? now.min : null;
       const blocks = blocksOf(m, nowMin);
@@ -954,7 +1376,7 @@
             <div class="h-top">
               <div class="h-icon ${st}"><ha-icon .icon=${STATE_ICON[st]}></ha-icon></div>
               <div class="h-text">
-                <span class="h-kicker">${st === "hold" ? "Auto mode · holding" : "Auto mode"}${m.dry_run ? html` <span class="dry" title="Cadence logs what it would do and leaves the building alone">Dry run</span>` : ""}</span>
+                <span class="h-kicker">${st === "hold" ? "Auto mode · holding" : aw ? "Auto mode · away" : "Auto mode"}${m.dry_run ? html` <span class="dry" title="Cadence logs what it would do and leaves the building alone">Dry run</span>` : ""}</span>
                 <span class="h-line">
                   <span class="h-name">${m.chapter ? m.chapter.name : "Nothing scheduled now"}</span>
                   ${m.variant && m.chapter ? html`<span class="h-var"><i class="dot" style="--c:${m.chapter.color || cur?.r.color || "var(--sc)"}"></i>${m.variant.label}</span>` : ""}
@@ -976,6 +1398,7 @@
                 <div class="hb-text"><b>Changed by hand</b><span>${holdText(h, m)}</span></div>
                 <button class="resume" ?disabled=${this._busy} @click=${(e) => this._resume(e)}><ha-icon icon="mdi:play"></ha-icon>Resume</button>
               </div>` : ""}
+            ${this._awayNote(m)}
           </div>
           <div class="tl-head">
             <div class="tl-left">
@@ -984,6 +1407,7 @@
                 <button class="tpl" @click=${(e) => this._openTemplates(e)} aria-label=${`Today's template: ${m.template || "none"}. Change template`}>
                   <ha-icon icon="mdi:calendar-sync-outline"></ha-icon><span class="tpl-name">${m.template || "No template"}</span><ha-icon class="tpl-chev" icon="mdi:chevron-down"></ha-icon>
                 </button>` : m.template ? html`<span class="tl-tpl">${m.template}</span>` : ""}
+              ${awayTile ? "" : this._awayPill(m, "tpl awy")}
             </div>
             <button class="skip" @click=${(e) => this._openSheet("today", e)}>Skip ahead<ha-icon icon="mdi:chevron-right"></ha-icon></button>
           </div>
@@ -1136,13 +1560,32 @@
     }
 
     /* one row of equal tiles: Light Zones / Cadence (double wide) and one tile per action */
-    _tiles(m, st, zopen, missing) {
+    _tiles(m, st, zopen, missing, awayTile) {
       const acts = this._config.actions || [];
+      const away = awayTile ? this._awayTile(m) : "";
       return html`
-        <div class="tiles" style="--cols:${2 + acts.length}">
+        <div class="tiles" style="--cols:${2 + acts.length + (away ? 1 : 0)}">
           ${this._zoneTile(m, st, zopen, missing)}
           ${acts.map((a, i) => this._actTile(a, i))}
+          ${away}
         </div>`;
+    }
+    /* the Away button as a tile: "Away" over "until Dec 30", "from Dec 20", "Off" or "Not set up" */
+    _awayTile(m) {
+      const a = awayOf(m);
+      if (!a) return "";
+      const h = this._hass;
+      const on = a.active || !!awayNext(a);
+      const go = (e) => this._openAway(e);
+      return html`
+        <ha-card class="tile awy ${on ? "on" : ""}" role="button" tabindex="0" aria-label=${`Away mode: ${awayHint(h, a)}. Open`}
+          @click=${go} @keydown=${(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(e); } }}>
+          <div class="face">
+            <div class="t-icon"><ha-icon icon=${AWAY_ICON}></ha-icon></div>
+            <span class="t-name">Away</span>
+            <span class="t-sub">${awayHint(h, a, true)}</span>
+          </div>
+        </ha-card>`;
     }
 
     /* names what is hidden: Light Zones while Cadence shows, Cadence while the zones show */
@@ -1156,8 +1599,10 @@
       if (!m) { cName = "Cadence"; cSub = missing ? "Status sensor not found" : "Not running"; }
       else if (st === "off") { cName = "Cadence · Auto off"; cSub = reasonText(h, m); }
       else {
+        const aw = awayOf(m)?.active ? m.away : null;
         cName = m.chapter ? `${m.chapter.name}${m.variant ? ` · ${m.variant.label}` : ""}` : "Cadence";
         cSub = st === "hold" ? "Holding · changed by hand"
+          : aw ? awayUntil(h, aw, false)
           : st === "idle" ? "Auto · nothing scheduled"
           : m.next?.at && !m.next.pending ? `Auto · until ${fmtT(h, m.next.at)}` : `Auto · ${reasonText(h, m)}`;
       }
@@ -1213,7 +1658,9 @@
       const zTitle = this._config.zones_title || DEF.zonesTitle;
       const zSub = ids.length ? (lit ? `${lit} of ${ids.length} zones lit${lights ? ` · ${lights} lights` : ""}` : "All zones off") : "Tap to show";
       const cPrimary = m.chapter ? `${m.chapter.name}${m.variant ? ` · ${m.variant.label}` : ""}` : "Cadence";
-      const cSub = st === "hold" ? "Holding · changed by hand" : st === "idle" ? "Auto · nothing scheduled now" : `Auto · ${nextShort(h, m) || reasonText(h, m)}`;
+      const aw = awayOf(m)?.active ? m.away : null;
+      const cSub = st === "hold" ? "Holding · changed by hand" : aw ? `${awayUntil(h, aw)} · ${awayLine(h, aw)}`
+        : st === "idle" ? "Auto · nothing scheduled now" : `Auto · ${nextShort(h, m) || reasonText(h, m)}`;
       const flip = () => this._setZones(!zopen);
       return html`
         <ha-card class="switch" role="button" tabindex="0" style="--sc:${STATE_COLOR[st]}"
@@ -1233,7 +1680,7 @@
     }
 
     static get styles() {
-      return [hostVars, css`
+      return [hostVars, awayBoxCss, css`
         :host { display: block; }
         .wrap { position: relative; display: flex; flex-direction: column; gap: 8px; height: var(--h); min-height: 320px; }
         .slot { min-height: 0; }
@@ -1249,6 +1696,13 @@
         .strip-slot { max-height: 0; opacity: 0; overflow: hidden; margin-bottom: -8px; flex-shrink: 0;
           transition: max-height .32s cubic-bezier(.3,.9,.3,1), opacity .25s, margin .32s; }
         .zopen .strip-slot { max-height: 90px; opacity: 1; margin-bottom: 0; }
+        /* Away under the top row: only while the zones show (the panel carries it otherwise) */
+        .away-slot { max-height: 0; opacity: 0; overflow: hidden; margin-bottom: -8px; flex-shrink: 0;
+          transition: max-height .32s cubic-bezier(.3,.9,.3,1), opacity .25s, margin .32s; }
+        .zopen .away-slot { max-height: 180px; opacity: 1; margin-bottom: 0; }
+        .is-off .away-slot { transition: none; }
+        .awaycard { padding: 4px; }
+        .awaycard .awaybox, .awaycard .awayq { background: none; }
         /* auto mode: the switch card on top, then whichever body is open */
         .is-auto > .switch { order: 0; }
         .is-auto > .zones { order: 1; }
@@ -1274,7 +1728,7 @@
         .zf > span { overflow: hidden; text-overflow: ellipsis; }
         .zf ha-icon { --mdc-icon-size: 15px; flex-shrink: 0; filter: drop-shadow(0 1px 0 rgba(255,255,255,.9)); }
         .dark .zf ha-icon { filter: drop-shadow(0 -1px 0 rgba(0,0,0,.75)); }
-        @media (prefers-reduced-motion: reduce) { .panel-slot, .zones, .strip-slot { transition: none; } }
+        @media (prefers-reduced-motion: reduce) { .panel-slot, .zones, .strip-slot, .away-slot { transition: none; } }
 
         ha-card { -webkit-tap-highlight-color: transparent; }
 
@@ -1303,6 +1757,12 @@
         .s-sub { font-size: 12.5px; line-height: 17px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .s-sub.on { color: color-mix(in srgb, var(--lamp) 50%, var(--primary-text-color)); }
         .s-go { color: var(--secondary-text-color); --mdc-icon-size: 22px; }
+        .awaybtn { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; padding: 7px 12px 7px 9px; border: none; border-radius: 999px;
+          background: var(--soft2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: transform .1s; }
+        .awaybtn ha-icon { --mdc-icon-size: 17px; color: var(--secondary-text-color); }
+        .awaybtn:active { transform: scale(.95); }
+        .awaybtn.on, .tpl.awy.on { color: var(--cad-away-text); background: color-mix(in srgb, var(--cad-away) 14%, transparent); }
+        .awaybtn.on ha-icon, .tpl.awy.on ha-icon { color: var(--cad-away); }
         .z-icon { background: rgba(150,150,150,.1); color: var(--secondary-text-color); transition: background-color .3s, color .3s; }
         .z-icon.on { background: rgba(255,152,0,.18); color: #ff9800; }
         .z-chev { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--soft2);
@@ -1336,6 +1796,10 @@
         .t-sub { max-width: 100%; margin-top: -5px; font-size: 11px; line-height: 14px; color: var(--secondary-text-color);
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .t-sub.on { color: color-mix(in srgb, var(--lamp) 50%, var(--primary-text-color)); }
+        .tile.awy { --tc: var(--secondary-text-color); }
+        .tile.awy .t-icon { background: rgba(150,150,150,.1); }
+        .tile.awy.on { --tc: var(--cad-away); }
+        .tile.awy.on .t-icon { background: color-mix(in srgb, var(--tc) 18%, transparent); }
         .tile.run .t-icon::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--tc);
           border-right-color: transparent; border-bottom-color: transparent; animation: t-rot .9s linear infinite; }
         @keyframes t-rot { to { transform: rotate(360deg); } }
@@ -1380,6 +1844,14 @@
           background: var(--cad-hold); color: #fff !important; font-size: 12.5px; font-weight: 600; cursor: pointer; }
         .resume ha-icon { --mdc-icon-size: 17px; }
         .resume:active { filter: brightness(.92); }
+        /* a queued away time: one line that opens the Away sheet */
+        .awayq { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 6px 8px 12px; border: none; border-radius: 12px; background: var(--soft);
+          font-size: 12.5px; line-height: 18px; text-align: left; cursor: pointer; }
+        .awayq > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .awayq ha-icon { --mdc-icon-size: 18px; flex-shrink: 0; color: var(--cad-away); }
+        .awayq .aq-go, .awayq.idle ha-icon { color: var(--secondary-text-color); }
+        .awayq i { flex-shrink: 0; font-style: normal; color: var(--secondary-text-color); }
+        .awayq:active { filter: brightness(.94); }
 
         .tl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 6px 14px;
           border-top: 1px solid var(--divider-color, rgba(120,120,120,.2)); }
@@ -1393,6 +1865,9 @@
         .tpl ha-icon { --mdc-icon-size: 15px; flex-shrink: 0; color: var(--secondary-text-color); }
         .tpl .tpl-chev { --mdc-icon-size: 16px; }
         .tpl-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        /* gives way to the template name: when both do not fit, its label wraps out of sight and the icon stays */
+        .tpl.awy { flex: 0 1000 auto; min-width: 29px; height: 26px; padding: 4px 6px; flex-wrap: wrap; justify-content: center; align-content: flex-start; row-gap: 8px; overflow: hidden; }
+        .tpl.awy.on { border-color: transparent; }
         .skip { display: inline-flex; align-items: center; gap: 0; flex-shrink: 0; padding: 6px 4px 6px 10px; border: none; border-radius: 999px; background: transparent;
           font-size: 12.5px; font-weight: 500; color: var(--secondary-text-color); cursor: pointer; }
         .skip ha-icon { --mdc-icon-size: 18px; }

@@ -1,0 +1,362 @@
+<!doctype html>
+<!--
+  Runs station-cadence-view outside Home Assistant, against a mock `hass` that plays Cadence.
+
+  Serve the repo folder and open this page (module scripts do not load from file://):
+      python3 -m http.server 8765        (in the repo root)
+      http://localhost:8765/test/harness-view.html?scene=away
+
+  ?scene=  off            no `away` attribute at all (Cadence older than 0.9.0: no Away UI)
+           unconfigured   Away not set up yet
+           idle           set up, no away times
+           queued         two away times queued, none running
+           away           running, on the away lights
+           visit-active   running, someone is in the building
+           visit-quiet    running, someone was in; the away lights come back at a set time
+           visit-down     running, the sensors are unavailable
+           returning      running, fading back to the away lights
+  &auto=off     auto mode turned off for today (strip layout, or the tile row with &tiles)
+  &tiles=3      the tile row (config `actions`) with that many action tiles, 1 to 3, instead of the strip / switch card.
+                Up to 2 the Away button is a tile; with 3 the row is full and it is a line under the row.
+  &dark         dark theme
+  &answer=none  Cadence never answers (the 6 s "did not answer" path)
+  &tz=Area/City time zone of the mock Home Assistant (default: this browser's)
+
+  Lit comes from esm.sh and the icons from api.iconify.design, so the page needs the internet.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>station-cadence-view harness</title>
+<style>
+  :root {
+    --primary-text-color: #212121; --secondary-text-color: #727272; --primary-color: #03a9f4; --accent-color: #ff9800;
+    --card-background-color: #fff; --ha-card-background: #fff; --primary-background-color: #fafafa; --secondary-background-color: #e5e5e5;
+    --divider-color: rgba(0,0,0,.12); --rgb-primary-text-color: 33, 33, 33; --rgb-primary-color: 3, 169, 244; --disabled-color: #bdbdbd;
+    --ha-card-border-radius: 12px; --error-color: #db4437; --success-color: #43a047; --warning-color: #ffa600;
+    --amber-color: #ffc107; --orange-color: #ff9800; --purple-color: #926bc7; --blue-color: #2196f3; --blue-grey-color: #607d8b;
+  }
+  html.dark {
+    --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --card-background-color: #1c1c1c; --ha-card-background: #1c1c1c;
+    --primary-background-color: #111; --secondary-background-color: #202020; --divider-color: rgba(225,225,225,.12);
+    --rgb-primary-text-color: 225, 225, 225; --disabled-color: #6f6f6f;
+  }
+  html, body { margin: 0; background: var(--primary-background-color); color: var(--primary-text-color); font-family: Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  nav { display: flex; flex-wrap: wrap; gap: 4px 6px; padding: 8px; font-size: 12px; }
+  nav a { padding: 3px 9px; border-radius: 999px; text-decoration: none; color: inherit; box-shadow: inset 0 0 0 1px var(--divider-color); }
+  nav a.on { background: var(--primary-text-color); color: var(--primary-background-color); box-shadow: none; }
+  nav span { align-self: center; opacity: .6; }
+  main { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; padding: 0 8px 24px; }
+  home-assistant { display: block; width: 390px; max-width: 100%; }
+  #log { flex: 1 1 320px; min-width: 0; margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--card-background-color);
+    box-shadow: inset 0 0 0 1px var(--divider-color); font: 11.5px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 640px; overflow: auto; }
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<main>
+  <home-assistant id="ha"></home-assistant>
+  <pre id="log">callService / callWS log
+</pre>
+</main>
+
+<script type="module">
+import { LitElement, html, css } from "https://esm.sh/lit@3";
+
+/* ---------- what the card expects from Home Assistant's frontend ---------- */
+// the card takes Lit from the parent class of ha-panel-lovelace: html and css sit on its prototype
+class HaBase extends LitElement {}
+HaBase.prototype.html = html;
+HaBase.prototype.css = css;
+customElements.define("ha-panel-lovelace", class extends HaBase {});
+
+customElements.define("ha-icon", class extends HTMLElement {
+  static get observedAttributes() { return ["icon"]; }
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML = `<style>
+      :host { display: inline-flex; flex-shrink: 0; width: var(--mdc-icon-size, 24px); height: var(--mdc-icon-size, 24px); vertical-align: middle; }
+      i { display: block; width: 100%; height: 100%; background: currentColor; -webkit-mask: var(--u) center / contain no-repeat; mask: var(--u) center / contain no-repeat; }
+    </style><i></i>`;
+  }
+  set icon(v) { this._icon = v; const n = String(v || "").replace(/^mdi:/, ""); this.shadowRoot.querySelector("i").style.setProperty("--u", n ? `url(https://api.iconify.design/mdi/${n}.svg)` : "none"); }
+  get icon() { return this._icon; }
+  attributeChangedCallback(n, o, v) { this.icon = v; }
+});
+customElements.define("ha-card", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML = `<style>
+      :host { display: block; box-sizing: border-box; background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
+        border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color, #e0e0e0); }
+    </style><slot></slot>`;
+  }
+});
+// the zones card: plain rows, enough for the fold, the lit count and the footer
+customElements.define("harness-zones", class extends HTMLElement {
+  setConfig(c) { this._c = c; }
+  set hass(h) { this._h = h; this._draw(); }
+  get hass() { return this._h; }
+  _draw() {
+    if (!this._c || !this._h) return;
+    this.innerHTML = (this._c.cards || []).map((z) => {
+      const n = this._h.states[z.lightcount_entity]?.state, occ = this._h.states[z.motion_entity]?.state === "on";
+      return `<ha-card style="display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:62px;margin-bottom:8px">
+        <b style="flex:1;font-size:15px;font-weight:600">${z.title}</b>
+        <span style="font-size:12.5px;color:var(--secondary-text-color)">${n && n !== "0" ? `${n} on` : "Off"}${occ ? " · occupied" : ""}</span></ha-card>`;
+    }).join("");
+  }
+});
+window.loadCardHelpers = async () => ({
+  createCardElement(cfg) { const el = document.createElement("harness-zones"); el.setConfig(cfg); return el; },
+});
+window.openCadenceSheet = (o) => say(`openCadenceSheet({ tab: "${o?.tab}" })   (the cadence-card sheet is not part of this harness)`);
+
+/* ---------- parameters ---------- */
+const Q = new URLSearchParams(location.search);
+const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active", "visit-quiet", "visit-down", "returning"];
+const scene = SCENES.includes(Q.get("scene")) ? Q.get("scene") : "away";
+const TZ = Q.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;
+const flags = { auto: Q.get("auto") === "off", tiles: Q.has("tiles") ? Math.min(3, Math.max(1, +Q.get("tiles") || 3)) : 0, dark: Q.has("dark") };
+document.documentElement.classList.toggle("dark", flags.dark);
+const link = (over) => { const q = new URLSearchParams(Q); Object.entries(over).forEach(([k, v]) => (v == null ? q.delete(k) : q.set(k, v))); return `?${q}`; };
+document.getElementById("nav").innerHTML =
+  SCENES.map((s) => `<a class="${s === scene ? "on" : ""}" href="${link({ scene: s })}">${s}</a>`).join("") + "<span>·</span>" +
+  `<a class="${flags.auto ? "on" : ""}" href="${link({ auto: flags.auto ? null : "off" })}">auto off</a>` +
+  `<a class="${flags.tiles === 2 ? "on" : ""}" href="${link({ tiles: flags.tiles === 2 ? null : "2" })}">2 tiles</a>` +
+  `<a class="${flags.tiles === 3 ? "on" : ""}" href="${link({ tiles: flags.tiles === 3 ? null : "3" })}">3 tiles</a>` +
+  `<a class="${flags.dark ? "on" : ""}" href="${link({ dark: flags.dark ? null : "1" })}">dark</a>` +
+  `<a class="${Q.get("answer") === "none" ? "on" : ""}" href="${link({ answer: Q.get("answer") === "none" ? null : "none" })}">no answer</a>`;
+const logEl = document.getElementById("log");
+const say = (s) => { logEl.textContent += `${new Date().toLocaleTimeString()}  ${s}\n`; logEl.scrollTop = logEl.scrollHeight; };
+
+/* ---------- time in the mock Home Assistant's zone ---------- */
+const pad = (n) => String(n).padStart(2, "0");
+const offsetMin = (ms) => { // minutes east of UTC in TZ at that instant
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return Math.round((Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000) / 60000);
+};
+const isoAt = (ms) => { // "2026-12-14T16:45:00-05:00": wall time in TZ with its offset, as Cadence writes it
+  const off = offsetMin(ms), a = Math.abs(off);
+  return `${new Date(ms + off * 60000).toISOString().slice(0, 19)}${off < 0 ? "-" : "+"}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;
+};
+const wall = (ymd, hhmm) => { // the instant of a wall-clock time on a day in TZ
+  const [y, mo, d] = ymd.split("-").map(Number), [h, mi] = hhmm.split(":").map(Number);
+  const guess = Date.UTC(y, mo - 1, d, h, mi);
+  return isoAt(guess - offsetMin(guess) * 60000);
+};
+const todayStr = () => isoAt(Date.now()).slice(0, 10);
+const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+const dayLabel = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }); // "Dec 30", as the engine says it
+const inMin = (n) => isoAt(Date.now() + n * 60000);
+
+/* ---------- mock Cadence ---------- */
+const TEMPLATES = [
+  { id: "away", name: "Away", color: "#5c6bc0", description: "A few lamps in the evening, off by day", default: false },
+  { id: "event_evening", name: "Event Evening", color: "#8e7cc3", description: "Warm scenes, music from 5 PM", default: false },
+  { id: "open_day", name: "Open Day", color: "#f2b24a", description: "Doors open, full lighting", default: true },
+  { id: "vacant_day", name: "Vacant Day (Off Season)", color: "#6fa8dc", description: "Nobody booked: low lights", default: false },
+];
+const CHAPTERS = {
+  away: [["00:00", "Night lights", "clock"], ["07:00", "Lights off", "clock"], ["16:45", "Evening lamps", "sun"], ["23:00", "Night lights", "clock"]],
+  open_day: [["00:00", "Night", "clock"], ["06:30", "Morning", "clock"], ["09:00", "Open", "clock"], ["17:10", "Evening", "sun"], ["22:00", "Closing", "clock"]],
+  vacant_day: [["00:00", "Night", "clock"], ["07:30", "Vacant day", "clock"], ["17:10", "Vacant evening", "sun"], ["21:00", "Night", "clock"]],
+  event_evening: [["00:00", "Night", "clock"], ["08:00", "Setup", "clock"], ["17:00", "Doors", "clock"], ["19:00", "Dinner", "clock"], ["23:30", "Night", "clock"]],
+};
+const COLORS = ["#7d8ea3", "#f2b24a", "#93c47d", "#e06666", "#8e7cc3"];
+const today0 = todayStr();
+const S = {
+  hasAway: scene !== "off",
+  configured: !["off", "unconfigured"].includes(scene),
+  periods: [],                 // [{id, start, end, note}]
+  state: "away",               // away | visit | returning, while a period runs
+  sensor_active: false, sensor_down: false, back_at: null, fade_ends_at: null, cause: null,
+  since: inMin(-95),
+  normalId: "vacant_day", normalKind: "rule",
+  auto_override: flags.auto ? "off" : "none",
+  last_command: null,
+};
+if (scene === "queued") S.periods = [{ id: "p1q", start: addDays(today0, 6), end: addDays(today0, 21), note: "" }, { id: "p2q", start: addDays(today0, 40), end: addDays(today0, 42), note: "Long weekend" }];
+if (["away", "visit-active", "visit-quiet", "visit-down", "returning"].includes(scene)) {
+  S.periods = [{ id: "p0run", start: addDays(today0, -1), end: addDays(today0, 13), note: "" }, { id: "p2q", start: addDays(today0, 40), end: addDays(today0, 42), note: "Long weekend" }];
+}
+if (scene.startsWith("visit")) { S.state = "visit"; S.cause = "Lobby Occupancy"; S.since = inMin(-22); }
+if (scene === "visit-active") S.sensor_active = true;
+if (scene === "visit-quiet") S.back_at = inMin(37);
+if (scene === "visit-down") S.sensor_down = true;
+if (scene === "returning") { S.state = "returning"; S.fade_ends_at = inMin(7); S.since = inMin(-3); }
+
+function timeline(tid, today) {
+  return (CHAPTERS[tid] || []).map(([t, name, kind], i) => ({
+    id: `${tid}_${i}`, name, color: COLORS[i % COLORS.length], kind, start: wall(today, t), nominal: wall(today, t), pending: false, enabled: true,
+    fade: kind === "sun" ? 20 : 2, held_by: null, forced: null,
+    variants: kind === "sun" ? [{ key: "clear", label: "Clear" }, { key: "cloudy", label: "Cloudy" }] : [],
+    music: [],
+  }));
+}
+function attributes() {
+  const today = todayStr(), now = Date.now();
+  const periods = [...S.periods].sort((x, y) => (x.start + x.end).localeCompare(y.start + y.end)).filter((p) => p.end >= today);
+  const cur = S.configured ? periods.find((p) => p.start <= today && today <= p.end) : null;
+  const onAwayLights = !!cur && S.state !== "visit";
+  const normal = TEMPLATES.find((t) => t.id === S.normalId) || null;
+  const running = onAwayLights ? TEMPLATES[0] : normal;
+  const tl = running ? timeline(running.id, today) : [];
+  const idx = tl.reduce((best, r, i) => (Date.parse(r.start) <= now ? i : best), -1);
+  const ch = tl[idx] || null, nx = tl[idx + 1] || null;
+  const autoOn = S.auto_override !== "off";
+  let away;
+  if (S.hasAway) {
+    away = {
+      configured: S.configured, active: !!cur, state: cur ? S.state : null,
+      periods: periods.map((p) => ({ ...p, current: p === cur })),
+      problem: S.configured ? null : "no Away template is chosen",
+      ...(S.configured ? { template: "Away", template_id: "away", sensor: "Building in use (group)", timeout_minutes: 60, fade_back_minutes: 10 } : {}),
+      ...(cur ? {
+        since: S.since, period: { id: cur.id, start: cur.start, end: cur.end, note: cur.note }, until: wall(addDays(cur.end, 1), "00:00"),
+        normal_template: normal?.name || null, normal_template_id: normal?.id || null, normal_template_kind: "custom",
+        sensor_active: S.sensor_active, sensor_down: S.sensor_down, back_at: S.back_at, fade_ends_at: S.state === "returning" ? S.fade_ends_at : null, cause: S.cause,
+      } : {}),
+    };
+  }
+  return {
+    friendly_name: "Cadence", icon: autoOn ? "mdi:robot-outline" : "mdi:robot-off-outline", version: S.hasAway ? "0.9.0" : "0.8.3",
+    date: today, timezone: TZ, dry_run: false, ha_connected: true,
+    auto_active: autoOn, auto_reason: !autoOn ? "manual override: off" : cur ? "away mode" : "always on", auto_override: S.auto_override,
+    auto_mode: "windows", auto_source: "always", auto_entity: null, auto_windows: [],
+    template: running?.name || null, template_kind: onAwayLights ? "away" : S.normalKind,
+    template_reason: onAwayLights ? `Away mode until ${dayLabel(cur.end)}` : S.normalKind === "rule" ? "Rule: off season" : null,
+    chapter: ch ? { id: ch.id, name: ch.name, color: ch.color, start: ch.start, kind: ch.kind } : null,
+    variant: ch?.variants.length ? ch.variants[0] : null, scenes: [],
+    next: nx ? { id: nx.id, name: nx.name, at: nx.start, pending: false } : null,
+    hold: { active: false, since: null, until: null, reason: null }, chapter_hold: null, carry_over: null,
+    sky: "clear", weather: "sunny", motion: S.sensor_active, presence: null,
+    ...(S.hasAway ? { away } : {}),
+    occupied: S.sensor_active, occupied_reason: null, asleep: false,
+    sunrise: wall(today, "07:42"), sunset: wall(today, "16:45"),
+    timeline: tl, show: null,
+    template_id: running?.id || null, templates: TEMPLATES, day_detached: false, last_command: S.last_command,
+  };
+}
+const ZONES = [["Lobby", "3", "on"], ["Hall", "0", "off"], ["Kitchen", "2", "off"], ["Workshop", "0", "off"], ["Loft", "0", "off"], ["Porch", "1", "off"]];
+let hass;
+function push() {
+  const at = new Date(Date.now() - 4 * 60000).toISOString();
+  const states = {
+    "sensor.cadence_status": { entity_id: "sensor.cadence_status", state: S.auto_override === "off" ? "off" : "auto", attributes: attributes(), last_changed: at },
+    "script.cadence_command": { entity_id: "script.cadence_command", state: "off", attributes: { friendly_name: "Cadence command" }, last_changed: at },
+  };
+  ZONES.forEach(([t, n, occ]) => {
+    const k = t.toLowerCase();
+    states[`sensor.${k}_lightcount`] = hass?.states[`sensor.${k}_lightcount`] || { state: n, attributes: {}, last_changed: at };
+    states[`binary_sensor.${k}_occupancy`] = hass?.states[`binary_sensor.${k}_occupancy`] || { state: occ, attributes: { friendly_name: `${t} Occupancy` }, last_changed: at };
+  });
+  hass = {
+    states, config: { time_zone: TZ }, locale: { language: "en" }, themes: { darkMode: flags.dark },
+    callService(domain, service, data, target) {
+      say(`callService ${domain}.${service} ${JSON.stringify(data)}${target ? ` target ${JSON.stringify(target)}` : ""}`);
+      if (domain === "script" && service === "cadence_command") setTimeout(() => cadence(data), 300);
+      return Promise.resolve();
+    },
+    callWS(msg) {
+      say(`callWS ${JSON.stringify(msg)}`);
+      if (msg.type === "fire_event" && msg.event_type === "cadence_command") setTimeout(() => cadence(msg.event_data), 300);
+      return Promise.resolve();
+    },
+  };
+  document.getElementById("ha").hass = hass;
+  if (card) card.hass = hass;
+}
+
+/* what the engine does with a command: (ok, message) and the new state */
+function cadence(data) {
+  if (Q.get("answer") === "none") { say("  (Cadence does not answer: &answer=none)"); return; }
+  const today = todayStr();
+  let ok = true, message = "Done";
+  const running = () => (S.configured ? S.periods.find((p) => p.start <= today && today <= p.end) : null);
+  if (data.command === "away") {
+    const action = data.action || "add";
+    if (action === "add") {
+      const start = data.start || today;
+      const end = data.end || (data.days ? addDays(start, data.days - 1) : "");
+      const span = (Date.parse(`${end}T12:00:00Z`) - Date.parse(`${start}T12:00:00Z`)) / 86400000;
+      if (!S.configured) [ok, message] = [false, "Away mode is not set up yet (no Away template is chosen). Set it up in Cadence under Settings → Away mode."];
+      else if (!end) [ok, message] = [false, "give an end date, or days"];
+      else if (end < start) [ok, message] = [false, "the end date is before the start date"];
+      else if (end < today) [ok, message] = [false, "that period is already in the past"];
+      else if (span >= 366) [ok, message] = [false, "that is too long: a period can be at most 366 days"];
+      else {
+        const was = running();
+        let s = start, e = end;
+        const notes = [];
+        S.periods = S.periods.filter((p) => { // one that touches or overlaps others is joined with them
+          if (!(p.start <= addDays(e, 1) && p.end >= addDays(s, -1))) return true;
+          s = p.start < s ? p.start : s; e = p.end > e ? p.end : e;
+          if (p.note) notes.push(p.note);
+          return false;
+        });
+        S.periods.push({ id: Math.random().toString(16).slice(2, 12), start: s, end: e, note: notes.join("; ") });
+        if (s <= today && !was) { S.state = "away"; S.since = isoAt(Date.now()); }
+        message = s <= today ? `Away is on until ${dayLabel(e)}` : `Away from ${dayLabel(s)} to ${dayLabel(e)}`;
+      }
+    } else if (action === "remove") {
+      const p = S.periods.find((x) => x.id === data.period_id);
+      if (!p) [ok, message] = [false, "No such away period"];
+      else { S.periods = S.periods.filter((x) => x !== p); message = `Away period ${dayLabel(p.start)} to ${dayLabel(p.end)} removed`; }
+    } else if (action === "end") {
+      const p = running();
+      if (!p) [ok, message] = [false, "Away mode is not on"];
+      else { S.periods = S.periods.filter((x) => x !== p); message = "Away ended"; }
+    } else if (action === "now") {
+      if (!running()) [ok, message] = [false, "Away mode is not on"];
+      else if (S.state !== "visit") message = "Already on the away lights";
+      else { S.state = "returning"; S.fade_ends_at = inMin(10); S.since = isoAt(Date.now()); S.sensor_active = false; S.back_at = null; message = "Going to the away lights over 10 min"; }
+    } else [ok, message] = [false, `Unknown away action '${action}'`];
+  } else if (data.command === "auto") {
+    S.auto_override = data.mode === "off" ? "off" : data.mode === "on" ? "on" : "none";
+    message = { on: "Auto mode on for today", off: "Auto mode off for today", none: "Auto mode back on its schedule" }[S.auto_override];
+  } else if (data.command === "template") {
+    const t = TEMPLATES.find((x) => x.id === data.template_id);
+    if (data.template_id === "default") { S.normalId = "vacant_day"; S.normalKind = "rule"; message = "Today is back on its rule"; }
+    else if (!t) [ok, message] = [false, "No such template"];
+    else {
+      S.normalId = t.id; S.normalKind = "custom";
+      message = running() && S.state !== "visit" ? `${t.name} is saved for today: it runs while someone is in the building` : `Switched to ${t.name}`;
+    }
+  } else if (data.command === "resume") message = "Hold released";
+  S.last_command = { command: data.command, ok, message, at: new Date().toISOString(), user_id: "harness" };
+  say(`  last_command ${JSON.stringify(S.last_command)}`);
+  push();
+}
+
+/* ---------- mount ---------- */
+let card = null;
+push();
+await import(`../station-cadence-view.js?t=${Date.now()}`);
+await customElements.whenDefined("station-cadence-view");
+card = document.createElement("station-cadence-view");
+card.setConfig({
+  type: "custom:station-cadence-view",
+  height: "600px",
+  panel_gap: 16,
+  zones_footer: true,
+  zones: {
+    type: "grid", columns: 1, square: false,
+    cards: ZONES.map(([t]) => ({ type: "custom:harness-zone", title: t, lightcount_entity: `sensor.${t.toLowerCase()}_lightcount`, motion_entity: `binary_sensor.${t.toLowerCase()}_occupancy` })),
+  },
+  ...(flags.tiles ? { actions: [
+    { name: "Defaults", icon: "mdi:equalizer", color: "purple", secondary: "All zones", tap_action: { action: "perform-action", perform_action: "script.harness_defaults", confirmation: { title: "Apply the saved defaults?", text: "Every zone goes to its saved level.", go: "Apply" } } },
+    { name: "Speak", icon: "mdi:microphone", color: "blue-grey", secondary: "Music 20%", tap_action: { action: "perform-action", perform_action: "script.harness_fade", data: { target: 20 } } },
+    { name: "Music", icon: "mdi:music", color: "blue", secondary: "Music 100%", tap_action: { action: "perform-action", perform_action: "script.harness_fade", data: { target: 100 } } },
+  ].slice(0, flags.tiles) } : {}),
+});
+card.hass = hass;
+document.getElementById("ha").appendChild(card);
+window.harness = { card, S, push, cadence, get hass() { return hass; } };
+say(`scene ${scene}${flags.auto ? ", auto off" : ""}${flags.tiles ? `, ${flags.tiles} action tiles` : ""} · time zone ${TZ}`);
+setInterval(push, 30000); // the clock moves: chapters and "min left" follow
+</script>
+</body>
+</html>

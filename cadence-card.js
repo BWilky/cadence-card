@@ -6,14 +6,15 @@
  * hold, and the whole day as a ribbon with the auto-mode band underneath.
  *
  *   Tablets / desktop (>= 768 px): centred dialog with a sidebar.
- *     Now · Today · This screen, plus template / sky / occupancy at the bottom.
+ *     Now · Today · Away · This screen, plus template / sky / occupancy at the bottom.
  *   Phones (< 768 px): bottom sheet, grabber + swipe down to close.
  *     Now / Today switch at the top, gear for this phone's pop-up settings,
- *     chapters open a sub-sheet to start them or pick a variant.
+ *     chapters open a sub-sheet to start them or pick a variant, the Away row
+ *     on Now opens a sub-sheet to start, schedule or end away time.
  *
  * Open it from anywhere:
  *   - Tile:   type: custom:cadence-card      (tile look, optional day ribbon)
- *   - Hash:   #cadence  #cadence-today  #cadence-screen  (#pop-up-cadence too)
+ *   - Hash:   #cadence  #cadence-today  #cadence-away  #cadence-screen  (#pop-up-cadence too)
  *             e.g. any tile/button with tap_action: navigate, navigation_path: "#cadence"
  *   - JS:     window.openCadenceSheet({ tab: "today" })
  *             window.dispatchEvent(new CustomEvent("cadence-sheet-open", { detail: { tab: "now" } }))
@@ -35,7 +36,17 @@
  * (works for every account), else straight to the cadence_command event
  * (admins), or the ingress API.
  *
+ * Away mode (Cadence 0.9.0+, which publishes `away` on the status entity):
+ * the tile and Now say "Away until Sat, Dec 27" and whether someone is in the
+ * building; the Away page (sidebar on tablets, sub-sheet on phones) starts or
+ * schedules whole days away, lists the queue, ends the running period and
+ * sends the building to the away lights for someone leaving. Sent as the
+ * `away` command; the answer shown is Cadence's own `last_command` message.
+ * script.cadence_command must pass on action, start, end and period_id.
+ * On an older Cadence none of this shows.
+ *
  * Source: https://github.com/bwilky/cadence (card/). Added 26 Oct 2026.
+ * 1.1.0 (14 Dec 2026): Away mode.
  */
 (async () => {
   if (window.__cadenceCard) return;
@@ -51,14 +62,14 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
     event: "cadence_command",
     triggerEntity: "input_button.cadence_show",
   };
-  const TABS = ["now", "today", "screen"];
+  const TABS = ["now", "today", "away", "screen"];
   const DEAD = ["unavailable", "unknown"];
   const DIALOG_QUERY = "(min-width: 768px)"; // same switch point as the station sheets
   const isDialog = () => window.matchMedia(DIALOG_QUERY).matches;
@@ -106,15 +117,15 @@
     return m ? +m[1] * 60 + +m[2] : null;
   };
   const hhmmMin = (s) => { const m = String(s || "").match(/^(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : null; };
-  const nowParts = (hass) => {
+  const nowParts = (hass, at = new Date()) => {
     try {
       const p = new Intl.DateTimeFormat("en-CA", {
         timeZone: tzOf(hass), year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-      }).formatToParts(new Date());
+      }).formatToParts(at);
       const g = (t) => p.find((x) => x.type === t)?.value;
       return { date: `${g("year")}-${g("month")}-${g("day")}`, min: +g("hour") * 60 + +g("minute") };
     } catch (e) {
-      const d = new Date();
+      const d = at;
       return { date: d.toISOString().slice(0, 10), min: d.getHours() * 60 + d.getMinutes() };
     }
   };
@@ -136,6 +147,20 @@
     const h = Math.floor(min / 60), r = min % 60;
     return r ? `${h} h ${r} min ago` : `${h} h ago`;
   };
+  /* whole days, "YYYY-MM-DD" in Home Assistant's zone (away periods) */
+  const dayMs = (ymd) => { const m = String(ymd || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], 12) : NaN; };
+  const addDays = (ymd, n) => { const t = dayMs(ymd); return isNaN(t) ? "" : new Date(t + n * 86400000).toISOString().slice(0, 10); };
+  const daysBetween = (a, b) => Math.round((dayMs(b) - dayMs(a)) / 86400000);
+  /* "Sat, Dec 27"; long: "Saturday, Dec 27"; bare: "Dec 27". The year only when it is not this one. */
+  const fmtDay = (hass, ymd, style = "short") => {
+    const t = dayMs(ymd);
+    if (isNaN(t)) return String(ymd || "");
+    const o = { month: "short", day: "numeric", timeZone: "UTC" };
+    if (style !== "bare") o.weekday = style === "long" ? "long" : "short";
+    if (String(ymd).slice(0, 4) !== nowParts(hass).date.slice(0, 4)) o.year = "numeric";
+    try { return new Date(t).toLocaleDateString(hass?.locale?.language || [], o); }
+    catch (e) { return String(ymd).slice(0, 10); }
+  };
   const friendly = (hass, eid) => hass?.states?.[eid]?.attributes?.friendly_name || eid;
   const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
@@ -154,7 +179,14 @@
       hold: a.hold || { active: false }, chapter_hold: a.chapter_hold || null, carry_over: a.carry_over || null,
       sky: a.sky, weather: a.weather, motion: a.motion, occupied: a.occupied, asleep: a.asleep,
       sunrise: a.sunrise, sunset: a.sunset, timeline: tl, show: a.show || null,
+      away: normAway(a.away),
     };
+  }
+  /* Away mode: undefined on Cadence older than 0.9.0, and then no Away UI shows anywhere */
+  function normAway(w) {
+    if (!w || typeof w !== "object") return undefined;
+    const periods = (Array.isArray(w.periods) ? w.periods : []).filter((p) => p && p.start && p.end);
+    return { ...w, configured: !!w.configured, active: !!w.active, state: w.active ? w.state || "away" : null, periods, problem: w.problem || null };
   }
   const stateOf = (s) => (!s.auto_active ? "off" : s.hold?.active ? "hold" : !s.chapter ? "idle" : "auto");
 
@@ -202,14 +234,17 @@
       document.cookie = `ingress_session=${r.session};path=/api/hassio_ingress/;SameSite=Strict${location.protocol === "https:" ? ";Secure" : ""}`;
       this.sessAt = Date.now();
     },
-    async api(hass, path, body) {
+    async api(hass, path, body, method) {
       for (let attempt = 0; attempt < 2; attempt++) {
         await this.session(hass, attempt > 0);
         const res = await fetch(this.url + path, body === undefined
-          ? { credentials: "same-origin" }
-          : { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+          ? { method: method || "GET", credentials: "same-origin" }
+          : { method: method || "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         if (res.ok) return res.json();
-        if (attempt || ![401, 403].includes(res.status)) throw new Error(`Cadence API ${res.status}`);
+        if (attempt || ![401, 403].includes(res.status)) {
+          const why = await res.json().then((j) => (typeof j?.detail === "string" ? j.detail : ""), () => "");
+          throw new Error(why || `Cadence API ${res.status}`);
+        }
       }
       return null;
     },
@@ -236,7 +271,7 @@
           hold: s.hold,
           chapter_hold: s.chapter_hold ? { chapter: s.chapter_hold.chapter_id, label: s.chapter_hold.label, until: s.chapter_hold.until } : null,
           carry_over: s.carry_over, sky: s.sky?.state, weather: s.sky?.weather, motion: s.motion?.active,
-          occupied: s.occupied, asleep: s.asleep, sunrise: s.sun?.sunrise, sunset: s.sun?.sunset,
+          occupied: s.occupied, asleep: s.asleep, sunrise: s.sun?.sunrise, sunset: s.sun?.sunset, away: s.away,
           timeline: (s.timeline || []).map((r) => ({
             id: r.chapter_id, name: r.name, color: r.color, kind: r.kind, start: r.start, nominal: r.nominal,
             pending: r.pending_condition, enabled: r.enabled, fade: r.fade_minutes, held_by: r.held_by, forced: r.forced_variant,
@@ -251,6 +286,14 @@
       }
     },
     async command(hass, data) {
+      if (data.command === "away") {
+        // the app answers here itself: { ok, message }, or an error carrying the reason
+        const r = data.action === "add" ? await this.api(hass, "api/away/periods", { start: data.start, end: data.end })
+          : data.action === "remove" ? await this.api(hass, `api/away/periods/${encodeURIComponent(data.period_id)}`, undefined, "DELETE")
+          : await this.api(hass, data.action === "now" ? "api/away/now" : "api/away/end", {});
+        setTimeout(() => this.refresh(hass), 400);
+        return { ok: r?.ok !== false, message: r?.message || "" };
+      }
       if (data.command === "auto") {
         await this.api(hass, "api/engine/auto", { mode: data.mode === "schedule" ? "none" : data.mode });
       } else if (data.command === "resume") {
@@ -379,6 +422,41 @@
     }
     return n.at ? `${fmtT(hass, n.at)} · ${until(n.at)}` : "";
   }
+
+  /* ---------- away mode (Cadence 0.9.0+): the same words on the tile, Now and the Away page ---------- */
+  const AWAY_ICON = "mdi:home-export-outline";
+  const AWAY_ENDS = [[1, "1 day"], [2, "2 days"], [3, "3 days"], [7, "1 week"], [14, "2 weeks"]];
+  const awayIcon = (a) => (a?.state === "visit" ? "mdi:home-account" : AWAY_ICON);
+  /* last day of the running period */
+  const awayEnd = (hass, a) => a.period?.end || a.periods.find((p) => p.current)?.end
+    || (a.until && !isNaN(Date.parse(a.until)) ? nowParts(hass, new Date(Date.parse(a.until) - 1000)).date : "");
+  /* one line for where the running period stands; brief for the tile */
+  function awayLine(hass, a, brief = false) {
+    if (a.state === "visit") {
+      if (a.sensor_down) return brief ? "sensors unavailable" : "Sensors unavailable · staying as it is";
+      if (a.sensor_active) return brief ? "someone is here" : `Someone is here${a.normal_template ? ` · ${a.normal_template}` : ""}`;
+      const at = a.back_at ? `away lights at ${fmtT(hass, a.back_at)}` : "";
+      return brief ? at || "someone was here" : `Someone was here${at ? ` · ${at}` : ""}`;
+    }
+    if (a.state === "returning") {
+      const ms = Date.parse(a.fade_ends_at) - Date.now();
+      return brief ? "going back to away lights" : `Going back to away lights${isFinite(ms) ? ` · ${Math.max(1, Math.ceil(ms / 60000))} min left` : ""}`;
+    }
+    return brief ? "away lights on" : "Away lights on";
+  }
+  const awayRange = (hass, p) => (p.start === p.end ? fmtDay(hass, p.start) : `${fmtDay(hass, p.start)} to ${fmtDay(hass, p.end)}`);
+  const awaySpan = (hass, p) => `Away ${p.start === p.end ? "on" : "from"} ${awayRange(hass, p)}`;
+  /* not running: what the queue holds next, for the Away row on Now */
+  function awayNext(hass, m) {
+    const a = m.away;
+    if (!a.configured) return "Not set up yet";
+    const p = a.periods[0];
+    if (!p) return "Nothing scheduled";
+    // a period that has begun but is not running: Cadence is not driving the building
+    if (p.current) return `Away until ${fmtDay(hass, p.end)} · ${m.auto_active ? "not running yet" : "waiting for auto mode"}`;
+    return awaySpan(hass, p);
+  }
+  const lastCommand = (hass) => hass?.states?.[entityId]?.attributes?.last_command || null;
 
   /* ---------- pop-up preferences (per screen) ---------- */
   const POP_DEFAULTS = { tablet: { ask: true, auto: true, hold: true, chapter: false }, phone: { ask: true, auto: false, hold: false, chapter: false } };
@@ -518,6 +596,7 @@
         _tab: { state: true }, _dialog: { state: true }, _closing: { state: true },
         _sheetY: { state: true }, _subY: { state: true }, _sub: { state: true }, _subClosing: { state: true },
         _confirm: { state: true }, _toastMsg: { state: true }, _pend: { state: true }, _tick: { state: true }, _reason: { state: true },
+        _aw: { state: true }, _awayBusy: { state: true }, _awayErr: { state: true },
       };
     }
 
@@ -526,15 +605,18 @@
       this._dialog = isDialog();
       const t = store.get(TAB_KEY);
       this._tab = TABS.includes(t) ? t : "now";
-      if (!this._dialog && this._tab === "screen") this._tab = "now";
+      if (this._tab === "away" || (!this._dialog && this._tab === "screen")) this._tab = "now";
       this._closing = false;
       this._sheetY = 0;
       this._subY = 0;
-      this._sub = null; // phone sub-sheet: { kind: "chapter", r } | { kind: "screen" }
+      this._sub = null; // phone sub-sheet: { kind: "chapter", r } | { kind: "screen" } | { kind: "away" }
       this._confirm = null;
       this._pend = null; // { mode, ts } optimistic auto choice
       this._tick = 0;
       this._reason = null; // why a trigger opened us
+      this._aw = {}; // away time being added: { start: "" = today | date, days: n | 0, end: date | "" }
+      this._awayBusy = null; // the away action Cadence has not answered yet
+      this._awayErr = null; // why Cadence refused the last away command
     }
 
     connectedCallback() {
@@ -544,7 +626,8 @@
       this._onMq = (e) => {
         this._dialog = e.matches;
         this.setAttribute("layout", this._dialog ? "dialog" : "sheet");
-        if (!this._dialog && this._tab === "screen") { this._tab = "now"; this._sub = { kind: "screen" }; }
+        if (!this._dialog && (this._tab === "screen" || this._tab === "away")) { this._sub = { kind: this._tab }; this._tab = "now"; }
+        else if (this._dialog && this._sub && this._sub.kind !== "chapter") { this._tab = this._sub.kind; this._sub = null; }
         this._sheetY = 0;
         this._subY = 0;
       };
@@ -592,14 +675,15 @@
     }
     openTab(tab) {
       if (!TABS.includes(tab)) return;
-      if (!this._dialog && tab === "screen") { this._sub = { kind: "screen" }; return; }
+      if (tab === "away" && !current(this.hass).m?.away) tab = "now"; // Cadence older than 0.9.0
+      if (!this._dialog && (tab === "screen" || tab === "away")) { this._sub = { kind: tab }; return; }
       this._setTab(tab, false);
     }
     _setTab(tab, feel = true) {
       if (tab === this._tab) return;
       if (feel) haptic("selection");
       this._tab = tab;
-      store.set(TAB_KEY, tab);
+      if (tab !== "away") store.set(TAB_KEY, tab); // a screen never opens on Away by itself
       this.renderRoot?.querySelector(".body")?.scrollTo?.({ top: 0 });
     }
     _openSub(sub) { haptic("light"); this._subClosing = false; this._subY = 0; this._sub = sub; }
@@ -609,10 +693,14 @@
       haptic();
       setTimeout(() => { this._sub = null; this._subClosing = false; this._subY = 0; }, 220);
     }
-    _toast(msg) {
+    _toast(msg, long = false) {
+      this._toastLong = long; // Cadence's own answers: whole, on as many lines as they need
       this._toastMsg = msg;
       clearTimeout(this._tt);
-      this._tt = setTimeout(() => (this._toastMsg = null), 2600);
+      this._tt = setTimeout(() => (this._toastMsg = null), long ? 7000 : 2600);
+    }
+    _toastEl() {
+      return html`<div class="toast ${this._toastLong ? "long" : ""}" role="status">${this._toastMsg}</div>`;
     }
 
     /* ---------- actions ---------- */
@@ -658,6 +746,69 @@
         this._send({ command: "apply", chapter_id: r?.id || "", variant_key: variant?.key || "" }, `Starting ${name}`);
         if (this._sub) this._closeSub();
       });
+    }
+    /* Away: send, then wait for Cadence's own answer (last_command) and show it as it is */
+    async _awayCmd(data) {
+      if (this._awayBusy) return false;
+      const { via } = current(this.hass);
+      const before = Date.parse(lastCommand(getHass() || this.hass)?.at) || 0;
+      this._awayBusy = data.action;
+      this._awayErr = null;
+      let res;
+      try {
+        const r = await command(this.hass, { command: "away", ...data }, via);
+        res = via === "ingress" ? r : await this._answer("away", before);
+      } catch (err) {
+        console.warn("[cadence-card]", data, err);
+        res = { ok: false, message: err?.message || "Cadence did not answer" };
+      }
+      this._awayBusy = null;
+      if (!res) res = { ok: false, message: "Cadence did not answer" };
+      const text = res.message || (res.ok ? "Done" : "Cadence refused");
+      haptic(res.ok ? "success" : "failure");
+      if (!res.ok) this._awayErr = text; // stays until dismissed or the next try
+      this._toast(text, true);
+      return !!res.ok;
+    }
+    /* the outcome of a command: a last_command of that kind, newer than what was there before; null after 6 s */
+    _answer(cmd, before) {
+      return new Promise((resolve) => {
+        const t0 = Date.now();
+        const look = () => {
+          const lc = lastCommand(getHass() || this.hass);
+          if (lc && lc.command === cmd && (Date.parse(lc.at) || 0) > before) resolve(lc);
+          else if (Date.now() - t0 >= 6000 || !this.isConnected) resolve(null);
+          else setTimeout(look, 200);
+        };
+        look();
+      });
+    }
+    _awayAdd(start, end) {
+      haptic("medium");
+      this._awayCmd({ action: "add", start, end }).then((ok) => { if (ok) this._aw = {}; });
+    }
+    _awayNow() {
+      haptic("medium");
+      this._awayCmd({ action: "now" });
+    }
+    _awayEnd(m) {
+      const own = m.away?.normal_template;
+      this._ask({
+        icon: "mdi:home-import-outline", title: "End away now?",
+        text: `Away mode stops and today runs ${own || "its own template"} again. Away time scheduled for later stays.`,
+        go: "End away",
+      }, () => this._awayCmd({ action: "end" }));
+    }
+    _awayRemove(p) {
+      this._ask({
+        icon: "mdi:calendar-remove-outline", tone: "danger", title: "Remove this away time?",
+        text: `${cap(awayRange(this.hass, p))} will run as ${p.start === p.end ? "a normal day" : "normal days"}.`,
+        go: "Remove",
+      }, () => this._awayCmd({ action: "remove", period_id: p.id }));
+    }
+    _openAway() {
+      if (this._dialog) this._setTab("away");
+      else this._openSub({ kind: "away" });
     }
     _ask(c, run) { haptic("warning"); this._confirm = { ...c, run }; }
     _cancelConfirm() { haptic("selection"); this._confirm = null; }
@@ -721,7 +872,7 @@
           <div class="body">
             ${m ? (this._tab === "today" ? this._today(m) : this._now(m, via)) : this._empty(via)}
           </div>
-          ${this._toastMsg && !this._sub ? html`<div class="toast">${this._toastMsg}</div>` : ""}
+          ${this._toastMsg && !this._sub ? this._toastEl() : ""}
         </div>
         ${this._sub ? this._subSheet(m) : ""}
         ${this._confirm ? this._confirmDialog() : ""}
@@ -730,8 +881,9 @@
 
     _renderDialog(m, via) {
       const st = m?.state;
-      const tab = this._tab;
-      const nav = [["now", "mdi:robot-outline", "Now"], ["today", "mdi:timeline-clock-outline", "Today"], ["screen", "mdi:tablet-dashboard", "This screen"]];
+      const tab = this._tab === "away" && !m?.away ? "now" : this._tab;
+      const nav = [["now", "mdi:robot-outline", "Now"], ["today", "mdi:timeline-clock-outline", "Today"],
+        m?.away ? ["away", AWAY_ICON, "Away"] : null, ["screen", "mdi:tablet-dashboard", "This screen"]].filter(Boolean);
       return html`
         <div class="backdrop ${this._closing ? "closing" : ""}" @click=${() => this.close()}></div>
         <div class="dialog ${this._closing ? "closing" : ""}" role="dialog" aria-label="Cadence">
@@ -745,6 +897,7 @@
                 <button class="nav-item ${tab === k ? "on" : ""}" role="tab" aria-selected=${tab === k ? "true" : "false"} @click=${() => this._setTab(k)}>
                   <ha-icon .icon=${icon}></ha-icon><span class="nav-name">${label}</span>
                   ${k === "now" && m ? html`<span class="dot" style="background:${STATE_COLOR[st]}"></span>` : ""}
+                  ${k === "away" && m.away.active ? html`<span class="dot" style="background:var(--accent)" title="Away is on"></span>` : ""}
                 </button>`)}
             </nav>
             <div class="side-spacer"></div>
@@ -752,16 +905,16 @@
           </aside>
           <main class="content">
             <header class="content-head">
-              <h2>${tab === "today" ? "Today" : tab === "screen" ? "This screen" : "Now"}</h2>
-              ${m && tab === "today" && m.template ? html`<span class="chip">${m.template}</span>` : ""}
+              <h2>${tab === "today" ? "Today" : tab === "screen" ? "This screen" : tab === "away" ? "Away" : "Now"}</h2>
+              ${m && tab === "today" && m.template ? html`<span class="chip" title=${m.template_reason || ""}>${m.template}</span>` : ""}
               ${m && tab === "now" ? html`<span class="chip st" style="--sc:${STATE_COLOR[st]}"><ha-icon .icon=${STATE_ICON[st]}></ha-icon>${SHORT[st]}</span>` : ""}
               ${m?.dry_run && tab !== "screen" ? html`<span class="chip warn"><ha-icon icon="mdi:test-tube"></ha-icon>Dry run</span>` : ""}
               <button class="close" @click=${() => this.close()} aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>
             </header>
             <div class="body">
-              ${tab === "screen" ? this._screen() : m ? (tab === "today" ? this._today(m) : this._now(m, via)) : this._empty(via)}
+              ${tab === "screen" ? this._screen() : m ? (tab === "today" ? this._today(m) : tab === "away" ? this._awayPage(m) : this._now(m, via)) : this._empty(via)}
             </div>
-            ${this._toastMsg ? html`<div class="toast">${this._toastMsg}</div>` : ""}
+            ${this._toastMsg ? this._toastEl() : ""}
           </main>
         </div>
         ${this._sub?.kind === "chapter" ? this._chapterDialog(m, this._sub.r) : ""}
@@ -804,6 +957,7 @@
             ${m.dry_run && !this._dialog ? html`<span class="chip warn hero-dry" title="Cadence logs what it would do and leaves the lights alone"><ha-icon icon="mdi:test-tube"></ha-icon>Dry run · logging only</span>` : ""}
           </div>
         </section>
+        ${m.away?.active ? html`${this._awayNote()}${this._awayStatus(m, true)}` : ""}
         ${st === "hold" ? html`
           <section class="banner hold">
             <ha-icon icon="mdi:hand-back-left-outline"></ha-icon>
@@ -836,7 +990,7 @@
         </section>
 
         <section class="section">
-          <div class="sec-head"><span>Today</span><span class="sec-sub">${m.template || "Nothing runs"}</span></div>
+          <div class="sec-head"><span>Today</span><span class="sec-sub" title=${m.template_reason || ""}>${m.template || "Nothing runs"}</span></div>
           ${m.timeline.length ? ribbon(this.hass, m, { onPick: (r) => this._pick(r) }) : html`<div class="muted">No chapters today.</div>`}
           <div class="legend">
             <span><i></i>Auto on</span>
@@ -854,6 +1008,12 @@
           </div>
         </section>
 
+        ${m.away && !m.away.active ? html`
+          <button class="row aw-link" @click=${() => this._openAway()}>
+            <ha-icon class="aw-ic" .icon=${AWAY_ICON}></ha-icon>
+            <span class="r-main"><span class="r-name">Away</span><span class="r-sub">${awayNext(this.hass, m)}</span></span>
+            <ha-icon class="r-go" icon="mdi:chevron-right"></ha-icon>
+          </button>` : ""}
         ${this._dialog ? this._upcoming(m) : html`<div class="senses">${this._senses(m)}</div>`}
         ${via === "ingress" ? html`<div class="muted small">Read from the Cadence app directly (admin). Cadence 0.5.0+ publishes ${entityId} for every account.</div>` : ""}
       `;
@@ -865,13 +1025,15 @@
       if (m.motion != null) items.push([m.motion ? "mdi:motion-sensor" : "mdi:motion-sensor-off", m.motion ? "Motion" : "Quiet"]);
       if (m.occupied != null) items.push([m.occupied ? "mdi:account-group" : "mdi:home-outline", m.occupied ? "Occupied" : "Vacant"]);
       if (m.asleep != null) items.push([m.asleep ? "mdi:sleep" : "mdi:white-balance-sunny", m.asleep ? "Asleep" : "Awake"]);
-      if (!this._dialog && m.template) items.push(["mdi:calendar-text-outline", m.template]);
-      return items.map(([icon, l]) => html`<span class="chip"><ha-icon .icon=${icon}></ha-icon>${l}</span>`);
+      if (!this._dialog && m.template) items.push([m.template_kind === "away" ? AWAY_ICON : "mdi:calendar-text-outline", m.template, m.template_reason]);
+      return items.map(([icon, l, why]) => html`<span class="chip" title=${why || ""}><ha-icon .icon=${icon}></ha-icon>${l}</span>`);
     }
 
     _sideInfo(m, via) {
       const rows = [
-        m.template ? ["mdi:calendar-text-outline", "Template", m.template] : ["mdi:calendar-blank-outline", "Template", "Nothing runs"],
+        m.template ? [m.template_kind === "away" ? AWAY_ICON : "mdi:calendar-text-outline", "Template", m.template, m.template_reason]
+          : ["mdi:calendar-blank-outline", "Template", "Nothing runs"],
+        m.away?.active ? [awayIcon(m.away), "Away", `until ${fmtDay(this.hass, awayEnd(this.hass, m.away), "bare")}`, awayLine(this.hass, m.away)] : null,
         m.sky && SKY[m.sky] ? [SKY[m.sky][0], "Sky", SKY[m.sky][1]] : null,
         m.motion != null ? ["mdi:motion-sensor", "Motion", m.motion ? "Yes" : "Quiet"] : null,
         m.occupied != null ? ["mdi:account-group", "Building", m.occupied ? "Occupied" : "Vacant"] : null,
@@ -880,7 +1042,7 @@
       ].filter(Boolean);
       return html`
         <div class="info" role="group" aria-label="Senses">
-          ${rows.map(([icon, k, v]) => html`<div class="info-row" title="${k}: ${v}"><ha-icon .icon=${icon}></ha-icon><span class="k">${k}</span><span class="v">${v}</span></div>`)}
+          ${rows.map(([icon, k, v, why]) => html`<div class="info-row" title="${k}: ${why || v}"><ha-icon .icon=${icon}></ha-icon><span class="k">${k}</span><span class="v">${v}</span></div>`)}
           ${via === "ingress" ? html`<div class="info-row muted"><ha-icon icon="mdi:shield-account-outline"></ha-icon><span class="k">Read via the app (admin)</span></div>` : ""}
         </div>`;
     }
@@ -922,6 +1084,9 @@
       const nowMin = rows[0]?.nowMin ?? null;
       return html`
         ${m.timeline.length ? html`<section class="section">${ribbon(this.hass, m, { onPick: (r) => this._pick(r) })}</section>` : ""}
+        ${m.away?.active ? html`<div class="muted small aw-why"><ha-icon .icon=${awayIcon(m.away)}></ha-icon><span>${m.template_kind === "away"
+          ? `${m.template_reason || "Away mode"}${m.template ? ` · ${m.template} runs while the building is empty` : ""}`
+          : `Away mode · someone is here${m.template ? `, so ${m.template} runs` : ""}`}</span></div>` : ""}
         ${m.carry_over && m.carry_over.until && nowMin != null && minOf(m.carry_over.until) > nowMin ? html`
           <div class="muted small">← ${m.carry_over.name} from yesterday runs until ${fmtT(this.hass, m.carry_over.until)}</div>` : ""}
         <div class="list">
@@ -980,7 +1145,7 @@
     _subSheet(m) {
       const s = this._sub;
       const style = this._subY > 0 ? `transform:translateY(${this._subY}px);transition:none;` : "";
-      const title = s.kind === "screen" ? "Pop-ups on this phone" : s.r.name;
+      const title = s.kind === "screen" ? "Pop-ups on this phone" : s.kind === "away" ? "Away" : s.r.name;
       return html`
         <div class="backdrop sub-bd ${this._subClosing ? "closing" : ""}" @click=${() => this._closeSub()}></div>
         <div class="sheet sub ${this._subClosing ? "closing" : ""}" style="${style}${s.kind === "chapter" ? `--c:${s.r.color}` : ""}" role="dialog" aria-label=${title}>
@@ -989,13 +1154,133 @@
             <div class="title-row">
               <button class="close back" @pointerdown=${(e) => e.stopPropagation()} @click=${() => this._closeSub()} aria-label="Back">
                 <ha-icon icon="mdi:chevron-left"></ha-icon></button>
-              ${s.kind === "chapter" ? html`<span class="cd-dot"></span>` : html`<ha-icon icon="mdi:bell-cog-outline" class="brand"></ha-icon>`}
+              ${s.kind === "chapter" ? html`<span class="cd-dot"></span>` : html`<ha-icon .icon=${s.kind === "away" ? AWAY_ICON : "mdi:bell-cog-outline"} class="brand"></ha-icon>`}
               <span class="title">${title}</span>
             </div>
           </div>
-          <div class="body">${s.kind === "screen" ? this._screen() : this._chapterBody(m, s.r)}</div>
-          ${this._toastMsg ? html`<div class="toast">${this._toastMsg}</div>` : ""}
+          <div class="body">${s.kind === "screen" ? this._screen() : s.kind === "away" ? this._awayPage(m) : this._chapterBody(m, s.r)}</div>
+          ${this._toastMsg ? this._toastEl() : ""}
         </div>`;
+    }
+
+    /* ---------- away mode ---------- */
+    _awayNote() {
+      return this._awayErr ? html`<div class="why err" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${this._awayErr}</span>
+        <button class="why-x" @click=${() => (this._awayErr = null)} aria-label="Dismiss"><ha-icon icon="mdi:close"></ha-icon></button></div>` : "";
+    }
+
+    /* The running period: until when, where it stands, end it, or go to the away lights on the way out */
+    _awayStatus(m, link) {
+      const a = m.away;
+      const busy = !!this._awayBusy;
+      const head = html`
+        <ha-icon .icon=${awayIcon(a)}></ha-icon>
+        <span class="b-t"><b>Away until ${fmtDay(this.hass, awayEnd(this.hass, a))}</b><span>${awayLine(this.hass, a)}</span></span>
+        ${link ? html`<ha-icon class="r-go" icon="mdi:chevron-right"></ha-icon>` : ""}`;
+      return html`
+        <section class="away">
+          ${link ? html`<button class="aw-head" @click=${() => this._openAway()} aria-label="Away: schedule and queue">${head}</button>` : html`<div class="aw-head">${head}</div>`}
+          ${!m.auto_active ? html`<div class="muted small">Auto mode is off, so Cadence is not changing the lights. Away keeps its place until auto mode is back on.</div>`
+            : m.hold?.active ? html`<div class="muted small">Cadence is holding after a change by hand. ${holdText(this.hass, m)}.</div>` : ""}
+          <div class="aw-btns">
+            ${a.state === "visit" ? html`<button class="pill" ?disabled=${busy} @click=${() => this._awayNow()}><ha-icon icon="mdi:exit-run"></ha-icon>Away lights now</button>` : ""}
+            <button class="pill" ?disabled=${busy} @click=${() => this._awayEnd(m)}>End away</button>
+          </div>
+        </section>`;
+    }
+
+    _dateChip(value, min, label, onPick) {
+      return html`
+        <label class="opt date ${value ? "on" : ""}">
+          <ha-icon icon="mdi:calendar"></ha-icon><span>${value ? fmtDay(this.hass, value) : label}</span>
+          <input type="date" aria-label=${label} .value=${value || ""} min=${min}
+            @click=${(e) => { try { e.target.showPicker?.(); } catch (err) { /* the field opens its own picker */ } }}
+            @change=${(e) => { const v = e.target.value; if (v && v >= min) onPick(v); }}>
+        </label>`;
+    }
+
+    /* Add away time: whole days, from today or a picked date, to a quick choice or a picked date */
+    _awayForm(m) {
+      const a = m.away;
+      const f = this._aw;
+      const today = m.date || nowParts(this.hass).date;
+      const start = f.start && f.start > today ? f.start : today;
+      const fromNow = start === today;
+      const end = f.days ? addDays(start, f.days - 1) : f.end || "";
+      const n = end ? daysBetween(start, end) + 1 : 0;
+      const runsTo = a.active && fromNow ? awayEnd(this.hass, a) : ""; // Cadence joins this to the running period: it can only make it longer
+      const bad = !end ? "" : n < 1 ? "That ends before it starts. Pick a later end." : n > 366 ? "Away time can be 366 days at most."
+        : runsTo && end <= runsTo ? `Away already runs until ${fmtDay(this.hass, runsTo)}. Pick a later end.` : "";
+      const set = (patch) => { haptic("selection"); this._aw = { ...f, ...patch }; };
+      const quiet = fromNow
+        ? (a.active ? "" : `Lights change once the building has been quiet for ${a.timeout_minutes != null ? `${a.timeout_minutes} min` : "a while"}.`)
+        : "If people are in the building when it starts, lights change once it has gone quiet.";
+      return html`
+        <section class="section">
+          <div class="sec-head"><span>Add away time</span></div>
+          <div class="aw-k">Starts</div>
+          <div class="opts" role="group" aria-label="Starts">
+            <button class="opt ${fromNow ? "on" : ""}" aria-pressed=${fromNow ? "true" : "false"} @click=${() => set({ start: "" })}>Today</button>
+            ${this._dateChip(fromNow ? "" : start, today, "Pick a date", (v) => set({ start: v }))}
+          </div>
+          <div class="aw-k">Ends</div>
+          <div class="opts" role="group" aria-label="Ends">
+            ${AWAY_ENDS.map(([d, l]) => html`
+              <button class="opt ${f.days === d ? "on" : ""}" aria-pressed=${f.days === d ? "true" : "false"} @click=${() => set({ days: d, end: "" })}>${l}</button>`)}
+            ${this._dateChip(f.days ? "" : f.end || "", start, "Pick a date", (v) => set({ end: v, days: 0 }))}
+          </div>
+          <div class="aw-sum ${bad ? "bad" : ""}">
+            ${!end ? html`<span class="muted">Pick when it ends.</span>` : bad ? bad : html`
+              <b>${runsTo ? "Away carries on" : `Away from ${fromNow ? "now" : fmtDay(this.hass, start, "long")}`} until the end of ${fmtDay(this.hass, end, "long")}</b>
+              <span>${runsTo ? `${daysBetween(runsTo, end)} more ${daysBetween(runsTo, end) === 1 ? "day" : "days"}` : n === 1 ? "1 day" : `${n} days`}${quiet ? ` · ${quiet}` : ""}</span>`}
+          </div>
+          <button class="act" ?disabled=${!end || !!bad || !!this._awayBusy} @click=${() => this._awayAdd(start, end)}>
+            <ha-icon .icon=${fromNow ? AWAY_ICON : "mdi:calendar-plus"}></ha-icon>${this._awayBusy === "add" ? "Asking Cadence…" : runsTo ? "Extend away" : fromNow ? "Start away" : "Schedule"}</button>
+        </section>`;
+    }
+
+    _awayQueue(m) {
+      const a = m.away;
+      return html`
+        <section class="section">
+          <div class="sec-head"><span>Scheduled</span></div>
+          ${a.periods.length ? html`<div class="aw-list">${a.periods.map((p) => {
+            const n = daysBetween(p.start, p.end) + 1;
+            const running = p.current && a.active;
+            return html`
+              <div class="aw-row ${p.current ? "cur" : ""}">
+                <ha-icon .icon=${p.current ? AWAY_ICON : "mdi:calendar-range"}></ha-icon>
+                <span class="r-main"><span class="r-name">${cap(awayRange(this.hass, p))}</span>
+                  <span class="r-sub">${n === 1 ? "1 day" : `${n} days`}${p.current && !a.active ? " · not running" : ""}${p.note ? ` · ${p.note}` : ""}</span></span>
+                ${p.current ? html`<span class="r-tag is-now">Now</span>` : ""}
+                ${running ? "" : html`<button class="close" ?disabled=${!!this._awayBusy} @click=${() => this._awayRemove(p)}
+                  aria-label="Remove ${awayRange(this.hass, p)}"><ha-icon icon="mdi:trash-can-outline"></ha-icon></button>`}
+              </div>`;
+          })}</div>` : html`<div class="muted">No away time is scheduled.</div>`}
+        </section>`;
+    }
+
+    /* Away: sidebar page on tablets, sub-sheet on phones */
+    _awayPage(m) {
+      const a = m?.away;
+      if (!a) return html`<div class="muted">Away mode needs Cadence 0.9.0 or later.</div>`;
+      const fields = this.hass.states?.[DEF.script] && this.hass.services?.script?.[DEF.script.split(".")[1]]?.fields;
+      const oldScript = fields && Object.keys(fields).length && !("action" in fields);
+      return html`
+        ${this._awayNote()}
+        ${a.active ? this._awayStatus(m, false) : ""}
+        ${a.configured ? this._awayForm(m) : html`
+          <section class="banner">
+            <ha-icon icon="mdi:cog-off-outline"></ha-icon>
+            <div class="b-t"><b>Away mode is not set up yet</b>
+              <span>${a.problem ? `${cap(a.problem)}. ` : ""}Set it up in the Cadence app under Settings → Away mode.</span></div>
+          </section>`}
+        ${this._awayQueue(m)}
+        ${a.configured ? html`<div class="muted small">While away, ${a.template || "the Away template"} runs when the building is empty. When ${a.sensor || "the sensor"} sees someone,
+          the day's own lights come on${a.timeout_minutes != null ? html`; after ${a.timeout_minutes} min of quiet (at this hour) the away lights
+          ${a.fade_back_minutes >= 1 ? `fade back over ${a.fade_back_minutes} min` : "come back"}` : ""}.</div>` : ""}
+        ${oldScript ? html`<div class="muted small">${DEF.script} does not list the away fields. Away commands only reach Cadence once it passes on
+          action, start, end and period_id.</div>` : ""}`;
     }
 
     /* This screen: which triggers pop the sheet up here */
@@ -1142,6 +1427,43 @@
         .nx-n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .nx-t { margin-left: auto; color: var(--secondary-text-color); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
+        /* away */
+        .why.err { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+        .why.err > ha-icon { color: var(--danger); flex-shrink: 0; }
+        .away { display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 12px 14px; border-radius: 14px;
+          background: color-mix(in srgb, var(--accent) 12%, var(--secondary-background-color, rgba(120,120,120,.08))); }
+        .aw-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 0; border: none; background: none; text-align: left; min-width: 0; }
+        button.aw-head { cursor: pointer; }
+        .aw-head > ha-icon:first-child { color: var(--accent); flex-shrink: 0; }
+        .aw-head b { font-size: 15px; }
+        .aw-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+        .aw-btns .pill { flex: 1 1 130px; background: var(--bg); }
+        .pill ha-icon { --mdc-icon-size: 18px; }
+        .pill:disabled, .act:disabled, .close:disabled { opacity: .45; cursor: default; transform: none; }
+        .aw-link { padding-left: 14px; gap: 12px; min-height: 56px; }
+        .aw-link .aw-ic { --mdc-icon-size: 22px; flex-shrink: 0; color: var(--secondary-text-color); }
+        .aw-k { font-size: 12px; font-weight: 600; color: var(--secondary-text-color); margin-bottom: -4px; }
+        .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+        .opt { position: relative; display: inline-flex; align-items: center; gap: 6px; border: none; border-radius: 999px; padding: 9px 14px; background: var(--bg);
+          font-size: 13px; font-weight: 600; color: var(--secondary-text-color); cursor: pointer; white-space: nowrap; }
+        .opt.on { color: var(--primary-text-color); background: color-mix(in srgb, var(--accent) 22%, var(--bg)); box-shadow: inset 0 0 0 2px var(--accent); }
+        .opt:active { transform: scale(.97); }
+        .opt ha-icon { --mdc-icon-size: 16px; }
+        .opt.date:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .opt.date input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: none; opacity: 0; cursor: pointer; font: inherit; }
+        .aw-sum { display: flex; flex-direction: column; gap: 2px; font-size: 14px; line-height: 1.4; min-height: 40px; justify-content: center; }
+        .aw-sum span { font-size: 12px; color: var(--secondary-text-color); }
+        .aw-sum.bad { color: var(--danger); font-size: 13px; }
+        .aw-list { display: flex; flex-direction: column; gap: 6px; }
+        .aw-row { --c: var(--accent); display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--bg); min-width: 0; min-height: 56px; }
+        .aw-row > ha-icon { --mdc-icon-size: 20px; color: var(--secondary-text-color); flex-shrink: 0; }
+        .aw-row.cur > ha-icon { color: var(--accent); }
+        .aw-row .r-name { white-space: normal; }
+        .aw-row .r-tag.is-now { color: #fff; }
+        .aw-why { display: flex; align-items: center; gap: 6px; }
+        .aw-why ha-icon { --mdc-icon-size: 16px; flex-shrink: 0; }
+        .toast.long { white-space: normal; text-align: center; line-height: 1.4; width: max-content; }
+
         .senses { display: flex; flex-wrap: wrap; gap: 6px; }
         .link { display: inline-flex; align-items: center; gap: 2px; border: none; background: none; padding: 0; cursor: pointer;
           font-size: 12px; font-weight: 600; color: var(--accent); }
@@ -1269,8 +1591,13 @@
         :host([layout="dialog"]) .seg.big { max-width: 520px; }
         :host([layout="dialog"]) .list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
         :host([layout="dialog"]) .toggles { max-width: 620px; }
+        :host([layout="dialog"]) .away { flex-direction: row; flex-wrap: wrap; align-items: center; padding: 14px 14px 14px 16px; }
+        :host([layout="dialog"]) .aw-head { flex: 1 1 280px; width: auto; }
+        :host([layout="dialog"]) .away > .muted { order: 3; flex-basis: 100%; }
+        :host([layout="dialog"]) .aw-btns .pill { flex: 0 0 auto; }
+        :host([layout="dialog"]) .aw-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
         :host([layout="dialog"]) .cf { top: 50%; bottom: auto; left: 50%; right: auto; width: min(440px, 90vw); transform: translate(-50%, -50%); animation: fade-in .18s ease; }
-        @media (max-width: 900px) { :host([layout="dialog"]) .list { grid-template-columns: 1fr; } }
+        @media (max-width: 900px) { :host([layout="dialog"]) .list, :host([layout="dialog"]) .aw-list { grid-template-columns: 1fr; } }
       `];
     }
 
@@ -1307,8 +1634,8 @@
   window.openCadenceSheet = (opts = {}) => openSheet(opts || {});
   window.addEventListener("cadence-sheet-open", (e) => openSheet(e.detail || {}));
 
-  /* #cadence, #cadence-today, #cadence-screen, #pop-up-cadence */
-  const HASH = /^#(?:pop-up-)?cadence(?:-(now|today|screen))?$/;
+  /* #cadence, #cadence-today, #cadence-away, #cadence-screen, #pop-up-cadence */
+  const HASH = /^#(?:pop-up-)?cadence(?:-(now|today|away|screen))?$/;
   const checkHash = () => {
     const mt = location.hash.match(HASH);
     if (!mt) return;
@@ -1397,7 +1724,7 @@
           { name: "icon", selector: { icon: {} } },
           { name: "ribbon", selector: { boolean: {} } },
           { name: "vertical", selector: { boolean: {} } },
-          { name: "tab", selector: { select: { mode: "dropdown", options: [{ value: "now", label: "Now" }, { value: "today", label: "Today" }, { value: "screen", label: "This screen" }] } } },
+          { name: "tab", selector: { select: { mode: "dropdown", options: [{ value: "now", label: "Now" }, { value: "today", label: "Today" }, { value: "away", label: "Away" }, { value: "screen", label: "This screen" }] } } },
           { name: "entity", selector: { entity: { domain: "sensor" } } },
         ],
         computeLabel: (s) => ({ name: "Name", icon: "Icon", ribbon: "Show today's ribbon", vertical: "Vertical", tab: "Opens on", entity: "Cadence status entity" })[s.name],
@@ -1437,7 +1764,8 @@
       const { m, via } = current(this.hass);
       const st = m?.state;
       const color = !m ? "var(--disabled-color, #8a8a8a)" : STATE_COLOR[st];
-      const icon = c.icon || (m ? STATE_ICON[st] : "mdi:movie-open-play");
+      const aw = m?.away?.active ? m.away : null;
+      const icon = c.icon || (m ? (aw ? awayIcon(aw) : STATE_ICON[st]) : "mdi:movie-open-play");
       let primary, secondary;
       if (!m) {
         primary = c.name || "Cadence";
@@ -1451,6 +1779,10 @@
         else if (st === "off") bits.push(reasonText(this.hass, m));
         if (c.name && m.chapter) bits.splice(1, 0, m.chapter.name);
         secondary = bits.join(" · ");
+        if (aw) { // away says more than the chapter clock does
+          secondary = [st === "off" || st === "hold" ? SHORT[st] : "", `Away until ${fmtDay(this.hass, awayEnd(this.hass, aw), "bare")}`, awayLine(this.hass, aw, true)]
+            .filter(Boolean).join(" · ");
+        }
       }
       return html`
         <ha-card class="${c.vertical ? "vertical" : ""}" style="--tile-color:${color}" @click=${() => this._open()}
