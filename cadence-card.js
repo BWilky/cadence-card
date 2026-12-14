@@ -50,6 +50,9 @@
  * 1.1.0 (14 Dec 2026): Away mode.
  * 1.1.1 (14 Dec 2026): tablets no longer pop up by default when auto mode
  *   changes or someone takes over by hand; only when Home Assistant asks.
+ * 1.1.2 (14 Dec 2026): on phones the day ribbon is fitted, not to scale: every
+ *   chapter shows its whole name, with its start time under it.
+ * 1.1.3 (14 Dec 2026): the fitted ribbon scrolls sideways and opens centred on now.
  */
 (async () => {
   if (window.__cadenceCard) return;
@@ -65,7 +68,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.1.1";
+  const VERSION = "1.1.3";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -540,6 +543,34 @@
     .hours span:last-child { transform: translateX(-100%); }
     .sun { position: absolute; top: -1px; display: flex; align-items: center; gap: 2px; transform: translateX(-50%); }
     .sun ha-icon { --mdc-icon-size: 13px; color: var(--amber-color, #ffc107); }
+    /* day ribbon, fitted (phones): every chapter is at least as wide as its name, and wider the longer it
+       runs, so time goes left to right but not to scale; start times sit under each chapter. It scrolls
+       sideways when the day is wider than the screen, and opens centred on now (fitCentre). */
+    .rb-fit { --fade: 22px; display: flex; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+    .rb-fit::-webkit-scrollbar { display: none; }
+    .rb-fit.ml { -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fade)); mask-image: linear-gradient(90deg, transparent, #000 var(--fade)); }
+    .rb-fit.mr { -webkit-mask-image: linear-gradient(270deg, transparent, #000 var(--fade)); mask-image: linear-gradient(270deg, transparent, #000 var(--fade)); }
+    .rb-fit.ml.mr { -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
+      mask-image: linear-gradient(90deg, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); }
+    .fc { position: relative; flex: 1 0 auto; min-width: calc(var(--d) * 0.25px); display: flex; flex-direction: column; }
+    .fc .blk { position: relative; flex: none; height: 34px; padding: 0 8px; }
+    .fc .blk > span { position: relative; }
+    .fc .blk.cur { background: color-mix(in srgb, var(--c) 30%, transparent); }
+    .fc .done { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--c) 34%, transparent); pointer-events: none; }
+    .fc.gap .blk { border-left-color: transparent; cursor: default; font-weight: 500; }
+    .fc:first-child .blk { border-radius: 8px 0 0 8px; }
+    .fc:last-child .blk { border-radius: 0 8px 8px 0; }
+    .fc:first-child:last-child .blk { border-radius: 8px; }
+    .fa { position: relative; flex: none; height: 10px; margin-top: 4px; overflow: hidden; background: var(--soft); }
+    .fc:first-child .fa { border-radius: 5px 0 0 5px; }
+    .fc:last-child .fa { border-radius: 0 5px 5px 0; }
+    .ft { margin-top: 6px; padding: 0 8px 0 2px; font-size: 10.5px; line-height: 14px; white-space: nowrap; color: var(--secondary-text-color);
+      font-variant-numeric: tabular-nums; }
+    .fc.cur .ft { color: var(--primary-text-color); font-weight: 600; }
+    /* now: how far the current chapter has run fills its block, and a short line marks the spot on the band,
+       so the name is never crossed out */
+    .fc .now { top: 33px; bottom: auto; height: 17px; z-index: 1; }
+    .fc .now::before { top: -4px; }
     .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 11px; color: var(--secondary-text-color); }
     .legend i { display: inline-block; width: 14px; height: 6px; border-radius: 3px; margin-right: 5px; vertical-align: middle; background: var(--cad-auto); }
     .legend i.entity { background: repeating-linear-gradient(135deg, var(--cad-auto) 0 3px, transparent 3px 6px); }
@@ -547,7 +578,7 @@
   `;
 
   /* Draw the day: chapters on top, auto-mode band underneath, sun and now */
-  function ribbon(hass, m, { mini = false, onPick } = {}) {
+  function ribbon(hass, m, { mini = false, fit = false, onPick } = {}) {
     const now = nowParts(hass);
     const today = now.date === m.date;
     const nowMin = today ? now.min : null;
@@ -559,6 +590,7 @@
     const blocks = rows.map((x, i) => ({ ...x, b: i + 1 < rows.length ? rows[i + 1].a : 1440 })).filter((x) => x.b > x.a);
     const sr = minOf(m.sunrise), ss = minOf(m.sunset);
     const band = autoBand(m);
+    if (fit && !mini && blocks.length) return ribbonFit(hass, m, { blocks, band, nowMin, sr, ss, onPick });
     const nearSun = (min) => [sr, ss].some((x) => x != null && Math.abs(x - min) < 80);
     const hours = mini ? [] : [0, 6, 12, 18, 24].filter((h) => h === 0 || h === 24 || !nearSun(h * 60));
     return html`
@@ -587,6 +619,61 @@
             ${sr != null ? html`<span class="sun" style="left:${pct(sr)}"><ha-icon icon="mdi:weather-sunset-up"></ha-icon></span>` : ""}
             ${ss != null ? html`<span class="sun" style="left:${pct(ss)}"><ha-icon icon="mdi:weather-sunset-down"></ha-icon></span>` : ""}
           </div>` : ""}
+      </div>`;
+  }
+
+  /* The fitted ribbon scrolls: fade the side that has more, and keep now in the middle until someone moves it
+     (then leave it alone for a minute). Called by the sheet after each render. */
+  const fitEdges = (el) => {
+    const max = el.scrollWidth - el.clientWidth;
+    el.classList.toggle("ml", el.scrollLeft > 2);
+    el.classList.toggle("mr", el.scrollLeft < max - 2);
+  };
+  const fitTouched = (e) => { e.currentTarget._userAt = Date.now(); };
+  const fitCentre = (root) => root?.querySelectorAll(".rb-fit").forEach((el) => {
+    const now = el.querySelector(".now");
+    if (now && el.clientWidth && !(el._userAt && Date.now() - el._userAt < 60000)) {
+      el.scrollLeft += now.getBoundingClientRect().left - el.getBoundingClientRect().left - el.clientWidth / 2;
+    }
+    fitEdges(el);
+  });
+
+  /* The fitted day: one column per chapter (its name, the auto band under it, its start time). Each piece
+     of the band, the night and the now line is placed inside its own column, so they stay true to the
+     chapter they fall in while the columns themselves are not to scale. */
+  function ribbonFit(hass, m, { blocks, band, nowMin, sr, ss, onPick }) {
+    const cols = blocks[0].a > 0 ? [{ gap: true, a: 0, b: blocks[0].a, r: { name: m.carry_over?.name || "", color: "var(--cad-idle)" } }, ...blocks] : blocks;
+    const night = [sr != null ? { a: 0, b: sr } : null, ss != null ? { a: ss, b: 1440 } : null].filter(Boolean);
+    const time = (x) => `${x.r.pending ? "~" : ""}${minLabel(hass, x.a).replace(":00", "")}`;
+    // the parts of spans that fall inside one column, as left / width in percent of it
+    const inside = (spans, x) => spans
+      .map((n) => ({ ...n, a: Math.max(n.a, x.a), b: Math.min(n.b, x.b) }))
+      .filter((n) => n.b > n.a)
+      .map((n) => ({ ...n, style: `left:${((n.a - x.a) / (x.b - x.a)) * 100}%;width:${((n.b - n.a) / (x.b - x.a)) * 100}%` }));
+    return html`
+      <div class="rb ${m.auto_active ? "" : "off"}" role="img"
+        aria-label=${`Today: ${blocks.map((x) => `${x.r.name} ${minLabel(hass, x.a)}`).join(", ")}`}>
+        <div class="rb-fit" @scroll=${(e) => fitEdges(e.currentTarget)}
+          @pointerdown=${fitTouched} @touchstart=${fitTouched} @wheel=${fitTouched}>
+          ${cols.map((x) => {
+            const cur = !x.gap && m.chapter && m.chapter.id === x.r.id && minOf(m.chapter.start) === minOf(x.r.start);
+            const past = nowMin != null && x.b <= nowMin;
+            const here = nowMin != null && nowMin >= x.a && nowMin < x.b;
+            const nowAt = here ? ((nowMin - x.a) / (x.b - x.a)) * 100 : 0;
+            return html`
+              <div class="fc ${x.gap ? "gap" : ""} ${cur ? "cur" : ""}" style="--c:${x.r.color};--d:${x.b - x.a};flex-grow:${x.b - x.a}">
+                <div class="blk ${cur ? "cur" : ""} ${x.r.pending ? "wait" : ""} ${past ? "past" : ""}"
+                  title="${x.r.name} · ${minLabel(hass, x.a)}" @click=${onPick && !x.gap ? () => onPick(x.r) : null}>
+                  ${inside(night, x).map((n) => html`<div class="night" style=${n.style}></div>`)}
+                  ${here ? html`<div class="done" style="width:${nowAt}%"></div>` : ""}
+                  <span>${x.r.name}</span>
+                </div>
+                <div class="fa">${inside(band, x).map((n) => html`<div class="band ${n.kind}" style=${n.style}></div>`)}</div>
+                <div class="ft">${time(x)}</div>
+                ${here ? html`<div class="now" style="left:${nowAt}%"></div>` : ""}
+              </div>`;
+          })}
+        </div>
       </div>`;
   }
 
@@ -995,7 +1082,7 @@
 
         <section class="section">
           <div class="sec-head"><span>Today</span><span class="sec-sub" title=${m.template_reason || ""}>${m.template || "Nothing runs"}</span></div>
-          ${m.timeline.length ? ribbon(this.hass, m, { onPick: (r) => this._pick(r) }) : html`<div class="muted">No chapters today.</div>`}
+          ${m.timeline.length ? ribbon(this.hass, m, { fit: !this._dialog, onPick: (r) => this._pick(r) }) : html`<div class="muted">No chapters today.</div>`}
           <div class="legend">
             <span><i></i>Auto on</span>
             ${autoBand(m).some((x) => x.kind === "entity") ? html`<span><i class="entity"></i>${m.auto_entity ? `When ${friendly(this.hass, m.auto_entity)} is on` : "Follows the auto entity"}</span>` : ""}
@@ -1087,7 +1174,7 @@
       const rows = this._rows(m);
       const nowMin = rows[0]?.nowMin ?? null;
       return html`
-        ${m.timeline.length ? html`<section class="section">${ribbon(this.hass, m, { onPick: (r) => this._pick(r) })}</section>` : ""}
+        ${m.timeline.length ? html`<section class="section">${ribbon(this.hass, m, { fit: !this._dialog, onPick: (r) => this._pick(r) })}</section>` : ""}
         ${m.away?.active ? html`<div class="muted small aw-why"><ha-icon .icon=${awayIcon(m.away)}></ha-icon><span>${m.template_kind === "away"
           ? `${m.template_reason || "Away mode"}${m.template ? ` · ${m.template} runs while the building is empty` : ""}`
           : `Away mode · someone is here${m.template ? `, so ${m.template} runs` : ""}`}</span></div>` : ""}
@@ -1609,6 +1696,7 @@
       const { m } = current(this.hass);
       const st = m?.state || "none";
       if (this.getAttribute("state") !== st) this.setAttribute("state", st);
+      fitCentre(this.renderRoot);
     }
   }
   if (!customElements.get("cadence-sheet")) customElements.define("cadence-sheet", CadenceSheet);

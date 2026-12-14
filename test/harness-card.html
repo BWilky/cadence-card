@@ -13,6 +13,7 @@
     &auto=off     auto mode turned off for today
     &hold=1       Cadence reports a hold
     &tab=         now | today | away | screen (the page that opens)
+    &names=long   longer chapter names and uneven lengths (the fitted ribbon on a phone)
     &answer=      ok (default) | none (Cadence never answers) | refuse (every away command is refused)
     &script=      new (default) | old (script without the away fields) | none (no script: cadence_command event)
     &theme=       dark (default) | light
@@ -132,6 +133,11 @@ const NORMAL = {
     row("close", "Close", "#76a5af", "clock", "21:30", { variants: [] }),
   ],
 };
+// &names=long: longer chapter names and uneven lengths, to try the fitted ribbon on a phone
+if (q.get("names") === "long") {
+  const L = [["Nightlight", "00:00"], ["Coffee Bar", "06:46"], ["Daytime", "08:30"], ["Default Evening", "18:30"], ["Nightlight", "20:00"]];
+  NORMAL.timeline.forEach((r, i) => Object.assign(r, { name: L[i][0], start: iso(L[i][1]), nominal: iso(L[i][1]), pending: i === 4 }));
+}
 const AWAY_T = {
   name: "Away", id: "away", kind: "away",
   timeline: [
