@@ -45,7 +45,7 @@
  * script.cadence_command must pass on action, start, end and period_id.
  * On an older Cadence none of this shows.
  *
- * Source: https://github.com/bwilky/cadence (card/). Added 26 Oct 2026.
+ * Source: https://github.com/BWilky/cadence-card. Added 26 Oct 2026.
  * 1.1.0 (14 Dec 2026): Away mode.
  */
 (async () => {
@@ -1830,7 +1830,7 @@
     window.customCards.push({
       type: "cadence-card", name: "Cadence", preview: false,
       description: "Cadence auto mode at a glance; tap for the day, the schedule and controls.",
-      documentationURL: "https://github.com/bwilky/cadence/tree/main/card",
+      documentationURL: "https://github.com/BWilky/cadence-card",
     });
   }
 
