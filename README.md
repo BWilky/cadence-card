@@ -17,7 +17,7 @@ has them: the template picker from 0.8.1, music on the timeline from 0.8.2, **aw
 1. Copy `cadence-card.js` and, if you want the phone view, `station-cadence-view.js` to
    `/config/www/` on the Home Assistant host.
 2. **Settings → Dashboards → ⋮ → Resources → Add resource**, once per file: URL
-   `/local/cadence-card.js?v=1.1.3`, type *JavaScript module*. Bump the `?v=` after every update,
+   `/local/cadence-card.js?v=1.1.4`, type *JavaScript module*. Bump the `?v=` after every update,
    because `/local/` is cached for 31 days.
 3. Create the [command script](#command-script) so that non-admin screens can control Cadence.
 

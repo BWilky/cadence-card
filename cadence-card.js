@@ -53,6 +53,8 @@
  * 1.1.2 (14 Dec 2026): on phones the day ribbon is fitted, not to scale: every
  *   chapter shows its whole name, with its start time under it.
  * 1.1.3 (14 Dec 2026): the fitted ribbon scrolls sideways and opens centred on now.
+ * 1.1.4 (14 Dec 2026): in the fitted ribbon a chapter is one plain block: no coloured
+ *   edge at its start and no darker night tint across part of it.
  */
 (async () => {
   if (window.__cadenceCard) return;
@@ -68,7 +70,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.1.3";
+  const VERSION = "1.1.4";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -553,11 +555,11 @@
     .rb-fit.ml.mr { -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
       mask-image: linear-gradient(90deg, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); }
     .fc { position: relative; flex: 1 0 auto; min-width: calc(var(--d) * 0.25px); display: flex; flex-direction: column; }
-    .fc .blk { position: relative; flex: none; height: 34px; padding: 0 8px; }
+    .fc .blk { position: relative; flex: none; height: 34px; padding: 0 8px; border-left: none; }
     .fc .blk > span { position: relative; }
     .fc .blk.cur { background: color-mix(in srgb, var(--c) 30%, transparent); }
     .fc .done { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--c) 34%, transparent); pointer-events: none; }
-    .fc.gap .blk { border-left-color: transparent; cursor: default; font-weight: 500; }
+    .fc.gap .blk { cursor: default; font-weight: 500; }
     .fc:first-child .blk { border-radius: 8px 0 0 8px; }
     .fc:last-child .blk { border-radius: 0 8px 8px 0; }
     .fc:first-child:last-child .blk { border-radius: 8px; }
@@ -590,7 +592,7 @@
     const blocks = rows.map((x, i) => ({ ...x, b: i + 1 < rows.length ? rows[i + 1].a : 1440 })).filter((x) => x.b > x.a);
     const sr = minOf(m.sunrise), ss = minOf(m.sunset);
     const band = autoBand(m);
-    if (fit && !mini && blocks.length) return ribbonFit(hass, m, { blocks, band, nowMin, sr, ss, onPick });
+    if (fit && !mini && blocks.length) return ribbonFit(hass, m, { blocks, band, nowMin, onPick });
     const nearSun = (min) => [sr, ss].some((x) => x != null && Math.abs(x - min) < 80);
     const hours = mini ? [] : [0, 6, 12, 18, 24].filter((h) => h === 0 || h === 24 || !nearSun(h * 60));
     return html`
@@ -639,11 +641,11 @@
   });
 
   /* The fitted day: one column per chapter (its name, the auto band under it, its start time). Each piece
-     of the band, the night and the now line is placed inside its own column, so they stay true to the
-     chapter they fall in while the columns themselves are not to scale. */
-  function ribbonFit(hass, m, { blocks, band, nowMin, sr, ss, onPick }) {
+     of the band and the now line is placed inside its own column, so they stay true to the chapter they
+     fall in while the columns themselves are not to scale. A chapter is one plain block: no coloured edge
+     and no night tint, which both read as another chapter starting. */
+  function ribbonFit(hass, m, { blocks, band, nowMin, onPick }) {
     const cols = blocks[0].a > 0 ? [{ gap: true, a: 0, b: blocks[0].a, r: { name: m.carry_over?.name || "", color: "var(--cad-idle)" } }, ...blocks] : blocks;
-    const night = [sr != null ? { a: 0, b: sr } : null, ss != null ? { a: ss, b: 1440 } : null].filter(Boolean);
     const time = (x) => `${x.r.pending ? "~" : ""}${minLabel(hass, x.a).replace(":00", "")}`;
     // the parts of spans that fall inside one column, as left / width in percent of it
     const inside = (spans, x) => spans
@@ -664,7 +666,6 @@
               <div class="fc ${x.gap ? "gap" : ""} ${cur ? "cur" : ""}" style="--c:${x.r.color};--d:${x.b - x.a};flex-grow:${x.b - x.a}">
                 <div class="blk ${cur ? "cur" : ""} ${x.r.pending ? "wait" : ""} ${past ? "past" : ""}"
                   title="${x.r.name} · ${minLabel(hass, x.a)}" @click=${onPick && !x.gap ? () => onPick(x.r) : null}>
-                  ${inside(night, x).map((n) => html`<div class="night" style=${n.style}></div>`)}
                   ${here ? html`<div class="done" style="width:${nowAt}%"></div>` : ""}
                   <span>${x.r.name}</span>
                 </div>
