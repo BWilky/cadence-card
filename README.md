@@ -17,7 +17,7 @@ has them: the template picker from 0.8.1, music on the timeline from 0.8.2, **aw
 1. Copy `cadence-card.js` and, if you want the phone view, `station-cadence-view.js` to
    `/config/www/` on the Home Assistant host.
 2. **Settings → Dashboards → ⋮ → Resources → Add resource**, once per file: URL
-   `/local/cadence-card.js?v=1.1.0`, type *JavaScript module*. Bump the `?v=` after every update,
+   `/local/cadence-card.js?v=1.1.1`, type *JavaScript module*. Bump the `?v=` after every update,
    because `/local/` is cached for 31 days.
 3. Create the [command script](#command-script) so that non-admin screens can control Cadence.
 
@@ -65,8 +65,8 @@ Each screen can open the card on its own. The settings live on the screen itself
 | Trigger | Tablets | Phones |
 | --- | --- | --- |
 | `ask`: Home Assistant asks | on | on |
-| `auto`: auto mode turns on or off | on | off |
-| `hold`: someone changes things by hand | on | off |
+| `auto`: auto mode turns on or off | off | off |
+| `hold`: someone changes things by hand | off | off |
 | `chapter`: a new chapter starts | off | off |
 
 A pop-up says why it opened and closes after two minutes on a tablet, or one minute on a phone,

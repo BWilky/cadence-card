@@ -27,7 +27,8 @@
  *   auto     auto mode turns on or off
  *   hold     someone changes the lights by hand and Cadence holds
  *   chapter  a new chapter starts
- *   Defaults: tablets ask + auto + hold, phones ask only. Pop-ups close after
+ *   Defaults: ask only, on tablets and phones; the rest is off until a screen
+ *   (or a card's `popup:`) turns it on. Pop-ups close after
  *   2 min (tablets) / 1 min (phones) without a touch.
  *
  * Data: sensor.cadence_status, published by the Cadence app (0.5.0+), so every
@@ -47,6 +48,8 @@
  *
  * Source: https://github.com/BWilky/cadence-card. Added 26 Oct 2026.
  * 1.1.0 (14 Dec 2026): Away mode.
+ * 1.1.1 (14 Dec 2026): tablets no longer pop up by default when auto mode
+ *   changes or someone takes over by hand; only when Home Assistant asks.
  */
 (async () => {
   if (window.__cadenceCard) return;
@@ -62,7 +65,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.1.0";
+  const VERSION = "1.1.1";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -459,7 +462,8 @@
   const lastCommand = (hass) => hass?.states?.[entityId]?.attributes?.last_command || null;
 
   /* ---------- pop-up preferences (per screen) ---------- */
-  const POP_DEFAULTS = { tablet: { ask: true, auto: true, hold: true, chapter: false }, phone: { ask: true, auto: false, hold: false, chapter: false } };
+  // nothing opens on its own unless Home Assistant asks; a screen opts in to the rest under "This screen"
+  const POP_DEFAULTS = { tablet: { ask: true, auto: false, hold: false, chapter: false }, phone: { ask: true, auto: false, hold: false, chapter: false } };
   let cardPopup = null; // defaults from a card's `popup:` config on this dashboard
   const popOwn = () => { try { return JSON.parse(store.get(POP_KEY) || "{}") || {}; } catch (e) { return {}; } };
   const popPrefs = () => ({ ...POP_DEFAULTS[isTablet() ? "tablet" : "phone"], ...(cardPopup || {}), ...popOwn() });

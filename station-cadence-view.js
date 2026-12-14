@@ -21,10 +21,10 @@
  *     While an away period runs, a banner says until when and what the
  *     building is doing (away lights on, someone is here, going back), with
  *     "End away" (asks first) and, during a visit, "Away lights now". It sits
- *     in the Cadence panel, and under the top row while the zone rows show.
+ *     in the Cadence panel; while the zone rows show, the Cadence tile on top
+ *     reads "Away until …" and nothing else is added there.
  *     An "Away" button (beside the template button; in the strip while auto
- *     mode is off; with `actions` a tile while the row stays within five
- *     columns, else a line under it) opens a sheet: where it stands,
+ *     mode is off) opens a sheet: where it stands,
  *     the away times queued (removing one asks first) and "Add away time":
  *     start today or on a date, end after 1 day to 2 weeks or on a date.
  *     Whole days in Home Assistant's time zone. A queued away time shows as
@@ -79,6 +79,9 @@
  * 1.7.1: the footer scrolls with the zone list (its last item); a soft fade at the top of the list
  *        shows once it is scrolled, so a half-hidden zone row does not look chopped.
  * 1.8.0: Away mode: banner, start / schedule / end, queue (Cadence 0.9.0+).
+ * 1.8.1: the robot icon in the Cadence panel opens the full Cadence sheet (cadence-card).
+ * 1.8.2: Away no longer sits under the top row or takes a tile of its own: the Cadence tile names it while
+ *   it is on, and the Away button in the Cadence panel opens the Away sheet.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -94,7 +97,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.8.0";
+  const VERSION = "1.8.2";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -293,11 +296,11 @@
     }
     return "Away lights on";
   }
-  /* under the name of the Away button; short for a tile, where the name "Away" starts the sentence */
-  function awayHint(hass, a, short) {
-    if (a.active) return short ? (awayEnd(a) ? `until ${fmtDay(hass, awayEnd(a), false)}` : "On") : `${awayUntil(hass, a)} · ${awayLine(hass, a)}`;
+  /* what the Away button says to a screen reader */
+  function awayHint(hass, a) {
+    if (a.active) return `${awayUntil(hass, a)} · ${awayLine(hass, a)}`;
     const q = awayNext(a);
-    if (q) return short ? `from ${fmtDay(hass, q.start, false)}` : awayFrom(hass, q);
+    if (q) return awayFrom(hass, q);
     return a.configured ? "Off" : "Not set up";
   }
   const endAwayOpts = (a) => ({
@@ -1292,34 +1295,29 @@
       const foot = !!c.zones_footer;
       const dark = !!this._hass.themes?.darkMode;
       const cls = `wrap ${auto ? "is-auto" : "is-off"} ${zopen ? "zopen" : ""} ${zgap ? "zgap" : ""} ${foot ? "has-foot" : ""} ${dark ? "dark" : ""}`;
-      // Away: in the panel while it shows; under the top row while the zones show (auto off included).
-      // Its button is a tile while the tile row has room (5 columns), else a line under the row.
-      const awayTile = tiles && c.actions.length <= 2;
-      const away = this._awayNote(m, tiles && !awayTile);
       return html`
         <div class=${cls} style="--h:${c.height || DEF.height};--gap-panel:${pg};--gap-zones:${zg}">
-          ${tiles ? this._tiles(m, st, zopen, missing, awayTile) : auto ? this._switch(m, st, zopen) : html`<div class="slot strip-slot">${this._strip(m, st, missing)}</div>`}
-          ${away ? html`<div class="slot away-slot" ?inert=${!zopen} aria-hidden=${zopen ? "false" : "true"}><ha-card class="awaycard">${away}</ha-card></div>` : ""}
-          ${auto ? html`<div class="slot panel-slot" ?inert=${zopen}>${this._panel(m, st, awayTile)}</div>` : ""}
+          ${tiles ? this._tiles(m, st, zopen, missing) : auto ? this._switch(m, st, zopen) : html`<div class="slot strip-slot">${this._strip(m, st, missing)}</div>`}
+          ${auto ? html`<div class="slot panel-slot" ?inert=${zopen}>${this._panel(m, st)}</div>` : ""}
           <div class="slot zones" ?inert=${!zopen} aria-hidden=${zopen ? "false" : "true"} @scroll=${(e) => this._onZScroll(e)}><div class="ztop" aria-hidden="true"></div>${this._zonesEl || ""}${foot ? this._foot() : ""}</div>
           ${this._toastMsg ? html`<div class="toast" role="status">${this._toastMsg}</div>` : ""}
         </div>`;
     }
 
-    /* Away where the card shows it: the banner while a period runs, one line while one is queued, else nothing;
-       with entry (no other Away button in sight) the line stays: "Away mode · Off". All of them open the Away sheet. */
-    _awayNote(m, entry) {
+    /* Away in the panel: the banner while a period runs, one line while one is queued, else nothing (the Away
+       button beside the template is the way in). Both open the Away sheet. The top row only names it: the
+       Cadence tile reads "Away until …" while a period runs. */
+    _awayNote(m) {
       const a = awayOf(m);
       if (!a) return "";
       const open = (e) => this._openAway(e);
       if (a.active) return awayBox(this._hass, a, { busy: this._busy, end: (e) => this._awayEnd(e), now: (e) => this._awayNow(e), open });
       const q = awayNext(a);
-      if (!q && !entry) return "";
-      const txt = q ? awayFrom(this._hass, q) : "Away mode";
-      const tail = q ? "" : awayHint(this._hass, a);
+      if (!q) return "";
+      const txt = awayFrom(this._hass, q);
       return html`
-        <button class="awayq ${q ? "" : "idle"}" @click=${open} aria-label=${`${txt}${tail ? `: ${tail}` : ""}. Open Away mode`}>
-          <ha-icon icon=${AWAY_ICON}></ha-icon><span>${txt}</span>${tail ? html`<i>${tail}</i>` : ""}<ha-icon class="aq-go" icon="mdi:chevron-right"></ha-icon>
+        <button class="awayq" @click=${open} aria-label=${`${txt}. Open Away mode`}>
+          <ha-icon icon=${AWAY_ICON}></ha-icon><span>${txt}</span><ha-icon class="aq-go" icon="mdi:chevron-right"></ha-icon>
         </button>`;
     }
     /* the Away button as a pill: beside the template button, and in the strip while auto mode is off */
@@ -1361,7 +1359,7 @@
         </ha-card>`;
     }
 
-    _panel(m, st, awayTile) {
+    _panel(m, st) {
       const h = this._hass;
       const aw = awayOf(m)?.active;
       const now = nowParts(h);
@@ -1374,7 +1372,7 @@
         <ha-card class="panel" style="--sc:${color}">
           <div class="hero">
             <div class="h-top">
-              <div class="h-icon ${st}"><ha-icon .icon=${STATE_ICON[st]}></ha-icon></div>
+              <button class="h-icon ${st}" aria-label="Open Cadence" @click=${(e) => this._openSheet("now", e)}><ha-icon .icon=${STATE_ICON[st]}></ha-icon></button>
               <div class="h-text">
                 <span class="h-kicker">${st === "hold" ? "Auto mode · holding" : aw ? "Auto mode · away" : "Auto mode"}${m.dry_run ? html` <span class="dry" title="Cadence logs what it would do and leaves the building alone">Dry run</span>` : ""}</span>
                 <span class="h-line">
@@ -1407,7 +1405,7 @@
                 <button class="tpl" @click=${(e) => this._openTemplates(e)} aria-label=${`Today's template: ${m.template || "none"}. Change template`}>
                   <ha-icon icon="mdi:calendar-sync-outline"></ha-icon><span class="tpl-name">${m.template || "No template"}</span><ha-icon class="tpl-chev" icon="mdi:chevron-down"></ha-icon>
                 </button>` : m.template ? html`<span class="tl-tpl">${m.template}</span>` : ""}
-              ${awayTile ? "" : this._awayPill(m, "tpl awy")}
+              ${this._awayPill(m, "tpl awy")}
             </div>
             <button class="skip" @click=${(e) => this._openSheet("today", e)}>Skip ahead<ha-icon icon="mdi:chevron-right"></ha-icon></button>
           </div>
@@ -1560,34 +1558,14 @@
     }
 
     /* one row of equal tiles: Light Zones / Cadence (double wide) and one tile per action */
-    _tiles(m, st, zopen, missing, awayTile) {
+    _tiles(m, st, zopen, missing) {
       const acts = this._config.actions || [];
-      const away = awayTile ? this._awayTile(m) : "";
       return html`
-        <div class="tiles" style="--cols:${2 + acts.length + (away ? 1 : 0)}">
+        <div class="tiles" style="--cols:${2 + acts.length}">
           ${this._zoneTile(m, st, zopen, missing)}
           ${acts.map((a, i) => this._actTile(a, i))}
-          ${away}
         </div>`;
     }
-    /* the Away button as a tile: "Away" over "until Dec 30", "from Dec 20", "Off" or "Not set up" */
-    _awayTile(m) {
-      const a = awayOf(m);
-      if (!a) return "";
-      const h = this._hass;
-      const on = a.active || !!awayNext(a);
-      const go = (e) => this._openAway(e);
-      return html`
-        <ha-card class="tile awy ${on ? "on" : ""}" role="button" tabindex="0" aria-label=${`Away mode: ${awayHint(h, a)}. Open`}
-          @click=${go} @keydown=${(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(e); } }}>
-          <div class="face">
-            <div class="t-icon"><ha-icon icon=${AWAY_ICON}></ha-icon></div>
-            <span class="t-name">Away</span>
-            <span class="t-sub">${awayHint(h, a, true)}</span>
-          </div>
-        </ha-card>`;
-    }
-
     /* names what is hidden: Light Zones while Cadence shows, Cadence while the zones show */
     _zoneTile(m, st, zopen, missing) {
       const h = this._hass;
@@ -1696,13 +1674,6 @@
         .strip-slot { max-height: 0; opacity: 0; overflow: hidden; margin-bottom: -8px; flex-shrink: 0;
           transition: max-height .32s cubic-bezier(.3,.9,.3,1), opacity .25s, margin .32s; }
         .zopen .strip-slot { max-height: 90px; opacity: 1; margin-bottom: 0; }
-        /* Away under the top row: only while the zones show (the panel carries it otherwise) */
-        .away-slot { max-height: 0; opacity: 0; overflow: hidden; margin-bottom: -8px; flex-shrink: 0;
-          transition: max-height .32s cubic-bezier(.3,.9,.3,1), opacity .25s, margin .32s; }
-        .zopen .away-slot { max-height: 180px; opacity: 1; margin-bottom: 0; }
-        .is-off .away-slot { transition: none; }
-        .awaycard { padding: 4px; }
-        .awaycard .awaybox, .awaycard .awayq { background: none; }
         /* auto mode: the switch card on top, then whichever body is open */
         .is-auto > .switch { order: 0; }
         .is-auto > .zones { order: 1; }
@@ -1728,7 +1699,7 @@
         .zf > span { overflow: hidden; text-overflow: ellipsis; }
         .zf ha-icon { --mdc-icon-size: 15px; flex-shrink: 0; filter: drop-shadow(0 1px 0 rgba(255,255,255,.9)); }
         .dark .zf ha-icon { filter: drop-shadow(0 -1px 0 rgba(0,0,0,.75)); }
-        @media (prefers-reduced-motion: reduce) { .panel-slot, .zones, .strip-slot, .away-slot { transition: none; } }
+        @media (prefers-reduced-motion: reduce) { .panel-slot, .zones, .strip-slot { transition: none; } }
 
         ha-card { -webkit-tap-highlight-color: transparent; }
 
@@ -1796,10 +1767,6 @@
         .t-sub { max-width: 100%; margin-top: -5px; font-size: 11px; line-height: 14px; color: var(--secondary-text-color);
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .t-sub.on { color: color-mix(in srgb, var(--lamp) 50%, var(--primary-text-color)); }
-        .tile.awy { --tc: var(--secondary-text-color); }
-        .tile.awy .t-icon { background: rgba(150,150,150,.1); }
-        .tile.awy.on { --tc: var(--cad-away); }
-        .tile.awy.on .t-icon { background: color-mix(in srgb, var(--tc) 18%, transparent); }
         .tile.run .t-icon::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--tc);
           border-right-color: transparent; border-bottom-color: transparent; animation: t-rot .9s linear infinite; }
         @keyframes t-rot { to { transform: rotate(360deg); } }
@@ -1810,7 +1777,8 @@
         .hero { padding: 10px 12px 10px 14px; display: flex; flex-direction: column; gap: 8px; }
         .h-top { display: flex; align-items: center; gap: 10px; }
         .h-icon { width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
-          color: var(--sc); background: color-mix(in srgb, var(--sc) 14%, transparent); }
+          color: var(--sc); background: color-mix(in srgb, var(--sc) 14%, transparent); border: none; padding: 0; cursor: pointer; transition: transform .1s; }
+        .h-icon:active { transform: scale(.92); }
         .h-icon ha-icon { --mdc-icon-size: 20px; }
         .h-text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
         .h-kicker { font-size: 10.5px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; color: var(--sc); line-height: 14px; white-space: nowrap; }
@@ -1849,8 +1817,7 @@
           font-size: 12.5px; line-height: 18px; text-align: left; cursor: pointer; }
         .awayq > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .awayq ha-icon { --mdc-icon-size: 18px; flex-shrink: 0; color: var(--cad-away); }
-        .awayq .aq-go, .awayq.idle ha-icon { color: var(--secondary-text-color); }
-        .awayq i { flex-shrink: 0; font-style: normal; color: var(--secondary-text-color); }
+        .awayq .aq-go { color: var(--secondary-text-color); }
         .awayq:active { filter: brightness(.94); }
 
         .tl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 6px 14px;
