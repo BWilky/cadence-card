@@ -1,0 +1,354 @@
+/**
+ * station-cadence-tablet — Cadence beside the light zones, for wall tablets
+ * ---------------------------------------------------------------------------
+ * Wraps a tablet's block of zone tiles and gives it two looks:
+ *
+ *   Cadence   (auto mode on) two columns: the Cadence panel on the left (chapter, how far it
+ *             has run, where the building stands, today's chapters), the zones as condensed
+ *             rows on the right. The rows are the same zone cards with `layout: row`, made
+ *             from the tiles' own settings, so there is no second list to keep.
+ *   Zones     the zone tiles, exactly as the card you hand it draws them. This is what shows
+ *             while auto mode is off or Cadence is not running, and after the toggle button
+ *             is tapped. Left untouched for `idle_minutes` it goes back to Cadence.
+ *
+ * The panel is view-only: no Turn off auto, Skip ahead, template or Away controls. "Resume"
+ * stays, because the zone buttons on the same screen are what put Cadence on hold.
+ *
+ * Made for slow tablets: the swap is instant (no animation), and only the set that shows
+ * is kept up to date; the other one is off the page until it is wanted.
+ *
+ * Each screen flips on its own (the choice lives in the page, not in Home Assistant), and a
+ * reload starts on Cadence.
+ *
+ * Needs station-cadence-view 1.10.0+ loaded as a resource: the panel is that card's own, so
+ * the two never drift apart. Without it the zone tiles simply stay.
+ *
+ * Config:
+ *   type: custom:station-cadence-tablet
+ *   zones: { any card, normally the grid of zone tiles }   (required)
+ *   entity: sensor.cadence_status                            (default)
+ *   script: script.cadence_command                           (default)
+ *   idle_minutes: 5        (zone tiles go back to Cadence after this long untouched; 0 = they stay)
+ *   row: { ... }           (optional: keys laid over every generated row, after `layout: row`)
+ *   section_gap: 8         (optional: the sections page's own gap between its columns, in px or a
+ *                           CSS length, so the page's columns sit as close as the zone columns.
+ *                           Set on the page while this card is on it, and given back after.)
+ *
+ * The toggle, a small tile for anywhere on the same page:
+ *   type: custom:station-cadence-tablet-button
+ *   entity: sensor.cadence_status                            (default)
+ *   zones_title: Light Zones                                 (default)
+ *   While Cadence shows it reads "Light Zones · 6 of 8 lit" and brings the tiles; while the
+ *   tiles show it reads "Cadence · <chapter>" and brings Cadence back. With auto mode off it
+ *   reads "Cadence · Auto off" and does nothing.
+ *
+ * No outside downloads: built on Home Assistant's own Lit, like the other cards here.
+ * Added 14 Dec 2026.
+ */
+(async () => {
+  if (window.__stationCadenceTablet) return;
+  window.__stationCadenceTablet = true;
+
+  await Promise.race([
+    customElements.whenDefined("ha-panel-lovelace"),
+    customElements.whenDefined("hc-lovelace"),
+  ]);
+  const Base = Object.getPrototypeOf(
+    customElements.get("ha-panel-lovelace") || customElements.get("hc-lovelace")
+  );
+  const html = Base.prototype.html;
+  const css = Base.prototype.css;
+
+  const VERSION = "1.0.0";
+  const DEF = { entity: "sensor.cadence_status", script: "script.cadence_command", zonesTitle: "Light Zones", idle: 5 };
+  const DEAD = ["unavailable", "unknown"];
+  const GAP_VAR = "--ha-view-sections-column-gap";
+  const len = (v) => (typeof v === "number" || /^\d+(\.\d+)?$/.test(String(v)) ? `${v}px` : String(v));
+
+  /* ---------- which of the two shows: one answer for the page ---------- */
+  const onTouch = () => { store.touchAt = Date.now(); };
+  const store = {
+    mode: "cadence", touchAt: 0, idleMs: DEF.idle * 60000, lightIds: [], subs: new Set(), timer: null,
+    tell() { this.subs.forEach((f) => f()); },
+    set(mode) {
+      if (mode === this.mode) return;
+      this.mode = mode;
+      this.touchAt = Date.now();
+      this.watch();
+      this.tell();
+    },
+    /* while the zone tiles show, any touch on the page keeps them; left alone they go back to Cadence */
+    watch() {
+      clearInterval(this.timer);
+      this.timer = null;
+      window.removeEventListener("pointerdown", onTouch, true);
+      if (this.mode !== "zones" || !(this.idleMs > 0)) return;
+      window.addEventListener("pointerdown", onTouch, { capture: true, passive: true });
+      this.timer = setInterval(() => {
+        if (Date.now() - this.touchAt >= this.idleMs) this.set("cadence");
+      }, Math.max(250, Math.min(5000, this.idleMs / 4)));
+    },
+  };
+
+  /* ---------- Cadence, as much of it as these two need ---------- */
+  function cadence(hass, eid) {
+    const st = hass?.states?.[eid];
+    if (!st) return { state: "none", missing: true };
+    if (DEAD.includes(st.state)) return { state: "none" };
+    const a = st.attributes || {};
+    const state = !a.auto_active ? "off" : a.hold?.active ? "hold" : !a.chapter ? "idle" : "auto";
+    return { state, chapter: a.chapter?.name || "", away: !!a.away?.active };
+  }
+  const isAuto = (state) => state === "auto" || state === "hold" || state === "idle";
+  const STATE_COLOR = { auto: "var(--success-color, #43a047)", hold: "var(--orange-color, #ff9800)", idle: "#7d8ea3", off: "var(--disabled-color, #8a8a8a)", none: "var(--disabled-color, #8a8a8a)" };
+  const STATE_ICON = { auto: "mdi:robot-outline", hold: "mdi:hand-back-left-outline", idle: "mdi:robot-confused-outline", off: "mdi:robot-off-outline", none: "mdi:robot-off-outline" };
+
+  /* the cards inside the zones card: the leaves, whatever stacks or grids hold them */
+  function leaves(cfg, out = []) {
+    if (Array.isArray(cfg?.cards)) cfg.cards.forEach((c) => leaves(c, out));
+    else if (cfg && typeof cfg === "object") out.push(cfg);
+    return out;
+  }
+  const lightIds = (cfg) => leaves(cfg).map((c) => c.lightcount_entity || c.light_count_entity).filter((e) => typeof e === "string");
+  const isLit = (s) => !["lights off", "unavailable", "unknown", "off", "0", "null", ""].includes(String(s ?? "").toLowerCase().trim());
+
+  /* ================================================================== */
+  /* The zone block                                                      */
+  /* ================================================================== */
+  class CadenceTablet extends Base {
+    static get properties() { return { _config: { state: true } }; }
+    static getStubConfig() { return { zones: { type: "grid", columns: 2, square: false, cards: [] } }; }
+
+    constructor() {
+      super();
+      this._sub = () => this.requestUpdate();
+    }
+
+    setConfig(config) {
+      if (!config || typeof config !== "object") throw new Error("Invalid configuration");
+      if (!config.zones || typeof config.zones !== "object") throw new Error("zones is required: the card that holds the zone tiles");
+      const same = this._config && JSON.stringify(this._config) === JSON.stringify(config);
+      this._config = { ...config };
+      store.lightIds = lightIds(config.zones);
+      const idle = config.idle_minutes == null ? DEF.idle : Number(config.idle_minutes);
+      store.idleMs = (idle > 0 ? idle : 0) * 60000;
+      store.watch();
+      store.tell();
+      if (!same) this._build();
+      if (this.isConnected) this._gap(true);
+    }
+    getCardSize() { return 12; }
+    getGridOptions() { return { columns: "full", rows: 10, min_rows: 6 }; }
+    _eid() { return this._config?.entity || DEF.entity; }
+
+    set hass(h) {
+      this._hass = h;
+      const auto = isAuto(cadence(h, this._eid()).state);
+      if (auto && this._wasAuto === false) store.set("cadence");   // auto mode came on: show Cadence
+      this._wasAuto = auto;
+      if (this._wants() !== this._shown) this.requestUpdate();
+      else this._feed();
+    }
+    get hass() { return this._hass; }
+
+    connectedCallback() {
+      super.connectedCallback();
+      store.subs.add(this._sub);
+      this._gap(true);
+      this.requestUpdate();
+    }
+    disconnectedCallback() {
+      store.subs.delete(this._sub);
+      this._gap(false);
+      super.disconnectedCallback();
+    }
+
+    async _build() {
+      const c = this._config;
+      const gen = (this._gen = (this._gen || 0) + 1);
+      let helpers;
+      try {
+        helpers = await window.loadCardHelpers();
+      } catch (err) {
+        console.warn("[station-cadence-tablet] card helpers", err);
+        return;
+      }
+      if (gen !== this._gen) return;
+      const make = (cfg) => {
+        const el = helpers.createCardElement(cfg);
+        el.addEventListener("ll-rebuild", (ev) => { ev.stopPropagation(); this._build(); }, { once: true });
+        return el;
+      };
+      try {
+        this._zonesEl = make(c.zones);
+        this._rowEls = leaves(c.zones).map((z) => make({ ...z, layout: "row", ...(c.row || {}) }));
+      } catch (err) {
+        console.warn("[station-cadence-tablet] zones", err);
+        return;
+      }
+      this._viewEl = null;
+      // the panel is station-cadence-view's own; without one that can come alone, the tiles stay.
+      // Normally it is loaded already, and the first paint goes straight to the right look
+      if (!customElements.get("station-cadence-view")) {
+        this.requestUpdate();
+        await customElements.whenDefined("station-cadence-view");
+        if (gen !== this._gen) return;
+      }
+      if (customElements.get("station-cadence-view").panelOnly) {
+        const v = document.createElement("station-cadence-view");
+        v.setConfig({ type: "custom:station-cadence-view", entity: this._eid(), script: c.script || DEF.script, panel_only: true, readonly: true, height: "100%" });
+        this._viewEl = v;
+      } else {
+        console.warn("[station-cadence-tablet] station-cadence-view 1.10.0 or newer is needed for the Cadence panel; showing the zone tiles only");
+      }
+      this.requestUpdate();
+    }
+
+    /* Cadence shows when the page says so, auto mode is on and the panel is there to show */
+    _wants() {
+      return !!this._viewEl && !!this._rowEls && store.mode === "cadence" && isAuto(cadence(this._hass, this._eid()).state);
+    }
+    /* only the set on the page gets the new state */
+    _feed() {
+      const h = this._hass;
+      if (!h) return;
+      const els = this._shown ? [this._viewEl, ...this._rowEls] : [this._zonesEl];
+      els.forEach((el) => { if (el && el.hass !== h) el.hass = h; });
+    }
+    /* the sections page's own column gap, while this card is on it */
+    _gap(on) {
+      const g = this._config?.section_gap;
+      if (this._gapView) { this._gapView.style.removeProperty(GAP_VAR); this._gapView = null; }
+      if (!on || g == null || g === "") return;
+      let n = this;
+      while (n && n.localName !== "hui-sections-view") n = n.parentNode || n.host;
+      if (!n) return;
+      n.style.setProperty(GAP_VAR, len(g));
+      this._gapView = n;
+    }
+
+    willUpdate() {
+      this._shown = this._wants();
+      this.setAttribute("mode", this._shown ? "cadence" : "zones");
+      this._feed();
+    }
+    render() {
+      if (!this._config) return html``;
+      return this._shown
+        ? html`<div class="two"><div class="cad">${this._viewEl}</div><div class="rows">${this._rowEls}</div></div>`
+        : html`<div class="zones">${this._zonesEl || ""}</div>`;
+    }
+
+    static get styles() {
+      return css`
+        :host { display: block; height: 100%; }
+        /* the zones card keeps its own display (Home Assistant's grid is a flex column that stretches its rows) */
+        .zones, .zones > * { height: 100%; }
+        .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; height: 100%; min-height: 320px; }
+        .cad { position: relative; min-width: 0; min-height: 0; }
+        .cad > * { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+        .rows { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+        .rows > * { flex: 1 1 0; min-height: 0; }
+      `;
+    }
+  }
+  if (!customElements.get("station-cadence-tablet")) customElements.define("station-cadence-tablet", CadenceTablet);
+
+  /* ================================================================== */
+  /* The toggle                                                          */
+  /* ================================================================== */
+  class CadenceTabletButton extends Base {
+    static get properties() { return { _config: { state: true } }; }
+    static getStubConfig() { return {}; }
+
+    constructor() {
+      super();
+      this._sub = () => this.requestUpdate();
+    }
+    setConfig(config) { this._config = { ...(config || {}) }; }
+    getCardSize() { return 1; }
+    getGridOptions() { return { columns: 6, rows: 1 }; }
+    _eid() { return this._config?.entity || DEF.entity; }
+
+    set hass(h) {
+      const old = this._hass;
+      this._hass = h;
+      if (!old || [this._eid(), ...store.lightIds].some((id) => old.states[id] !== h.states[id])) this.requestUpdate();
+    }
+    get hass() { return this._hass; }
+
+    connectedCallback() {
+      super.connectedCallback();
+      store.subs.add(this._sub);
+      this.requestUpdate();
+    }
+    disconnectedCallback() {
+      store.subs.delete(this._sub);
+      super.disconnectedCallback();
+    }
+
+    _tap() {
+      if (!isAuto(cadence(this._hass, this._eid()).state)) return;
+      store.set(store.mode === "cadence" ? "zones" : "cadence");
+    }
+
+    render() {
+      if (!this._config || !this._hass) return html``;
+      const h = this._hass;
+      const c = cadence(h, this._eid());
+      const auto = isAuto(c.state);
+      let icon, name, sub, color;
+      if (auto && store.mode === "cadence") {
+        const ids = store.lightIds;
+        const lit = ids.filter((id) => isLit(h.states[id]?.state)).length;
+        icon = "mdi:lightbulb-group-outline";
+        name = this._config.zones_title || DEF.zonesTitle;
+        sub = !ids.length ? "Tap to show" : lit ? `${lit} of ${ids.length} lit` : "All zones off";
+        color = lit ? "var(--orange-color, #ff9800)" : "var(--disabled-color, #8a8a8a)";
+      } else {
+        icon = STATE_ICON[c.state];
+        color = STATE_COLOR[c.state];
+        name = "Cadence";
+        sub = c.state === "none" ? (c.missing ? "Status sensor not found" : "Not running")
+          : c.state === "off" ? "Auto off"
+          : c.state === "idle" ? "Nothing scheduled"
+          : `${c.chapter}${c.state === "hold" ? " · on hold" : c.away ? " · away" : ""}`;
+      }
+      const label = auto ? `Show ${store.mode === "cadence" ? name : "Cadence"}: ${sub}` : `${name}: ${sub}`;
+      return html`
+        <ha-card class=${auto ? "" : "still"} role=${auto ? "button" : "status"} tabindex=${auto ? "0" : "-1"} aria-label=${label} style="--c:${color}"
+          @click=${() => this._tap()} @keydown=${(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this._tap(); } }}>
+          <div class="icon"><ha-icon .icon=${icon}></ha-icon></div>
+          <div class="text"><span class="name">${name}</span><span class="sub">${sub}</span></div>
+          ${auto ? html`<ha-icon class="go" icon="mdi:swap-horizontal"></ha-icon>` : ""}
+        </ha-card>`;
+    }
+
+    static get styles() {
+      return css`
+        :host { display: block; height: 100%; -webkit-tap-highlight-color: transparent; }
+        ha-card { display: flex; align-items: center; gap: 10px; box-sizing: border-box; height: 100%; min-height: 58px; padding: 10px; overflow: hidden;
+          cursor: pointer; user-select: none; -webkit-user-select: none; }
+        ha-card.still { cursor: default; }
+        ha-card:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: -2px; }
+        ha-card:active:not(.still) .icon { filter: brightness(.9); }
+        .icon { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 50%; color: var(--c);
+          background: rgba(127, 127, 127, .16); background: color-mix(in srgb, var(--c) 18%, transparent); }
+        .icon ha-icon { --mdc-icon-size: 20px; }
+        .text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+        .name, .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .name { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--primary-text-color); }
+        .sub { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
+        .go { flex-shrink: 0; --mdc-icon-size: 18px; color: var(--secondary-text-color); opacity: .6; }
+      `;
+    }
+  }
+  if (!customElements.get("station-cadence-tablet-button")) customElements.define("station-cadence-tablet-button", CadenceTabletButton);
+
+  window.customCards = window.customCards || [];
+  [
+    { type: "station-cadence-tablet", name: "Cadence + light zones (tablet)", description: "Wall tablets: the Cadence panel beside condensed zone rows while auto mode runs, the zone tiles otherwise." },
+    { type: "station-cadence-tablet-button", name: "Cadence / light zones toggle (tablet)", description: "Small tile that flips station-cadence-tablet between Cadence and the zone tiles." },
+  ].forEach((c) => { if (!window.customCards.some((x) => x.type === c.type)) window.customCards.push(c); });
+  console.info(`%c station-cadence-tablet %c ${VERSION} `, "background:#43a047;color:#fff;border-radius:3px 0 0 3px", "background:#333;color:#fff;border-radius:0 3px 3px 0");
+})();

@@ -1,13 +1,14 @@
 # Cadence Card
 
-Two Lovelace cards for [Cadence](https://github.com/bwilky/cadence), the Home Assistant app that
-runs a building's lights and music through the day. Both read the entities Cadence publishes and
+Lovelace cards for [Cadence](https://github.com/bwilky/cadence), the Home Assistant app that
+runs a building's lights and music through the day. They read the entities Cadence publishes and
 send it commands, so every Home Assistant account can use them, admin or not.
 
 | Card | File | For |
 | --- | --- | --- |
 | `custom:cadence-card` | `cadence-card.js` | A tile for any dashboard. It opens a bottom sheet on phones and a dialog on tablets: auto mode, the current chapter, today's ribbon, away mode, and controls for all of them. |
 | `custom:station-cadence-view` | `station-cadence-view.js` | A phone view that wraps a dashboard's light-zone rows and swaps the layout with Cadence's auto mode: the day's timeline while Cadence drives, the zones while it does not. |
+| `custom:station-cadence-tablet` | `station-cadence-tablet.js` | The same idea for wall tablets: the Cadence panel beside condensed zone rows while Cadence drives, the zone tiles otherwise. View-only, no animation. Comes with a small toggle tile. |
 
 They need Cadence **0.5.0** or later (`sensor.cadence_status`). Newer features appear when the app
 has them: the template picker from 0.8.1, music on the timeline from 0.8.2, **away mode from 0.9.0**.
@@ -105,7 +106,48 @@ zones:                      # required: any card, shown as the light zones
 | `zones_title` | `Light Zones` | Title of the zones bar |
 | `actions` | none | Extra tiles beside the Cadence tile: `name`, `icon`, `color`, `secondary`, `tap_action` (with an optional `confirmation: {title, text, go}`) |
 
+| `panel_only` | `false` | Draw the Cadence panel alone (nothing while auto mode is off). `zones` is not needed then |
+| `readonly` | `false` | No Turn off auto, Skip ahead, template or Away controls; Resume stays |
+
 It opens the cadence-card sheet for the pages it does not draw itself, so install both files.
+
+## station-cadence-tablet
+
+For wall tablets. Hand it the card that holds the zone tiles; while auto mode is on it shows the
+Cadence panel on the left and the same zones as condensed rows on the right (the zone cards again,
+with `layout: row` laid over each tile's own settings). With auto mode off, or after the toggle
+tile is tapped, the tiles show exactly as the card you handed it draws them.
+
+```yaml
+type: custom:station-cadence-tablet
+zones:                      # required: the card that holds the zone tiles
+  type: grid
+  columns: 2
+  square: false
+  cards: []
+grid_options: { columns: full, rows: 10 }
+```
+
+```yaml
+type: custom:station-cadence-tablet-button   # the toggle, anywhere on the same page
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `zones` | required | The card that holds the zone tiles |
+| `entity` | `sensor.cadence_status` | Status entity, if renamed |
+| `script` | `script.cadence_command` | The command script (Resume uses it) |
+| `idle_minutes` | `5` | Zone tiles go back to Cadence after this long untouched; `0` keeps them |
+| `row` | none | Keys laid over every generated row |
+| `section_gap` | none | The sections page's own gap between its columns (px or a CSS length), set while the card is on the page |
+
+- The panel is view-only. Resume is the one control, because the zone buttons on the same screen
+  are what put Cadence on hold.
+- The swap is instant and only the set that shows is kept up to date, so it stays light on slow
+  tablets.
+- Each screen flips on its own, and a reload starts on Cadence.
+- It needs `station-cadence-view.js` 1.10.0 or later loaded as a resource too: the panel is that
+  card's own. Without it the zone tiles simply stay.
 
 ## Away mode
 
@@ -239,3 +281,7 @@ the [Cadence documentation](https://github.com/bwilky/cadence/blob/main/cadence/
 mock data. Serve the folder (`python3 -m http.server`) and open one with `?scene=` set to `off`,
 `unconfigured`, `idle`, `queued`, `away`, `visit-active`, `visit-quiet` or `returning`; add
 `&auto=off` for auto mode off.
+
+`test/harness-tablet.html` lays the tablet card out like a wall tablet's page (`?scene=auto`,
+`hold`, `occ`, `away`, `off`, `missing`). Add `&check=1` to run its self-checks: the tab title
+says `PASS n/n` or `FAIL`.

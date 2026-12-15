@@ -85,6 +85,8 @@
  * 1.9.0: on a day that runs only when occupied, a line says where the building stands (in use, quiet and
  *   when the lights fade off, fading off, empty). A chapter running into one that waits on a condition
  *   "ends by" that one's latest start (Cadence 0.9.1+) instead of counting down to its earliest time.
+ * 1.10.0: panel_only (the Cadence panel alone, nothing while auto mode is off) and readonly (no Turn off
+ *   auto, Skip ahead, template or Away controls; Resume stays), for station-cadence-tablet.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -100,7 +102,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.9.0";
+  const VERSION = "1.10.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -1191,7 +1193,7 @@
       if (!mark) return;
       const top = mark.getBoundingClientRect().top - tl.getBoundingClientRect().top + tl.scrollTop;
       this._prog = true;
-      tl.scrollTo({ top: Math.max(0, top - 8), behavior: this._scrolledOnce ? "smooth" : "auto" });
+      tl.scrollTo({ top: Math.max(0, top - 8), behavior: this._scrolledOnce && !this._config.panel_only ? "smooth" : "auto" });
       this._scrolledOnce = true;
       clearTimeout(this._progT);
       this._progT = setTimeout(() => { this._prog = false; }, 700);
@@ -1241,9 +1243,10 @@
         (err) => { this._busy = false; haptic("failure"); console.warn("[station-cadence-view]", data, err); this._toast(err?.message || "Cadence did not answer"); }
       );
     }
+    get _ro() { return !!this._config?.readonly; }
     async _autoOff(e) {
       e?.stopPropagation();
-      if (this._busy) return;
+      if (this._busy || this._ro) return;
       const yes = await ask({
         icon: "mdi:robot-off-outline",
         title: "Turn auto mode off for today?",
@@ -1259,6 +1262,7 @@
     }
     _openSheet(tab, e) {
       e?.stopPropagation();
+      if (this._ro) return;
       haptic("light");
       if (typeof window.openCadenceSheet === "function") window.openCadenceSheet({ tab, from: this });
       else window.location.hash = tab === "today" ? "#cadence-today" : "#cadence";
@@ -1277,7 +1281,7 @@
     }
     _openTemplates(e) {
       e?.stopPropagation();
-      if (this._tplSheet?.isConnected) return;
+      if (this._tplSheet?.isConnected || this._ro) return;
       haptic("light");
       const el = document.createElement("station-cadence-templates");
       el.card = this;
@@ -1287,7 +1291,7 @@
     }
     _openAway(e) {
       e?.stopPropagation();
-      if (this._awaySheet?.isConnected) return;
+      if (this._awaySheet?.isConnected || this._ro) return;
       haptic("light");
       const el = document.createElement("station-cadence-away");
       el.card = this;
@@ -1298,12 +1302,12 @@
     async _awayEnd(e) {
       e?.stopPropagation();
       const a = awayOf(this._model().m);
-      if (this._busy || !a) return;
+      if (this._busy || !a || this._ro) return;
       if (await ask(endAwayOpts(a), this)) this._send({ command: "away", action: "end" }, "Away ended");
     }
     _awayNow(e) {
       e?.stopPropagation();
-      if (this._busy) return;
+      if (this._busy || this._ro) return;
       haptic("medium");
       this._send({ command: "away", action: "now" }, "Going to the away lights");
     }
@@ -1323,12 +1327,14 @@
       const foot = !!c.zones_footer;
       const dark = !!this._hass.themes?.darkMode;
       const cls = `wrap ${auto ? "is-auto" : "is-off"} ${zopen ? "zopen" : ""} ${zgap ? "zgap" : ""} ${foot ? "has-foot" : ""} ${dark ? "dark" : ""}`;
+      const toast = this._toastMsg ? html`<div class="toast" role="status">${this._toastMsg}</div>` : "";
+      if (c.panel_only) return auto ? html`<div class="wrap is-auto" style="--h:${c.height || "100%"}"><div class="slot panel-slot">${this._panel(m, st)}</div>${toast}</div>` : html``;
       return html`
         <div class=${cls} style="--h:${c.height || DEF.height};--gap-panel:${pg};--gap-zones:${zg}">
           ${tiles ? this._tiles(m, st, zopen, missing) : auto ? this._switch(m, st, zopen) : html`<div class="slot strip-slot">${this._strip(m, st, missing)}</div>`}
           ${auto ? html`<div class="slot panel-slot" ?inert=${zopen}>${this._panel(m, st)}</div>` : ""}
           <div class="slot zones" ?inert=${!zopen} aria-hidden=${zopen ? "false" : "true"} @scroll=${(e) => this._onZScroll(e)}><div class="ztop" aria-hidden="true"></div>${this._zonesEl || ""}${foot ? this._foot() : ""}</div>
-          ${this._toastMsg ? html`<div class="toast" role="status">${this._toastMsg}</div>` : ""}
+          ${toast}
         </div>`;
     }
 
@@ -1338,7 +1344,7 @@
     _awayNote(m) {
       const a = awayOf(m);
       if (!a) return "";
-      const open = (e) => this._openAway(e);
+      const open = this._ro ? null : (e) => this._openAway(e);
       if (a.active) return awayBox(this._hass, a, { busy: this._busy, end: (e) => this._awayEnd(e), now: (e) => this._awayNow(e), open });
       const q = awayNext(a);
       if (!q) return "";
@@ -1399,7 +1405,7 @@
       const frac = endMin != null && nowMin != null ? Math.max(0, Math.min(1, (nowMin - cur.a) / Math.max(1, endMin - cur.a))) : null;
       const pres = presOf(h, m);
       return html`
-        <ha-card class="panel" style="--sc:${color}">
+        <ha-card class="panel ${this._ro ? "ro" : ""}" style="--sc:${color}">
           <div class="hero">
             <div class="h-top">
               <button class="h-icon ${st}" aria-label="Open Cadence" @click=${(e) => this._openSheet("now", e)}><ha-icon .icon=${STATE_ICON[st]}></ha-icon></button>
@@ -1808,6 +1814,9 @@
 
         /* Cadence panel */
         .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+        /* readonly: what is left names things and opens nothing */
+        .ro .offbtn, .ro .skip, .ro .awy, .ro .ab-btns, .ro .tpl-chev, .ro .aq-go { display: none; }
+        .ro .h-icon, .ro .tpl, .ro .awayq { pointer-events: none; }
         .hero { padding: 10px 12px 10px 14px; display: flex; flex-direction: column; gap: 8px; }
         .h-top { display: flex; align-items: center; gap: 10px; }
         .h-icon { width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
@@ -1941,6 +1950,7 @@
       `];
     }
   }
+  CadenceView.panelOnly = true;   // station-cadence-tablet asks before it borrows the panel
   if (!customElements.get("station-cadence-view")) customElements.define("station-cadence-view", CadenceView);
   window.customCards = window.customCards || [];
   if (!window.customCards.some((x) => x.type === "station-cadence-view")) {

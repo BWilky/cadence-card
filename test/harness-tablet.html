@@ -1,0 +1,420 @@
+<!doctype html>
+<!--
+  Runs station-cadence-tablet (and the station-cadence-view panel it borrows) outside Home Assistant,
+  laid out like a wall tablet's sections page: a left column, then the zone block two columns wide
+  with a row of small tiles under it.
+
+  Serve the repo folder and open this page (module scripts do not load from file://):
+      python3 -m http.server 8765        (in the repo root)
+      http://localhost:8765/test/harness-tablet.html?scene=auto
+
+  ?scene=  auto      auto mode on, a chapter running (default)
+           hold      ... lights changed by hand: the Resume banner
+           occ       ... a day that runs only when occupied, nobody on the sensors
+           away      ... an away period running
+           off       auto mode turned off for today
+           missing   no Cadence status sensor at all
+  &dark         dark theme
+  &idle=0.05    minutes untouched before the zone tiles go back to Cadence (default 5)
+  &check=1      run the self-checks: the list under the page and the tab title say PASS or FAIL
+                (window.checkResults = { pass, fail, results })
+  &tz=Area/City time zone of the mock Home Assistant (default: this browser's)
+
+  Lit comes from esm.sh and the icons from api.iconify.design, so the page needs the internet.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>station-cadence-tablet harness</title>
+<style>
+  :root {
+    --primary-text-color: #212121; --secondary-text-color: #727272; --primary-color: #03a9f4; --accent-color: #ff9800;
+    --card-background-color: #fff; --ha-card-background: #fff; --primary-background-color: #fafafa; --secondary-background-color: #e5e5e5;
+    --divider-color: rgba(0,0,0,.12); --rgb-primary-text-color: 33, 33, 33; --rgb-primary-color: 3, 169, 244; --disabled-color: #bdbdbd;
+    --ha-card-border-radius: 12px; --error-color: #db4437; --success-color: #43a047; --warning-color: #ffa600;
+    --amber-color: #ffc107; --orange-color: #ff9800; --purple-color: #926bc7; --blue-color: #2196f3; --blue-grey-color: #607d8b;
+  }
+  html.dark {
+    --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --card-background-color: #1c1c1c; --ha-card-background: #1c1c1c;
+    --primary-background-color: #111; --secondary-background-color: #202020; --divider-color: rgba(225,225,225,.12);
+    --rgb-primary-text-color: 225, 225, 225; --disabled-color: #6f6f6f;
+  }
+  html, body { margin: 0; background: var(--primary-background-color); color: var(--primary-text-color); font-family: Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; }
+  nav { display: flex; flex-wrap: wrap; gap: 4px 6px; padding: 8px; font-size: 12px; }
+  nav a { padding: 3px 9px; border-radius: 999px; text-decoration: none; color: inherit; box-shadow: inset 0 0 0 1px var(--divider-color); }
+  nav a.on { background: var(--primary-text-color); color: var(--primary-background-color); box-shadow: none; }
+  nav span { align-self: center; opacity: .6; }
+  /* the sections page: three columns, the page's own gap between them */
+  hui-sections-view { display: block; width: 1280px; padding: 0 8px; }
+  .page { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: var(--ha-view-sections-column-gap, 32px); }
+  .left { height: 760px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--divider-color); display: flex; align-items: center; justify-content: center; opacity: .5; }
+  .right { grid-column: span 2; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 56px; gap: 8px; align-content: start; }
+  .cell { grid-column: span 4; grid-row: span 10; min-height: 0; }
+  .ph { grid-row: span 2; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--divider-color); display: flex; align-items: center; justify-content: center; opacity: .5; }
+  .small { grid-column: span 2; grid-row: span 2; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .small > .ph { grid-row: auto; }
+  #log, #checks { margin: 12px 8px; padding: 10px 12px; border-radius: 12px; background: var(--card-background-color); box-shadow: inset 0 0 0 1px var(--divider-color);
+    font: 11.5px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+  #checks:empty { display: none; }
+  #checks .f { color: #db4437; font-weight: 700; }
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<hui-sections-view id="view">
+  <div class="page">
+    <div class="left">audio column</div>
+    <div class="right">
+      <div class="cell" id="cell"></div>
+      <div class="ph">Main Floor</div>
+      <div class="ph">Building</div>
+      <div class="small" id="small"></div>
+    </div>
+  </div>
+</hui-sections-view>
+<pre id="checks"></pre>
+<pre id="log">callService / callWS log
+</pre>
+
+<script type="module">
+import { LitElement, html, css } from "https://esm.sh/lit@3";
+
+/* ---------- what the cards expect from Home Assistant's frontend ---------- */
+class HaBase extends LitElement {}
+HaBase.prototype.html = html;
+HaBase.prototype.css = css;
+customElements.define("ha-panel-lovelace", class extends HaBase {});
+customElements.define("hui-sections-view", class extends HTMLElement {});
+
+customElements.define("ha-icon", class extends HTMLElement {
+  static get observedAttributes() { return ["icon"]; }
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML = `<style>
+      :host { display: inline-flex; flex-shrink: 0; width: var(--mdc-icon-size, 24px); height: var(--mdc-icon-size, 24px); vertical-align: middle; }
+      i { display: block; width: 100%; height: 100%; background: currentColor; -webkit-mask: var(--u) center / contain no-repeat; mask: var(--u) center / contain no-repeat; }
+    </style><i></i>`;
+  }
+  set icon(v) { this._icon = v; const n = String(v || "").replace(/^mdi:/, ""); this.shadowRoot.querySelector("i").style.setProperty("--u", n ? `url(https://api.iconify.design/mdi/${n}.svg)` : "none"); }
+  get icon() { return this._icon; }
+  attributeChangedCallback(n, o, v) { this.icon = v; }
+});
+customElements.define("ha-card", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML = `<style>
+      :host { display: block; box-sizing: border-box; background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
+        border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color, #e0e0e0); }
+    </style><slot></slot>`;
+  }
+});
+
+/* the zone card, drawn plainly in its three layouts. It counts every hass it is handed, per layout,
+   so the checks can tell that the hidden set is left alone */
+const hassSets = { tile: 0, row: 0, button: 0 };
+customElements.define("station-zone-card", class extends HTMLElement {
+  setConfig(c) { this._c = c; this.dataset.layout = c.layout; this.style.cssText = "display:block;height:100%"; }
+  set hass(h) { this._h = h; hassSets[this._c.layout] += 1; this._draw(); }
+  get hass() { return this._h; }
+  _draw() {
+    const c = this._c, n = this._h.states[c.lightcount_entity]?.state || "", lit = /^\d/.test(n);
+    const head = `<b style="font-size:14px;font-weight:500">${c.title}</b><br><span style="font-size:12px;color:${lit ? "#8a6a0d" : "var(--secondary-text-color)"}">${n}</span>`;
+    if (c.layout === "tile") {
+      this.innerHTML = `<ha-card style="box-sizing:border-box;height:100%;min-height:130px;padding:12px">${head}
+        <div style="display:flex;gap:8px;margin-top:12px">${["Bright", "Medium", "Off"].map((b) => `<span style="flex:1;padding:18px 0;text-align:center;border-radius:10px;background:rgba(127,127,127,.12);font-size:12px">${b}</span>`).join("")}</div></ha-card>`;
+    } else if (c.layout === "row") {
+      this.innerHTML = `<ha-card style="box-sizing:border-box;height:100%;min-height:62px;padding:10px 14px;display:flex;align-items:center;gap:12px">
+        <div style="flex:1">${head}</div>${["↓", "↑", "⏻"].map((b) => `<span style="width:44px;height:40px;line-height:40px;text-align:center;border-radius:10px;background:rgba(127,127,127,.12)">${b}</span>`).join("")}</ha-card>`;
+    } else {
+      this.innerHTML = `<ha-card style="box-sizing:border-box;height:100%;min-height:58px;padding:10px;display:flex;align-items:center;gap:10px">
+        <span style="width:36px;height:36px;border-radius:50%;background:rgba(255,152,0,.18)"></span><div>${head}</div></ha-card>`;
+    }
+  }
+});
+// laid out the way Home Assistant's grid card is: the host is a flex column as tall as its cell, the grid inside takes the room
+customElements.define("harness-grid", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML = `<style>
+      :host { display: flex; flex-direction: column; height: 100%; }
+      #root { display: grid; gap: 8px; flex: 1 1 0%; min-height: 0; }
+    </style><div id="root"></div>`;
+  }
+  setConfig(c) {
+    const root = this.shadowRoot.getElementById("root");
+    root.style.gridTemplateColumns = `repeat(${c.columns || 1},minmax(0,1fr))`;
+    this._kids = (c.cards || []).map((k) => make(k));
+    root.replaceChildren(...this._kids);
+  }
+  set hass(h) { this._h = h; this._kids.forEach((k) => (k.hass = h)); }
+  get hass() { return this._h; }
+});
+function make(cfg) {
+  const tag = cfg.type === "grid" ? "harness-grid" : String(cfg.type).replace(/^custom:/, "");
+  const el = document.createElement(tag);
+  el.setConfig(cfg);
+  return el;
+}
+window.loadCardHelpers = async () => ({ createCardElement: make });
+const sheetCalls = [];
+window.openCadenceSheet = (o) => { sheetCalls.push(o?.tab); say(`openCadenceSheet({ tab: "${o?.tab}" })`); };
+
+/* ---------- parameters ---------- */
+const Q = new URLSearchParams(location.search);
+const SCENES = ["auto", "hold", "occ", "away", "off", "missing"];
+const scene = SCENES.includes(Q.get("scene")) ? Q.get("scene") : "auto";
+const TZ = Q.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;
+const dark = Q.has("dark"), CHECK = Q.has("check");
+const IDLE = Q.has("idle") ? +Q.get("idle") : CHECK ? 0.03 : 5;
+document.documentElement.classList.toggle("dark", dark);
+const link = (over) => { const q = new URLSearchParams(Q); Object.entries(over).forEach(([k, v]) => (v == null ? q.delete(k) : q.set(k, v))); return `?${q}`; };
+document.getElementById("nav").innerHTML =
+  SCENES.map((s) => `<a class="${s === scene ? "on" : ""}" href="${link({ scene: s })}">${s}</a>`).join("") + "<span>·</span>" +
+  `<a class="${dark ? "on" : ""}" href="${link({ dark: dark ? null : "1" })}">dark</a>` +
+  `<a class="${CHECK ? "on" : ""}" href="${link({ check: CHECK ? null : "1" })}">self-checks</a>`;
+const logEl = document.getElementById("log");
+const say = (s) => { logEl.textContent += `${new Date().toLocaleTimeString()}  ${s}\n`; logEl.scrollTop = logEl.scrollHeight; };
+
+/* ---------- time in the mock Home Assistant's zone ---------- */
+const pad = (n) => String(n).padStart(2, "0");
+const offsetMin = (ms) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: TZ, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return Math.round((Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000) / 60000);
+};
+const isoAt = (ms) => {
+  const off = offsetMin(ms), a = Math.abs(off);
+  return `${new Date(ms + off * 60000).toISOString().slice(0, 19)}${off < 0 ? "-" : "+"}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;
+};
+const wall = (ymd, hhmm) => {
+  const [y, mo, d] = ymd.split("-").map(Number), [h, mi] = hhmm.split(":").map(Number);
+  const guess = Date.UTC(y, mo - 1, d, h, mi);
+  return isoAt(guess - offsetMin(guess) * 60000);
+};
+const todayStr = () => isoAt(Date.now()).slice(0, 10);
+const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+const inMin = (n) => isoAt(Date.now() + n * 60000);
+
+/* ---------- mock Cadence ---------- */
+const CHAPTERS = [["00:00", "Night", "clock"], ["06:30", "Morning", "clock"], ["09:00", "Open", "clock"], ["13:00", "Afternoon", "clock"], ["16:45", "Evening", "sun"], ["22:00", "Closing", "clock"]];
+const COLORS = ["#7d8ea3", "#f2b24a", "#93c47d", "#6fa8dc", "#e06666", "#8e7cc3"];
+const S = { auto: scene !== "off", hold: scene === "hold", missing: scene === "missing", last_command: null };
+function attributes() {
+  const today = todayStr(), now = Date.now();
+  const tl = CHAPTERS.map(([t, name, kind], i) => ({
+    id: `c${i}`, name, color: COLORS[i], kind, start: wall(today, t), nominal: wall(today, t), pending: false, latest: null, enabled: true,
+    fade: 2, held_by: null, forced: null, variants: kind === "sun" ? [{ key: "clear", label: "Clear" }, { key: "cloudy", label: "Cloudy" }] : [], music: [],
+  }));
+  const idx = tl.reduce((best, r, i) => (Date.parse(r.start) <= now ? i : best), -1);
+  const ch = tl[idx] || null, nx = tl[idx + 1] || null;
+  const away = scene === "away"
+    ? { configured: true, active: true, state: "away", periods: [{ id: "p0", start: addDays(today, -1), end: addDays(today, 6), note: "", current: true }], problem: null,
+        template: "Away", template_id: "away", sensor: "Building in use (group)", timeout_minutes: 60, fade_back_minutes: 10,
+        since: inMin(-95), period: { id: "p0", start: addDays(today, -1), end: addDays(today, 6), note: "" }, until: wall(addDays(today, 7), "00:00"),
+        normal_template: "Open Day", normal_template_id: "open_day", normal_template_kind: "rule", sensor_active: false, sensor_down: false, back_at: null, fade_ends_at: null, cause: null }
+    : { configured: true, active: false, state: null, periods: [], problem: null, template: "Away", template_id: "away" };
+  return {
+    friendly_name: "Cadence", version: "0.9.1", date: today, timezone: TZ, dry_run: false, ha_connected: true,
+    auto_active: S.auto, auto_reason: !S.auto ? "manual override: off" : scene === "away" ? "away mode" : scene === "occ" ? "run only when occupied" : "always on",
+    auto_override: S.auto ? "none" : "off", auto_mode: "windows", auto_source: "always", auto_entity: null, auto_windows: [],
+    template: scene === "away" ? "Away" : "Open Day", template_kind: "rule", template_reason: null, template_id: "open_day",
+    templates: [{ id: "open_day", name: "Open Day", color: "#f2b24a", description: "", default: true }, { id: "quiet", name: "Quiet Day", color: "#6fa8dc", description: "", default: false }],
+    chapter: ch ? { id: ch.id, name: ch.name, color: ch.color, start: ch.start, kind: ch.kind } : null,
+    variant: ch?.variants.length ? ch.variants[0] : null, scenes: [],
+    next: nx ? { id: nx.id, name: nx.name, at: nx.start, pending: false } : null,
+    hold: S.hold ? { active: true, since: inMin(-6), until: nx?.start || null, reason: "lights changed by hand" } : { active: false, since: null, until: null, reason: null },
+    chapter_hold: null, carry_over: null,
+    presence: S.auto && scene === "occ" ? { state: "in_use", since: inMin(-40), active: false, off_at: inMin(22), timeout_minutes: 30, fade_ends_at: null, by_hand: false, sensor: "Building in use (group)", sensor_down: false, cause: "Lobby Occupancy" } : null,
+    away, sunrise: wall(today, "07:42"), sunset: wall(today, "16:45"), timeline: tl, day_detached: false, last_command: S.last_command,
+  };
+}
+// eight zones in the two-column grid (six lit), two more as small buttons under it
+const ZONES = [["Lobby", "3 Lights On"], ["Hall", "4 Lights On"], ["Dining", "7 Lights On"], ["Bar", "3 Lights On"], ["Shop", "Lights Off"], ["Study", "2 Lights On"], ["Loft", "Lights Off"], ["Cellar", "6 Lights On"]];
+const SMALL = [["Kitchen", "2 Lights On"], ["Porch", "Lights Off"]];
+const zid = (t) => `sensor.${t.toLowerCase()}_lightcount`;
+const zone = (t, layout) => ({ type: "custom:station-zone-card", layout, title: t, lightcount_entity: zid(t), motion_entity: `binary_sensor.${t.toLowerCase()}_occupancy`, popup: { area: t }, dimmer: true });
+let hass, card = null, btn = null;
+const calls = [];
+function push() {
+  const at = new Date(Date.now() - 4 * 60000).toISOString();
+  const states = { "script.cadence_command": { entity_id: "script.cadence_command", state: "off", attributes: {}, last_changed: at } };
+  if (!S.missing) states["sensor.cadence_status"] = { entity_id: "sensor.cadence_status", state: S.dead ? "unavailable" : S.auto ? "auto" : "off", attributes: S.dead ? {} : attributes(), last_changed: at };
+  [...ZONES, ...SMALL].forEach(([t, n]) => { states[zid(t)] = hass?.states[zid(t)] || { state: n, attributes: {}, last_changed: at }; });
+  hass = {
+    states, config: { time_zone: TZ }, locale: { language: "en" }, themes: { darkMode: dark },
+    callService(domain, service, data) {
+      calls.push({ domain, service, data });
+      say(`callService ${domain}.${service} ${JSON.stringify(data)}`);
+      if (domain === "script" && service === "cadence_command") setTimeout(() => {
+        if (data.command === "resume") S.hold = false;
+        S.last_command = { command: data.command, ok: true, message: data.command === "resume" ? "Hold released" : "Done", at: new Date().toISOString() };
+        push();
+      }, 300);
+      return Promise.resolve();
+    },
+    callWS(msg) { calls.push({ ws: msg }); say(`callWS ${JSON.stringify(msg)}`); return Promise.resolve(); },
+  };
+  [card, btn, ...smallEls].forEach((el) => { if (el) el.hass = hass; });
+}
+
+/* ---------- mount ---------- */
+let smallEls = [];
+push();
+await import(`../station-cadence-view.js?t=${Date.now()}`);
+await import(`../station-cadence-tablet.js?t=${Date.now()}`).catch((e) => say(`station-cadence-tablet.js did not load: ${e.message}`));
+const defined = (tag) => Promise.race([customElements.whenDefined(tag), new Promise((r) => setTimeout(r, 1500))]).then(() => !!customElements.get(tag));
+if (await defined("station-cadence-tablet")) {
+  card = document.createElement("station-cadence-tablet");
+  card.setConfig({
+    type: "custom:station-cadence-tablet", idle_minutes: IDLE, section_gap: 8,
+    zones: { type: "grid", columns: 2, square: false, cards: ZONES.map(([t]) => zone(t, "tile")) },
+  });
+  card.hass = hass;
+  document.getElementById("cell").appendChild(card);
+}
+if (await defined("station-cadence-tablet-button")) {
+  btn = document.createElement("station-cadence-tablet-button");
+  btn.setConfig({ type: "custom:station-cadence-tablet-button" });
+  btn.hass = hass;
+}
+smallEls = SMALL.map(([t]) => make(zone(t, "button")));
+smallEls.forEach((el) => (el.hass = hass));
+const ph = document.createElement("div"); ph.className = "ph"; ph.textContent = "Exterior";
+document.getElementById("small").append(...[btn, ...smallEls, ph].filter(Boolean));
+window.harness = { card, btn, S, push, calls, hassSets, get hass() { return hass; } };
+say(`scene ${scene} · back to Cadence after ${IDLE} min untouched · time zone ${TZ}`);
+setInterval(push, 30000);
+
+/* ---------- self-checks (&check=1) ---------- */
+if (CHECK) {
+  const results = [];
+  const out = document.getElementById("checks");
+  const ok = (name, pass, got) => {
+    results.push({ name, pass: !!pass, got });
+    const line = document.createElement("div");
+    if (!pass) line.className = "f";
+    line.textContent = `${pass ? "ok  " : "FAIL"}  ${name}${pass ? "" : `   (got: ${typeof got === "string" ? got : JSON.stringify(got)})`}`;
+    out.appendChild(line);
+  };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const settle = async () => { await wait(60); await card?.updateComplete; await btn?.updateComplete; await wait(60); };
+  const deep = (root, sel, found = []) => {
+    if (!root) return found;
+    root.querySelectorAll("*").forEach((e) => { if (e.matches(sel)) found.push(e); if (e.shadowRoot) deep(e.shadowRoot, sel, found); });
+    return found;
+  };
+  const shown = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  const zc = (layout) => deep(card?.shadowRoot, "station-zone-card").filter((z) => z.dataset.layout === layout);
+  const view = () => deep(card?.shadowRoot, "station-cadence-view")[0];
+  const txt = (sel) => (btn?.shadowRoot?.querySelector(sel)?.textContent || "").trim();
+  const tap = (el) => el?.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
+  const setScene = async (o) => { Object.assign(S, o); push(); await settle(); };
+
+  try {
+    ok("the tablet card is defined", !!card, "station-cadence-tablet is not a custom element");
+    ok("the toggle button is defined", !!btn, "station-cadence-tablet-button is not a custom element");
+    if (!card || !btn) throw new Error("cards missing");
+    await setScene({ auto: true, hold: false, missing: false });
+    await wait(400);
+
+    // auto mode on: Cadence beside condensed rows
+    ok("auto on: the Cadence panel shows", shown(view()), view()?.tagName || "no station-cadence-view");
+    ok("auto on: eight condensed rows", zc("row").length === 8 && zc("row").every(shown), zc("row").length);
+    ok("auto on: no zone tiles on the page", zc("tile").length === 0, zc("tile").length);
+    ok("the host says mode=cadence", card.getAttribute("mode") === "cadence", card.getAttribute("mode"));
+    const vr = view()?.shadowRoot;
+    ok("the panel has the chapter and the timeline", !!vr?.querySelector(".panel .h-name") && vr.querySelectorAll(".tl .row").length === CHAPTERS.length, vr?.querySelectorAll(".tl .row").length);
+    ok("the panel comes alone: no zone slot, no tile row, no switch card", !!vr && !vr.querySelector(".zones, .tiles, .switch, .strip"), "found one");
+    const cr = card.getBoundingClientRect(), rows = zc("row").map((r) => r.getBoundingClientRect());
+    ok("the rows fit inside the block", rows.length && rows.at(-1).bottom <= cr.bottom + 1 && rows[0].top >= cr.top - 1, rows.length ? [rows.at(-1).bottom, cr.bottom] : "no rows");
+    const pr = view()?.getBoundingClientRect();
+    ok("the panel fills the left half, top to bottom", !!pr && Math.abs(pr.height - cr.height) <= 1 && Math.abs(pr.width - (cr.width - 8) / 2) <= 1, pr && [pr.width, pr.height, cr.width, cr.height]);
+
+    // view-only
+    ok("view-only: no Turn off auto, no Skip ahead, no Away button", vr && ![".offbtn", ".skip", ".awy"].some((s) => shown(vr.querySelector(s))), "one of them shows");
+    tap(vr?.querySelector(".tpl")); tap(vr?.querySelector(".h-icon")); await wait(120);
+    ok("view-only: the template name opens nothing", !document.querySelector("station-cadence-templates"), "the template sheet opened");
+    ok("view-only: the robot icon opens nothing", sheetCalls.length === 0, sheetCalls);
+    ok("view-only: nothing was sent to Cadence", calls.length === 0, calls);
+
+    // the toggle button
+    ok("button names the zones while Cadence shows", txt(".name") === "Light Zones" && txt(".sub") === "6 of 8 lit", `${txt(".name")} / ${txt(".sub")}`);
+    const before = { ...hassSets };
+    tap(btn.shadowRoot.querySelector("ha-card")); await settle();
+    ok("tap: the eight zone tiles show", zc("tile").length === 8 && zc("tile").every(shown), zc("tile").length);
+    const tr = zc("tile").map((z) => z.getBoundingClientRect()), cr2 = card.getBoundingClientRect();
+    ok("the tiles fill the block, as they do without this card", tr.length === 8 && Math.abs(tr.at(-1).bottom - cr2.bottom) <= 1 && Math.abs(tr[0].height - (cr2.height - 24) / 4) <= 1, tr.length ? [tr[0].height, tr.at(-1).bottom, cr2.bottom] : "no tiles");
+    ok("tap: Cadence and the rows are gone", !view() && zc("row").length === 0, [!!view(), zc("row").length]);
+    ok("the host says mode=zones", card.getAttribute("mode") === "zones", card.getAttribute("mode"));
+    ok("button names Cadence while the zones show", txt(".name") === "Cadence" && !!txt(".sub") && txt(".sub") === hass.states["sensor.cadence_status"].attributes.chapter.name, `${txt(".name")} / ${txt(".sub")}`);
+    ok("the swap has no animation", deep(card.shadowRoot, "*").filter((e) => e.getRootNode() === card.shadowRoot).every((e) => parseFloat(getComputedStyle(e).transitionDuration) === 0 && getComputedStyle(e).animationName === "none"), "a transition or animation");
+
+    // only the visible set is kept up to date
+    const b2 = { ...hassSets };
+    push(); push(); await settle();
+    ok("hidden rows are not updated while the tiles show", hassSets.row === b2.row && hassSets.tile >= b2.tile + 16, [b2, { ...hassSets }]);
+    hass.states[zid("Shop")] = { state: "5 Lights On", attributes: {}, last_changed: new Date().toISOString() };
+    push(); await settle();
+    tap(btn.shadowRoot.querySelector("ha-card")); await settle();
+    const shop = zc("row").find((r) => r._c.title === "Shop");
+    ok("back to Cadence: the rows show today's state at once", !!shop && shop.hass === hass && shop.textContent.includes("5 Lights On"), shop?.textContent);
+    ok("button counts the newly lit zone", txt(".sub") === "7 of 8 lit", txt(".sub"));
+    const b3 = { ...hassSets };
+    push(); await settle();
+    ok("hidden tiles are not updated while Cadence shows", hassSets.tile === b3.tile && hassSets.row >= b3.row + 8, [b3, { ...hassSets }]);
+    ok("first paint fed only the rows", before.tile === 0, before);
+
+    // back to Cadence when left alone
+    tap(btn.shadowRoot.querySelector("ha-card")); await settle();
+    await wait(IDLE * 60000 * 0.6);
+    window.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    await wait(IDLE * 60000 * 0.6);
+    ok("a touch keeps the zone tiles up", card.getAttribute("mode") === "zones", card.getAttribute("mode"));
+    await wait(IDLE * 60000 + 1300); await settle();
+    ok("left alone, it goes back to Cadence", card.getAttribute("mode") === "cadence" && shown(view()), card.getAttribute("mode"));
+
+    // hold: Resume is the one control
+    await setScene({ hold: true });
+    const res = view()?.shadowRoot.querySelector(".resume");
+    ok("on hold: the Resume button shows", shown(res), "no .resume");
+    tap(res); await wait(150);
+    ok("Resume sends the resume command", calls.length === 1 && calls[0].data?.command === "resume", calls);
+    await wait(700); await settle();
+
+    // auto off: the tiles, and the button does nothing
+    await setScene({ auto: false, hold: false });
+    ok("auto off: the zone tiles show", card.getAttribute("mode") === "zones" && zc("tile").length === 8 && !view(), [card.getAttribute("mode"), zc("tile").length]);
+    ok("auto off: button reads Cadence / Auto off", txt(".name") === "Cadence" && txt(".sub") === "Auto off", `${txt(".name")} / ${txt(".sub")}`);
+    tap(btn.shadowRoot.querySelector("ha-card")); await settle();
+    ok("auto off: the button does nothing", card.getAttribute("mode") === "zones" && zc("tile").length === 8, card.getAttribute("mode"));
+    await setScene({ auto: true });
+    ok("auto back on: Cadence shows again", card.getAttribute("mode") === "cadence" && shown(view()), card.getAttribute("mode"));
+
+    // Cadence not there at all
+    await setScene({ missing: true });
+    ok("no Cadence: the zone tiles show", card.getAttribute("mode") === "zones" && zc("tile").length === 8, card.getAttribute("mode"));
+    ok("no Cadence: button reads Cadence / Status sensor not found", txt(".name") === "Cadence" && txt(".sub") === "Status sensor not found", `${txt(".name")} / ${txt(".sub")}`);
+    await setScene({ missing: false, dead: true });
+    ok("Cadence unavailable: the zone tiles show", card.getAttribute("mode") === "zones" && zc("tile").length === 8, card.getAttribute("mode"));
+    ok("Cadence unavailable: button reads Cadence / Not running", txt(".name") === "Cadence" && txt(".sub") === "Not running", `${txt(".name")} / ${txt(".sub")}`);
+    await setScene({ dead: false });
+    ok("Cadence back: it shows again", card.getAttribute("mode") === "cadence" && shown(view()), card.getAttribute("mode"));
+
+    // the page's own column gap
+    ok("section_gap sets the page's column gap", document.getElementById("view").style.getPropertyValue("--ha-view-sections-column-gap") === "8px", document.getElementById("view").style.cssText);
+    card.remove();
+    ok("taking the card off the page gives the gap back", document.getElementById("view").style.getPropertyValue("--ha-view-sections-column-gap") === "", document.getElementById("view").style.cssText);
+    document.getElementById("cell").appendChild(card); await settle();
+    ok("put back, it shows Cadence again", shown(view()) && zc("row").length === 8, [!!view(), zc("row").length]);
+  } catch (e) {
+    ok(`the checks ran to the end`, false, e.message);
+  }
+  const fail = results.filter((r) => !r.pass).length;
+  window.checkResults = { pass: results.length - fail, fail, results };
+  document.title = `${fail ? "FAIL" : "PASS"} ${results.length - fail}/${results.length}`;
+  say(document.title);
+}
+</script>
+</body>
+</html>
