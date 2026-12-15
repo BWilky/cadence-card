@@ -111,6 +111,12 @@ zones:                      # required: any card, shown as the light zones
 
 It opens the cadence-card sheet for the pages it does not draw itself, so install both files.
 
+On a day that [runs only when occupied](https://github.com/bwilky/cadence/blob/main/cadence/DOCS.md),
+the timeline draws a quiet margin under the running chapter: how long the building has to stay quiet
+before the lights fade off. Once nobody is seen, the "now" marker leaves the chapter and sits in the
+margin (the countdown, then the fade-off, then *lights off*); it goes back to the chapter as soon as
+someone is seen again.
+
 ## station-cadence-tablet
 
 For wall tablets. Hand it the card that holds the zone tiles; while auto mode is on it shows the

@@ -87,6 +87,8 @@
  *   "ends by" that one's latest start (Cadence 0.9.1+) instead of counting down to its earliest time.
  * 1.10.0: panel_only (the Cadence panel alone, nothing while auto mode is off) and readonly (no Turn off
  *   auto, Skip ahead, template or Away controls; Resume stays), for station-cadence-tablet.
+ * 1.11.0: run only when occupied: a quiet margin under the running chapter. Once nobody is seen the "now"
+ *   marker moves into it (countdown, fade-off, lights off) and goes back when someone is seen again.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -102,7 +104,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.10.0";
+  const VERSION = "1.11.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -313,8 +315,26 @@
       return ["mdi:transition", `Nobody here · lights fading off${left >= 1 ? ` · ${left} min left` : ""}`];
     }
     if (p.sensor_down) return ["mdi:alert-circle-outline", "Sensors unavailable · lights stay as they are"];
-    if (p.active) return ["mdi:account-check-outline", "In use · someone is here"];
+    if (p.active) return ["mdi:account-check-outline", p.kept_awake_by ? `In use · kept awake by ${p.kept_awake_by}` : "In use · someone is here"];
     return ["mdi:timer-sand", p.off_at ? `Quiet · lights fade off at ${fmtT(hass, p.off_at)}` : "In use"];
+  }
+  /* Run only when occupied: the quiet margin under the running chapter, or null. `live`: "now" sits in it;
+     `done`: percent of the quiet time, or of the fade-off, gone by. */
+  function marginOf(hass, m) {
+    const p = m?.presence, now = Date.now();
+    if (!p || !p.state || p.sensor_down) return null;
+    const pct = (a, b) => (b > a ? Math.round(Math.max(0, Math.min(1, (now - a) / (b - a))) * 100) : 100);
+    const g = (state, done, text, icon = "mdi:timer-sand") => ({ state, done, text, icon, live: state !== "idle" });
+    if (p.state !== "in_use") {
+      const [icon, text] = presOf(hass, m), end = Date.parse(p.fade_ends_at);
+      return g(p.state, p.state === "fading_off" && end ? pct(Date.parse(p.since), end) : 100, text, icon);
+    }
+    const T = +p.timeout_minutes || 0, off = Date.parse(p.off_at);
+    if (!p.active && off) {
+      const left = Math.ceil((off - now) / 60000);
+      return g("quiet", T ? pct(off - T * 60000, off) : 0, `Quiet · lights fade off ${left >= 1 ? `in ${left} min` : "now"}`);
+    }
+    return g("idle", 0, T ? `Lights fade off after ${T} quiet min` : "Lights fade off when it goes quiet");
   }
   /* what the Away button says to a screen reader */
   function awayHint(hass, a) {
@@ -1404,6 +1424,8 @@
       const endMin = !cur ? null : cur.end ? cur.end.min : cur.b;   // no bar while the chapter has no known end
       const frac = endMin != null && nowMin != null ? Math.max(0, Math.min(1, (nowMin - cur.a) / Math.max(1, endMin - cur.a))) : null;
       const pres = presOf(h, m);
+      const mg = cur ? marginOf(h, m) : null;
+      const parked = !!mg?.live && nowMin != null;
       return html`
         <ha-card class="panel ${this._ro ? "ro" : ""}" style="--sc:${color}">
           <div class="hero">
@@ -1449,7 +1471,7 @@
           <div class="tl" @scroll=${() => this._onTlScroll()} role="list" aria-label="Today's chapters">
             ${m.carry_over?.until && nowMin != null && minOf(m.carry_over.until) > nowMin ? html`
               <div class="carry">← ${m.carry_over.name} from yesterday runs until ${fmtT(h, m.carry_over.until)}</div>` : ""}
-            ${blocks.length ? ((plan) => blocks.map((x, i) => this._block(m, x, nowMin, plan[i])))(musicPlan(blocks, h, nowMin)) : html`<div class="empty">No chapters today${m.template ? "" : ": no template runs"}.</div>`}
+            ${blocks.length ? ((plan) => blocks.map((x, i) => [this._block(m, x, nowMin, plan[i], parked), x.cur && mg ? this._margin(mg, parked ? nowMin : null) : ""]))(musicPlan(blocks, h, nowMin)) : html`<div class="empty">No chapters today${m.template ? "" : ": no template runs"}.</div>`}
             <div class="tl-end">Midnight</div>
           </div>
         </ha-card>`;
@@ -1477,7 +1499,22 @@
       return "";
     }
 
-    _block(m, x, nowMin, mi) {
+    /* the quiet margin (marginOf); nowMin when "now" sits in it */
+    _margin(g, nowMin) {
+      const at = g.state === "empty" ? 50 : Math.max(18, Math.min(82, g.done));
+      return html`
+        <div class="row mg ${g.live ? "live" : ""}" role="listitem" style="--done:${g.done}%">
+          ${nowMin != null ? html`
+            <div class="nowline" style="top:${at}%" aria-label=${`Now, ${minLabel(this._hass, nowMin)}`}>
+              <span class="n-t">${minLabel(this._hass, nowMin)}</span><span class="n-dot"></span>
+            </div>` : ""}
+          <div class="gutter"></div>
+          <div class="rail"><span class="line"></span></div>
+          <div class="blk"><span class="b-meta"><ha-icon .icon=${g.icon}></ha-icon>${g.text}</span></div>
+        </div>`;
+    }
+
+    _block(m, x, nowMin, mi, parked) {
       const h = this._hass;
       const { r, a, b, cur, past, from, end } = x;
       const [kIcon, kText] = KIND[r.kind] || KIND.clock;
@@ -1485,8 +1522,9 @@
       const height = (cur ? 86 : past ? 46 : 60) + Math.min(36, (b - a) * 0.09);
       const sr = minOf(m.sunrise), ss = minOf(m.sunset);
       const suns = [[sr, "mdi:weather-sunset-up", "Sunrise"], [ss, "mdi:weather-sunset-down", "Sunset"]].filter(([t]) => t != null && t > a && t < b);
-      const nowIn = nowMin != null && nowMin >= a && nowMin < b ? ((nowMin - a) / (b - a)) * 100 : null;
-      const done = past ? 100 : nowIn != null ? nowIn : 0;
+      const nowAt = nowMin != null && nowMin >= a && nowMin < b ? ((nowMin - a) / (b - a)) * 100 : null;
+      const nowIn = parked ? null : nowAt;   // parked: "now" is in the quiet margin
+      const done = past || (parked && cur) ? 100 : nowAt != null ? nowAt : 0;
       const moved = from !== a;   // waiting, its earliest time gone by
       const timeLbl = r.start ? fmtT(h, r.start) : moved ? (r.latest ? `~${fmtT(h, r.latest)}` : "any time") : `${r.pending ? "~" : ""}${minLabel(h, a)}`;
       const left = dur(b - (nowMin ?? a));
@@ -1941,6 +1979,15 @@
           font-size: 10.5px; font-weight: 600; line-height: 16px; color: #fff; background: var(--sc); font-variant-numeric: tabular-nums; }
         .n-dot { position: absolute; left: 69px; top: 0; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%;
           background: var(--sc); box-shadow: 0 0 0 2.5px var(--bg); }
+        /* the quiet margin */
+        .row.mg { min-height: 26px; }
+        .row.mg.live { min-height: 46px; }
+        .mg .line { background: repeating-linear-gradient(to bottom, var(--rail) 0 3px, transparent 3px 7px); }
+        .mg.live .line { background: linear-gradient(to bottom, var(--rail-done) 0 var(--done), transparent var(--done) 100%),
+          repeating-linear-gradient(to bottom, var(--rail) 0 3px, transparent 3px 7px); }
+        .mg .blk { justify-content: center; margin: 0 0 6px 4px; padding: 2px 10px; border-radius: 12px; }
+        .mg.live .blk { box-shadow: inset 0 0 0 1px var(--rail); }
+        .mg.live .b-meta { color: var(--primary-text-color); font-weight: 500; }
         .carry, .empty { padding: 6px 0 8px 82px; font-size: 12px; color: var(--secondary-text-color); }
         .tl-end { padding: 2px 0 0 82px; font-size: 11px; color: var(--secondary-text-color); opacity: .7; }
 

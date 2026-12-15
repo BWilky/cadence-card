@@ -199,7 +199,8 @@ const inMin = (n) => isoAt(Date.now() + n * 60000);
 /* ---------- mock Cadence ---------- */
 const CHAPTERS = [["00:00", "Night", "clock"], ["06:30", "Morning", "clock"], ["09:00", "Open", "clock"], ["13:00", "Afternoon", "clock"], ["16:45", "Evening", "sun"], ["22:00", "Closing", "clock"]];
 const COLORS = ["#7d8ea3", "#f2b24a", "#93c47d", "#6fa8dc", "#e06666", "#8e7cc3"];
-const S = { auto: scene !== "off", hold: scene === "hold", missing: scene === "missing", last_command: null };
+// S.pres: null on an ordinary day, else what differs from "nobody on the sensors, lights fade off in 22 min"
+const S = { auto: scene !== "off", hold: scene === "hold", missing: scene === "missing", last_command: null, pres: scene === "occ" ? {} : null };
 function attributes() {
   const today = todayStr(), now = Date.now();
   const tl = CHAPTERS.map(([t, name, kind], i) => ({
@@ -225,7 +226,7 @@ function attributes() {
     next: nx ? { id: nx.id, name: nx.name, at: nx.start, pending: false } : null,
     hold: S.hold ? { active: true, since: inMin(-6), until: nx?.start || null, reason: "lights changed by hand" } : { active: false, since: null, until: null, reason: null },
     chapter_hold: null, carry_over: null,
-    presence: S.auto && scene === "occ" ? { state: "in_use", since: inMin(-40), active: false, off_at: inMin(22), timeout_minutes: 30, fade_ends_at: null, by_hand: false, sensor: "Building in use (group)", sensor_down: false, cause: "Lobby Occupancy" } : null,
+    presence: S.auto && S.pres ? { state: "in_use", since: inMin(-40), active: false, off_at: inMin(22), timeout_minutes: 30, fade_ends_at: null, by_hand: false, sensor: "Building in use (group)", sensor_down: false, cause: "Lobby Occupancy", ...S.pres } : null,
     away, sunrise: wall(today, "07:42"), sunset: wall(today, "16:45"), timeline: tl, day_detached: false, last_command: S.last_command,
   };
 }
@@ -400,6 +401,33 @@ if (CHECK) {
     ok("Cadence unavailable: button reads Cadence / Not running", txt(".name") === "Cadence" && txt(".sub") === "Not running", `${txt(".name")} / ${txt(".sub")}`);
     await setScene({ dead: false });
     ok("Cadence back: it shows again", card.getAttribute("mode") === "cadence" && shown(view()), card.getAttribute("mode"));
+
+    // run only when occupied: the quiet margin under the running chapter, and where "now" sits
+    const vs = () => view()?.shadowRoot;
+    const mg = () => vs()?.querySelector(".tl .row.mg");
+    const nowRow = () => vs()?.querySelector(".tl .nowline")?.parentElement;
+    const mgText = () => (mg()?.textContent || "").replace(/\s+/g, " ").trim();
+    await setScene({ pres: null });
+    ok("an ordinary day: no quiet margin", !!vs() && !mg(), mgText());
+    await setScene({ pres: { active: true, off_at: null } });
+    ok("someone here: the margin sits right under the running chapter", !!mg() && mg().previousElementSibling?.classList.contains("cur"), mg()?.previousElementSibling?.className || "no margin");
+    ok("someone here: it says how long the quiet has to last", mgText() === "Lights fade off after 30 quiet min", mgText());
+    ok("someone here: now is in the chapter", !!nowRow() && nowRow().classList.contains("cur") && !mg()?.classList.contains("live"), nowRow()?.className || "no nowline");
+    await setScene({ pres: { active: false, off_at: inMin(12) } });
+    ok("quiet: now moves into the margin, and only there", !!mg() && mg().classList.contains("live") && nowRow() === mg() && vs().querySelectorAll(".tl .nowline").length === 1, nowRow()?.className || "no nowline");
+    ok("quiet: the margin counts down", mgText().endsWith("Quiet · lights fade off in 12 min"), mgText());
+    ok("quiet: 18 of the 30 minutes are gone", mg()?.style.getPropertyValue("--done") === "60%", mg()?.style.cssText);
+    ok("quiet: the chapter above is filled to its end", vs().querySelector(".tl .row.cur")?.style.getPropertyValue("--done") === "100%", vs().querySelector(".tl .row.cur")?.style.cssText);
+    await setScene({ pres: { active: true, off_at: null } });
+    ok("someone seen again: now is back in the chapter", !!nowRow() && nowRow().classList.contains("cur") && !mg()?.classList.contains("live"), nowRow()?.className || "no nowline");
+    await setScene({ pres: { state: "fading_off", since: inMin(-4), active: false, off_at: null, fade_ends_at: inMin(6) } });
+    ok("fading off: now is in the margin, which says so", !!mg() && nowRow() === mg() && mgText().endsWith("Nobody here · lights fading off · 6 min left"), mgText());
+    ok("fading off: 4 of the 10 minutes are gone", mg()?.style.getPropertyValue("--done") === "40%", mg()?.style.cssText);
+    await setScene({ pres: { state: "empty", since: inMin(-19), active: false, off_at: null } });
+    ok("empty: now is in the margin, which says the lights are off", !!mg() && nowRow() === mg() && /Empty · lights off since /.test(mgText()), mgText());
+    await setScene({ pres: { active: false, off_at: null, sensor_down: true } });
+    ok("sensors unavailable: no margin, now in the chapter", !mg() && !!nowRow()?.classList.contains("cur"), mgText());
+    await setScene({ pres: null });
 
     // the page's own column gap
     ok("section_gap sets the page's column gap", document.getElementById("view").style.getPropertyValue("--ha-view-sections-column-gap") === "8px", document.getElementById("view").style.cssText);
