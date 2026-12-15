@@ -15,6 +15,15 @@
            visit-quiet    running, someone was in; the away lights come back at a set time
            visit-down     running, the sensors are unavailable
            returning      running, fading back to the away lights
+           occ-here       a day that runs only when occupied: someone is on the sensors
+           occ-quiet      ... nobody on the sensors, the lights fade off at a set time
+           occ-fading     ... the lights are fading off
+           occ-empty      ... empty, lights off
+           occ-down       ... the sensors are unavailable
+           wait           the next chapter waits on a condition, its earliest time gone by, latest start in 43 min
+           wait-early     ... its earliest time still 30 min off
+           wait-open      ... no latest start
+           wait-tomorrow  ... latest start 01:00 tomorrow
   &auto=off     auto mode turned off for today (strip layout, or the tile row with &tiles)
   &tiles=3      the tile row (config `actions`) with that many action tiles, 1 to 3, instead of the strip / switch card.
   &dark         dark theme
@@ -114,7 +123,8 @@ window.openCadenceSheet = (o) => say(`openCadenceSheet({ tab: "${o?.tab}" })   (
 
 /* ---------- parameters ---------- */
 const Q = new URLSearchParams(location.search);
-const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active", "visit-quiet", "visit-down", "returning"];
+const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active", "visit-quiet", "visit-down", "returning",
+  "occ-here", "occ-quiet", "occ-fading", "occ-empty", "occ-down", "wait", "wait-early", "wait-open", "wait-tomorrow"];
 const scene = SCENES.includes(Q.get("scene")) ? Q.get("scene") : "away";
 const TZ = Q.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;
 const flags = { auto: Q.get("auto") === "off", tiles: Q.has("tiles") ? Math.min(3, Math.max(1, +Q.get("tiles") || 3)) : 0, dark: Q.has("dark") };
@@ -187,6 +197,24 @@ if (scene === "visit-quiet") S.back_at = inMin(37);
 if (scene === "visit-down") S.sensor_down = true;
 if (scene === "returning") { S.state = "returning"; S.fade_ends_at = inMin(7); S.since = inMin(-3); }
 
+/* run only when occupied, as sensor.cadence_status carries it */
+const PRESENCE = {
+  "occ-here": { state: "in_use", since: inMin(-12), active: true, off_at: null, cause: "Lobby Occupancy" },
+  "occ-quiet": { state: "in_use", since: inMin(-40), active: false, off_at: inMin(22), cause: "Lobby Occupancy" },
+  "occ-fading": { state: "fading_off", since: inMin(-4), active: false, off_at: null, fade_ends_at: inMin(6) },
+  "occ-empty": { state: "empty", since: inMin(-19), active: false, off_at: null },
+  "occ-down": { state: "in_use", since: inMin(-40), active: false, off_at: null, sensor_down: true },
+}[scene];
+const presence = () => (PRESENCE ? { timeout_minutes: 30, fade_ends_at: null, by_hand: false, sensor: "Building in use (group)", sensor_down: false, cause: null, ...PRESENCE } : null);
+/* the chapter after the running one waits on the building falling asleep */
+function waiting(tl, idx, today) {
+  const nx = tl[idx + 1];
+  if (!scene.startsWith("wait") || !nx) return;
+  Object.assign(nx, {
+    kind: "asleep", pending: true, start: null, nominal: inMin(scene === "wait-early" ? 30 : -47),
+    latest: scene === "wait-open" ? null : scene === "wait-tomorrow" ? wall(addDays(today, 1), "01:00") : inMin(scene === "wait-early" ? 120 : 43),
+  });
+}
 function timeline(tid, today) {
   return (CHAPTERS[tid] || []).map(([t, name, kind], i) => ({
     id: `${tid}_${i}`, name, color: COLORS[i % COLORS.length], kind, start: wall(today, t), nominal: wall(today, t), pending: false, enabled: true,
@@ -204,6 +232,7 @@ function attributes() {
   const running = onAwayLights ? TEMPLATES[0] : normal;
   const tl = running ? timeline(running.id, today) : [];
   const idx = tl.reduce((best, r, i) => (Date.parse(r.start) <= now ? i : best), -1);
+  waiting(tl, idx, today);
   const ch = tl[idx] || null, nx = tl[idx + 1] || null;
   const autoOn = S.auto_override !== "off";
   let away;
@@ -223,15 +252,15 @@ function attributes() {
   return {
     friendly_name: "Cadence", icon: autoOn ? "mdi:robot-outline" : "mdi:robot-off-outline", version: S.hasAway ? "0.9.0" : "0.8.3",
     date: today, timezone: TZ, dry_run: false, ha_connected: true,
-    auto_active: autoOn, auto_reason: !autoOn ? "manual override: off" : cur ? "away mode" : "always on", auto_override: S.auto_override,
+    auto_active: autoOn, auto_reason: !autoOn ? "manual override: off" : cur ? "away mode" : PRESENCE ? "run only when occupied" : "always on", auto_override: S.auto_override,
     auto_mode: "windows", auto_source: "always", auto_entity: null, auto_windows: [],
     template: running?.name || null, template_kind: onAwayLights ? "away" : S.normalKind,
     template_reason: onAwayLights ? `Away mode until ${dayLabel(cur.end)}` : S.normalKind === "rule" ? "Rule: off season" : null,
     chapter: ch ? { id: ch.id, name: ch.name, color: ch.color, start: ch.start, kind: ch.kind } : null,
     variant: ch?.variants.length ? ch.variants[0] : null, scenes: [],
-    next: nx ? { id: nx.id, name: nx.name, at: nx.start, pending: false } : null,
+    next: nx ? { id: nx.id, name: nx.name, at: nx.start || nx.nominal, pending: !!nx.pending } : null,
     hold: { active: false, since: null, until: null, reason: null }, chapter_hold: null, carry_over: null,
-    sky: "clear", weather: "sunny", motion: S.sensor_active, presence: null,
+    sky: "clear", weather: "sunny", motion: S.sensor_active, presence: autoOn ? presence() : null,
     ...(S.hasAway ? { away } : {}),
     occupied: S.sensor_active, occupied_reason: null, asleep: false,
     sunrise: wall(today, "07:42"), sunset: wall(today, "16:45"),

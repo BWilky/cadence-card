@@ -55,6 +55,9 @@
  * 1.1.3 (14 Dec 2026): the fitted ribbon scrolls sideways and opens centred on now.
  * 1.1.4 (14 Dec 2026): in the fitted ribbon a chapter is one plain block: no coloured
  *   edge at its start and no darker night tint across part of it.
+ * 1.2.0 (14 Dec 2026): on a day that runs only when occupied, the tile and the Now page say where
+ *   the building stands (in use, quiet and when the lights fade off, fading off, empty). A chapter
+ *   that waits on a condition shows when it starts at the latest (Cadence 0.9.1+).
  */
 (async () => {
   if (window.__cadenceCard) return;
@@ -70,7 +73,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.1.4";
+  const VERSION = "1.2.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -188,6 +191,8 @@
       sky: a.sky, weather: a.weather, motion: a.motion, occupied: a.occupied, asleep: a.asleep,
       sunrise: a.sunrise, sunset: a.sunset, timeline: tl, show: a.show || null,
       away: normAway(a.away),
+      // run only when occupied: where the building stands (null on other days)
+      presence: a.presence && typeof a.presence === "object" ? a.presence : null,
     };
   }
   /* Away mode: undefined on Cadence older than 0.9.0, and then no Away UI shows anywhere */
@@ -279,9 +284,9 @@
           hold: s.hold,
           chapter_hold: s.chapter_hold ? { chapter: s.chapter_hold.chapter_id, label: s.chapter_hold.label, until: s.chapter_hold.until } : null,
           carry_over: s.carry_over, sky: s.sky?.state, weather: s.sky?.weather, motion: s.motion?.active,
-          occupied: s.occupied, asleep: s.asleep, sunrise: s.sun?.sunrise, sunset: s.sun?.sunset, away: s.away,
+          occupied: s.occupied, asleep: s.asleep, sunrise: s.sun?.sunrise, sunset: s.sun?.sunset, away: s.away, presence: s.presence,
           timeline: (s.timeline || []).map((r) => ({
-            id: r.chapter_id, name: r.name, color: r.color, kind: r.kind, start: r.start, nominal: r.nominal,
+            id: r.chapter_id, name: r.name, color: r.color, kind: r.kind, start: r.start, nominal: r.nominal, latest: r.latest,
             pending: r.pending_condition, enabled: r.enabled, fade: r.fade_minutes, held_by: r.held_by, forced: r.forced_variant,
             variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label })),
           })),
@@ -394,8 +399,22 @@
     return { inside: false, at: next ? next.a : null };
   }
   const minLabel = (hass, min) => (min == null ? "" : fmtHHMM(hass, `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`));
+  /* Run only when occupied: where the building stands; brief for the tile. "" on other days */
+  function presLine(hass, m, brief = false) {
+    const p = m.presence;
+    if (!p || !p.state) return "";
+    if (p.state === "empty") return brief ? "empty · lights off" : `Empty · lights off since ${fmtT(hass, p.since)}`;
+    if (p.state === "fading_off") {
+      const ms = Date.parse(p.fade_ends_at) - Date.now();
+      return brief ? "lights fading off" : `Nobody here · lights fading off${isFinite(ms) ? ` · ${Math.max(1, Math.ceil(ms / 60000))} min left` : ""}`;
+    }
+    if (p.sensor_down) return brief ? "sensors unavailable" : "Sensors unavailable · lights stay as they are";
+    if (p.active) return brief ? "someone is here" : "In use · someone is here";
+    return p.off_at ? `${brief ? "quiet" : "Quiet"} · lights fade off at ${fmtT(hass, p.off_at)}` : brief ? "in use" : "In use";
+  }
   function reasonText(hass, m) {
     const r = m.auto_reason || "";
+    if (r === "run only when occupied" && m.presence) return presLine(hass, m);
     const now = nowParts(hass).min;
     if (/^manual override: on/.test(r)) return "Turned on for today";
     if (/^manual override: off/.test(r)) return "Turned off for today";
@@ -426,7 +445,8 @@
     const ch = m.timeline.find((r) => r.id === n.id);
     if (n.pending) {
       const k = ch?.kind;
-      return k === "motion" ? "waiting for motion" : k === "asleep" ? "when the building falls asleep" : k === "sensor" ? "waiting for its sensor" : "waiting";
+      return (k === "motion" ? "waiting for motion" : k === "asleep" ? "when the building falls asleep" : k === "sensor" ? "waiting for its sensor" : "waiting")
+        + (ch?.latest ? ` · by ${fmtT(hass, ch.latest)}` : "");   // Cadence 0.9.1+ says when it starts at the latest
     }
     return n.at ? `${fmtT(hass, n.at)} · ${until(n.at)}` : "";
   }
@@ -1163,7 +1183,7 @@
           <span class="r-bar"></span>
           <span class="r-main">
             <span class="r-name">${r.name}</span>
-            <span class="r-sub"><ha-icon .icon=${kIcon}></ha-icon>${r.pending ? kText : r.kind === "clock" ? (r.fade >= 1 ? `fades over ${Math.round(r.fade)} min` : "at a set time") : kText}
+            <span class="r-sub"><ha-icon .icon=${kIcon}></ha-icon>${r.pending ? `${kText}${r.latest ? ` · by ${fmtT(this.hass, r.latest)}` : ""}` : r.kind === "clock" ? (r.fade >= 1 ? `fades over ${Math.round(r.fade)} min` : "at a set time") : kText}
               ${r.forced ? html` · <b>${r.variants.find((v) => v.key === r.forced)?.label || r.forced}</b> forced` : ""}</span>
           </span>
           ${tag ? html`<span class="r-tag ${cur ? "is-now" : ""}">${tag}</span>` : ""}
@@ -1872,6 +1892,7 @@
         else if (st === "off") bits.push(reasonText(this.hass, m));
         if (c.name && m.chapter) bits.splice(1, 0, m.chapter.name);
         secondary = bits.join(" · ");
+        if (st === "auto" && m.presence && m.presence.state !== "in_use") secondary = `${SHORT[st]} · ${presLine(this.hass, m, true)}`;   // nobody there: that, not what is next
         if (aw) { // away says more than the chapter clock does
           secondary = [st === "off" || st === "hold" ? SHORT[st] : "", `Away until ${fmtDay(this.hass, awayEnd(this.hass, aw), "bare")}`, awayLine(this.hass, aw, true)]
             .filter(Boolean).join(" · ");

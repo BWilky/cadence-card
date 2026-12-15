@@ -82,6 +82,9 @@
  * 1.8.1: the robot icon in the Cadence panel opens the full Cadence sheet (cadence-card).
  * 1.8.2: Away no longer sits under the top row or takes a tile of its own: the Cadence tile names it while
  *   it is on, and the Away button in the Cadence panel opens the Away sheet.
+ * 1.9.0: on a day that runs only when occupied, a line says where the building stands (in use, quiet and
+ *   when the lights fade off, fading off, empty). A chapter running into one that waits on a condition
+ *   "ends by" that one's latest start (Cadence 0.9.1+) instead of counting down to its earliest time.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -97,7 +100,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.8.2";
+  const VERSION = "1.9.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -197,6 +200,8 @@
       day_detached: !!a.day_detached, last_command: a.last_command || null,
       // Cadence 0.9.0+: Away mode (absent on older versions: then there is no Away UI anywhere)
       away: a.away && typeof a.away === "object" ? a.away : undefined,
+      // run only when occupied: where the building stands (null on other days)
+      presence: a.presence && typeof a.presence === "object" ? a.presence : null,
     };
   }
   const stateOf = (m) => (!m || !m.auto_active ? "off" : m.hold?.active ? "hold" : !m.chapter ? "idle" : "auto");
@@ -296,6 +301,19 @@
     }
     return "Away lights on";
   }
+  /* Run only when occupied: [icon, where the building stands], or null on other days */
+  function presOf(hass, m) {
+    const p = m?.presence;
+    if (!p || !p.state) return null;
+    if (p.state === "empty") return ["mdi:lightbulb-off-outline", `Empty · lights off since ${fmtT(hass, p.since)}`];
+    if (p.state === "fading_off") {
+      const left = p.fade_ends_at ? Math.ceil((Date.parse(p.fade_ends_at) - Date.now()) / 60000) : 0;
+      return ["mdi:transition", `Nobody here · lights fading off${left >= 1 ? ` · ${left} min left` : ""}`];
+    }
+    if (p.sensor_down) return ["mdi:alert-circle-outline", "Sensors unavailable · lights stay as they are"];
+    if (p.active) return ["mdi:account-check-outline", "In use · someone is here"];
+    return ["mdi:timer-sand", p.off_at ? `Quiet · lights fade off at ${fmtT(hass, p.off_at)}` : "In use"];
+  }
   /* what the Away button says to a screen reader */
   function awayHint(hass, a) {
     if (a.active) return `${awayUntil(hass, a)} · ${awayLine(hass, a)}`;
@@ -310,18 +328,28 @@
     go: "End away",
   });
 
-  /* Today's chapters as blocks [{r, a, b, cur, past}] */
+  /* Today's chapters as blocks [{r, a, b, cur, past, from, end}].
+     A chapter that waits on a condition (asleep, motion, a sensor) has no start yet. Once its earliest time
+     (`from`) has passed it sits ahead of now: at its latest start when Cadence says one (0.9.1+), else just
+     after now. The block before it gets `end` {by, min, name}: it ends by then, not at a set time. */
   function blocksOf(m, nowMin) {
+    const late = (r) => { const t = minOf(r.latest); return t == null ? null : t + (String(r.latest).slice(0, 10) > m.date ? 1440 : 0); };
     const rows = m.timeline
-      .map((r) => ({ r, a: minOf(r.start || r.nominal) }))
+      .map((r) => {
+        const a = minOf(r.start || r.nominal);
+        const waits = r.pending && nowMin != null && a != null && a <= nowMin;
+        return { r, from: a, a: waits ? Math.min(1439, Math.max(nowMin + 1, late(r) ?? 0)) : a };
+      })
       .filter((x) => x.a != null)
       .sort((x, y) => x.a - y.a);
     return rows
       .map((x, i) => {
-        const b = i + 1 < rows.length ? rows[i + 1].a : 1440;
+        const nx = rows[i + 1];
+        const b = nx ? nx.a : 1440;
         const cur = !!(m.chapter && m.chapter.id === x.r.id && minOf(m.chapter.start) === minOf(x.r.start));
         const past = !cur && nowMin != null && b <= nowMin && !x.r.pending;
-        return { ...x, b, cur, past };
+        const end = nx?.r.pending ? { by: nx.r.latest || null, min: late(nx.r), name: nx.r.name } : null;
+        return { ...x, b, cur, past, end };
       })
       .filter((x) => x.b > x.a);
   }
@@ -1367,7 +1395,9 @@
       const blocks = blocksOf(m, nowMin);
       const cur = blocks.find((x) => x.cur);
       const color = STATE_COLOR[st];
-      const frac = cur && nowMin != null ? Math.max(0, Math.min(1, (nowMin - cur.a) / Math.max(1, cur.b - cur.a))) : null;
+      const endMin = !cur ? null : cur.end ? cur.end.min : cur.b;   // no bar while the chapter has no known end
+      const frac = endMin != null && nowMin != null ? Math.max(0, Math.min(1, (nowMin - cur.a) / Math.max(1, endMin - cur.a))) : null;
+      const pres = presOf(h, m);
       return html`
         <ha-card class="panel" style="--sc:${color}">
           <div class="hero">
@@ -1388,8 +1418,9 @@
               <div class="prog" style="--c:${cur.r.color}" aria-label=${`${cur.r.name}: ${Math.round(frac * 100)}% through`}>
                 <span class="p-t">${minLabel(h, cur.a)}</span>
                 <div class="p-bar"><div class="p-fill" style="width:${frac * 100}%"></div><div class="p-dot" style="left:${frac * 100}%"></div></div>
-                <span class="p-t">${minLabel(h, cur.b % 1440)}</span>
+                <span class="p-t">${cur.end ? fmtT(h, cur.end.by) : minLabel(h, cur.b % 1440)}</span>
               </div>` : ""}
+            ${pres ? html`<div class="pres pr-${m.presence.state}"><ha-icon .icon=${pres[0]}></ha-icon><span>${pres[1]}</span></div>` : ""}
             ${st === "hold" ? html`
               <div class="holdbox">
                 <ha-icon icon="mdi:hand-back-left-outline"></ha-icon>
@@ -1442,7 +1473,7 @@
 
     _block(m, x, nowMin, mi) {
       const h = this._hass;
-      const { r, a, b, cur, past } = x;
+      const { r, a, b, cur, past, from, end } = x;
       const [kIcon, kText] = KIND[r.kind] || KIND.clock;
       const isNext = !cur && !past && m.next && m.next.id === r.id;
       const height = (cur ? 86 : past ? 46 : 60) + Math.min(36, (b - a) * 0.09);
@@ -1450,11 +1481,13 @@
       const suns = [[sr, "mdi:weather-sunset-up", "Sunrise"], [ss, "mdi:weather-sunset-down", "Sunset"]].filter(([t]) => t != null && t > a && t < b);
       const nowIn = nowMin != null && nowMin >= a && nowMin < b ? ((nowMin - a) / (b - a)) * 100 : null;
       const done = past ? 100 : nowIn != null ? nowIn : 0;
-      const timeLbl = r.start ? fmtT(h, r.start) : minLabel(h, a);
+      const moved = from !== a;   // waiting, its earliest time gone by
+      const timeLbl = r.start ? fmtT(h, r.start) : moved ? (r.latest ? `~${fmtT(h, r.latest)}` : "any time") : `${r.pending ? "~" : ""}${minLabel(h, a)}`;
+      const left = dur(b - (nowMin ?? a));
       let meta;
-      if (cur) meta = `since ${minLabel(h, a)} · ${dur(b - (nowMin ?? a))} left`;
+      if (cur) meta = `since ${minLabel(h, a)}${end ? (end.by ? ` · ends by ${fmtT(h, end.by)}` : ` · until ${end.name} starts`) : left ? ` · ${left} left` : ""}`;
       else if (past) meta = `until ${minLabel(h, b % 1440)}`;
-      else if (r.pending) meta = `${kText} · from ${minLabel(h, a)}`;
+      else if (r.pending) meta = `${kText} · ${!r.latest ? `from ${minLabel(h, from)}` : moved ? `by ${fmtT(h, r.latest)}` : `${minLabel(h, a)} to ${fmtT(h, r.latest)}`}`;
       else if (r.kind === "clock") meta = `${dur(b - a)}${r.fade >= 1 ? ` · ${Math.round(r.fade)} min fade` : ""}`;
       else meta = `${kText} · ${dur(b - a)}`;
       const forced = r.forced ? r.variants.find((v) => v.key === r.forced)?.label || r.forced : null;
@@ -1463,7 +1496,7 @@
         <div class="row ${cur ? "cur" : ""} ${past ? "past" : ""} ${r.pending ? "wait" : ""}" role="listitem"
           style="--c:${r.color};--done:${done}%;min-height:${height}px">
           <div class="gutter">
-            <span class="t">${r.pending ? `~${timeLbl}` : timeLbl}</span>
+            <span class="t">${timeLbl}</span>
           </div>
           <div class="rail"><span class="line"></span><span class="node"></span></div>
           <div class="blk">
@@ -1637,7 +1670,8 @@
       const zSub = ids.length ? (lit ? `${lit} of ${ids.length} zones lit${lights ? ` · ${lights} lights` : ""}` : "All zones off") : "Tap to show";
       const cPrimary = m.chapter ? `${m.chapter.name}${m.variant ? ` · ${m.variant.label}` : ""}` : "Cadence";
       const aw = awayOf(m)?.active ? m.away : null;
-      const cSub = st === "hold" ? "Holding · changed by hand" : aw ? `${awayUntil(h, aw)} · ${awayLine(h, aw)}`
+      const pres = m.presence && m.presence.state !== "in_use" ? presOf(h, m) : null;   // empty or fading off says more than what is next
+      const cSub = st === "hold" ? "Holding · changed by hand" : aw ? `${awayUntil(h, aw)} · ${awayLine(h, aw)}` : pres ? pres[1]
         : st === "idle" ? "Auto · nothing scheduled now" : `Auto · ${nextShort(h, m) || reasonText(h, m)}`;
       const flip = () => this._setZones(!zopen);
       return html`
@@ -1803,6 +1837,10 @@
         .p-dot { position: absolute; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%;
           background: color-mix(in srgb, var(--c) 75%, var(--secondary-text-color)); box-shadow: 0 0 0 2px var(--bg); }
         .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+        .pres { display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 17px; color: var(--secondary-text-color); }
+        .pres ha-icon { --mdc-icon-size: 16px; flex-shrink: 0; }
+        .pres span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .pres.pr-empty, .pres.pr-fading_off { color: var(--primary-text-color); font-weight: 500; }
         .holdbox { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; border-radius: 14px; background: var(--soft); }
         .holdbox > ha-icon { color: var(--cad-hold); --mdc-icon-size: 22px; flex-shrink: 0; }
         .hb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 12.5px; line-height: 17px; }

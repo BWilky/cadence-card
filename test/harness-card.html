@@ -12,6 +12,8 @@
               away | visit-active | visit-quiet | visit-down | returning | waiting (period begun, auto off)
     &auto=off     auto mode turned off for today
     &hold=1       Cadence reports a hold
+    &occ=         here | quiet | fading | empty | down: the day runs only when occupied, and where the building stands
+    &wait=1       the next chapter waits on the building falling asleep (earliest time gone by, latest start in 43 min)
     &tab=         now | today | away | screen (the page that opens)
     &names=long   longer chapter names and uneven lengths (the fitted ribbon on a phone)
     &answer=      ok (default) | none (Cadence never answers) | refuse (every away command is refused)
@@ -202,11 +204,19 @@ function statusEntity() {
   const past = rows.filter((r) => min(r) <= nowMin);
   const ch = past[past.length - 1] || null;
   const nx = rows.find((r) => min(r) > nowMin) || null;
+  if (q.get("wait") === "1" && nx) Object.assign(nx, { kind: "asleep", pending: true, start: null, nominal: inMin(-47), latest: inMin(43) });
+  const occ = autoActive && !world.rt ? {
+    here: { state: "in_use", since: inMin(-12), active: true, off_at: null },
+    quiet: { state: "in_use", since: inMin(-40), active: false, off_at: inMin(22) },
+    fading: { state: "fading_off", since: inMin(-4), active: false, off_at: null, fade_ends_at: inMin(6) },
+    empty: { state: "empty", since: inMin(-19), active: false, off_at: null },
+    down: { state: "in_use", since: inMin(-40), active: false, off_at: null, sensor_down: true },
+  }[q.get("occ")] : null;
   const state = !autoActive ? "off" : world.hold.active ? "hold" : !ch ? "idle" : "auto";
   const attributes = {
     friendly_name: "Cadence", icon: "mdi:robot-outline", version: world.hasAway ? "0.9.0" : "0.8.3", date: TODAY, timezone: TZ, dry_run: q.get("dry") === "1", ha_connected: true,
     auto_active: autoActive,
-    auto_reason: world.auto_override === "off" ? "manual override: off" : world.auto_override === "on" ? "manual override: on" : world.rt ? "away mode" : autoActive ? "schedule window" : "outside schedule",
+    auto_reason: world.auto_override === "off" ? "manual override: off" : world.auto_override === "on" ? "manual override: on" : world.rt ? "away mode" : occ ? "run only when occupied" : autoActive ? "schedule window" : "outside schedule",
     auto_override: world.auto_override, auto_mode: "windows", auto_source: "either", auto_entity: "input_boolean.building_in_use",
     auto_windows: [{ start: "07:00", end: "23:00" }],
     template: t.name, template_kind: onAway ? "away" : t.kind,
@@ -214,9 +224,10 @@ function statusEntity() {
     chapter: ch ? { id: ch.id, name: ch.name, color: ch.color, start: ch.start, kind: ch.kind } : null,
     variant: ch && ch.variants.length ? { key: "cloudy", label: "Cloudy" } : null,
     scenes: ch ? (onAway ? ["Away · Entry", "Away · Dining"] : ["Dining · Day", "Coffee Bar · Day", "Patio · Off"]) : [],
-    next: nx ? { id: nx.id, name: nx.name, at: nx.start, pending: false } : null,
+    next: nx ? { id: nx.id, name: nx.name, at: nx.start || nx.nominal, pending: !!nx.pending } : null,
     hold: world.hold, chapter_hold: null, carry_over: null,
-    sky: "cloudy", weather: "cloudy", motion: !!world.rt?.sensor_active, presence: null,
+    sky: "cloudy", weather: "cloudy", motion: !!world.rt?.sensor_active,
+    presence: occ ? { timeout_minutes: 30, fade_ends_at: null, by_hand: false, sensor: "Building in use (group)", sensor_down: false, cause: null, ...occ } : null,
     away: awayAttr(),
     occupied: world.rt ? !!world.rt.sensor_active : true, occupied_reason: "", asleep: false,
     sunrise: iso("07:48"), sunset: iso("16:14"), timeline: rows, show: null,
