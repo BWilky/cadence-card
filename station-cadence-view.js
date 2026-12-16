@@ -4,11 +4,16 @@
  * Wraps the phone's zone rows and swaps the layout with Cadence auto mode.
  *
  *   Auto mode on (auto, hold or idle):
- *     Cadence panel fills the space: current chapter + variant, how far it
- *     has run, why auto is on, a "Turn off auto" button (asks first), a hold
- *     banner with Resume, and today's chapters as a vertical timeline that
- *     scrolls (auto-band rail, sunrise / sunset, a "now" line; it re-centres
- *     on now after 2 min without a touch). The timeline is view-only; a
+ *     Cadence panel fills the space: current chapter + variant (the round
+ *     icon a ring that fills while a fade runs), how far it has run, why auto
+ *     is on, a "Turn off auto" button (asks first; during a hold a pill of
+ *     Resume and power, and one amber line saying why), and today as a
+ *     vertical timeline that scrolls: the chapters with the day's activity
+ *     under each (Cadence 0.10.0+), sunrise / sunset, a band for the
+ *     building's state, a brace round the running chapter, Now as a pill and
+ *     a line, and tomorrow's chapters below. Now is kept in the middle: the
+ *     timeline comes back to it 2 min after the user's last scroll, and
+ *     whenever Now moves. The timeline is view-only; a
  *     quiet "Skip ahead" link opens the Cadence sheet's Today tab, where a
  *     chapter can be started (with a variant) after a confirm.
  *     Above it one card that alternates: "Light Zones" while Cadence shows;
@@ -58,7 +63,7 @@
  * Added 13 Dec 2026. 1.1.0: calmer look (neutral surfaces, thin rail, chapter colour only on dots).
  * 1.2.0: Light Zones bar sits above the Cadence card.
  * 1.3.0: that top card alternates: Light Zones over Cadence, Cadence over the zones.
- * 1.3.1: timeline scrolls to the top of the current chapter, so its name stays readable.
+ * 1.3.1: timeline scrolls to the top of the current chapter, so its name stays readable (until 1.12.0).
  * 1.4.0: smaller header; template button beside "Today" (Cadence 0.8.1+) opens a sheet of
  *        templates, then a stacked sheet: Now, Fade over 2/5/10/20 min, From the next chapter,
  *        Keep music as is. Confirms by watching last_command on the status sensor.
@@ -88,7 +93,13 @@
  * 1.10.0: panel_only (the Cadence panel alone, nothing while auto mode is off) and readonly (no Turn off
  *   auto, Skip ahead, template or Away controls; Resume stays), for station-cadence-tablet.
  * 1.11.0: run only when occupied: a quiet margin under the running chapter. Once nobody is seen the "now"
- *   marker moves into it (countdown, fade-off, lights off) and goes back when someone is seen again.
+ *   marker moves into it (countdown, fade-off, lights off) and goes back when someone is seen again (until 1.12.0).
+ * 1.12.0: the day's activity under each chapter: motion, holds, fades, the building empty, auto and away mode
+ *   (needs Cadence 0.10.0; with an older one the timeline is the plan alone, as before). A band shows the
+ *   building's state; the round icon fills as a ring while a fade runs ("Transitioning"); Resume and power share
+ *   one pill during a hold; a brace marks the running chapter; tomorrow's chapters follow today's; Now is a pill
+ *   and a line kept in the middle of the timeline, not the top of the chapter. The quiet margin is gone: the hero
+ *   says where the building stands.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -104,7 +115,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.11.0";
+  const VERSION = "1.12.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -112,9 +123,7 @@
     zonesTitle: "Light Zones",
   };
   const DEAD = ["unavailable", "unknown"];
-  const PX_PER_MIN = 0.9;          // timeline scale; clamped per block below
-  const BLOCK_MIN = 70, BLOCK_MAX = 210, BLOCK_CUR_MIN = 96;
-  const RECENTRE_MS = 120000;     // re-centre on "now" after this long untouched
+  const RECENTRE_MS = 120000;     // back to Now this long after the user's last scroll of the timeline
   const PALETTE = ["#f2b24a", "#6fa8dc", "#93c47d", "#e06666", "#8e7cc3", "#f6b26b", "#76a5af", "#c27ba0"];
 
   const inApp = () => !!(window.externalApp || window.webkit?.messageHandlers?.externalBus);
@@ -129,18 +138,25 @@
 
   /* ---------- time (all in Home Assistant's zone, like cadence-card) ---------- */
   const tzOf = (hass) => hass?.config?.time_zone || undefined;
+  /* one formatter per language and options (zone and hour cycle included): making one costs more than using it */
+  const fmts = new Map();
+  const dtf = (lang, o) => {
+    const k = `${lang || ""}|${JSON.stringify(o)}`;
+    let f = fmts.get(k);
+    if (!f) fmts.set(k, (f = new Intl.DateTimeFormat(lang || [], o)));
+    return f;
+  };
   const fmtT = (hass, iso) => {
     if (!iso) return "";
     const d = new Date(iso);
     if (isNaN(d)) return "";
-    try { return d.toLocaleTimeString(hass?.locale?.language || [], { hour: "numeric", minute: "2-digit", timeZone: tzOf(hass) }); }
+    try { return dtf(hass?.locale?.language, { hour: "numeric", minute: "2-digit", timeZone: tzOf(hass) }).format(d); }
     catch (e) { return String(iso).slice(11, 16); }
   };
   const fmtHHMM = (hass, hhmm) => {
     const m = String(hhmm || "").match(/^(\d{1,2}):(\d{2})/);
     if (!m) return "";
-    const d = new Date(2000, 0, 1, +m[1], +m[2]);
-    try { return d.toLocaleTimeString(hass?.locale?.language || [], { hour: "numeric", minute: "2-digit" }); }
+    try { return dtf(hass?.locale?.language, { hour: "numeric", minute: "2-digit" }).format(new Date(2000, 0, 1, +m[1], +m[2])); }
     catch (e) { return `${m[1]}:${m[2]}`; }
   };
   const minOf = (iso) => {
@@ -149,16 +165,16 @@
   };
   const hhmmMin = (s) => { const m = String(s || "").match(/^(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : null; };
   const minLabel = (hass, min) => (min == null ? "" : fmtHHMM(hass, `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`));
-  const nowParts = (hass) => {
+  const nowParts = (hass, ms = Date.now()) => {
+    const d = new Date(ms);
     try {
-      const p = new Intl.DateTimeFormat("en-CA", {
-        timeZone: tzOf(hass), year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-      }).formatToParts(new Date());
+      const p = dtf("en-CA", {
+        timeZone: tzOf(hass), year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+      }).formatToParts(d);
       const g = (t) => p.find((x) => x.type === t)?.value;
-      return { date: `${g("year")}-${g("month")}-${g("day")}`, min: +g("hour") * 60 + +g("minute") };
+      return { date: `${g("year")}-${g("month")}-${g("day")}`, min: +g("hour") * 60 + +g("minute"), sec: +g("second") };
     } catch (e) {
-      const d = new Date();
-      return { date: d.toISOString().slice(0, 10), min: d.getHours() * 60 + d.getMinutes() };
+      return { date: d.toISOString().slice(0, 10), min: d.getHours() * 60 + d.getMinutes(), sec: d.getSeconds() };
     }
   };
   /* whole days ("YYYY-MM-DD", as away periods are): noon UTC stands for the day, so no zone can move it */
@@ -172,7 +188,7 @@
   const fmtDay = (hass, ymd, wd = "short") => {
     const t = dayMs(ymd);
     if (isNaN(t)) return "";
-    try { return new Date(t).toLocaleDateString(hass?.locale?.language || [], { ...(wd ? { weekday: wd } : {}), month: "short", day: "numeric", timeZone: "UTC" }); }
+    try { return dtf(hass?.locale?.language, { ...(wd ? { weekday: wd } : {}), month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(t)); }
     catch (e) { return String(ymd).slice(0, 10); }
   };
   const dur = (min) => {
@@ -182,7 +198,7 @@
     return r ? `${h} h ${r} min` : `${h} h`;
   };
   const friendly = (hass, eid) => hass?.states?.[eid]?.attributes?.friendly_name || eid;
-  const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+  const cap = (s) => { s = String(s ?? ""); return s && s[0].toUpperCase() + s.slice(1); };
   const len = (v) => (v == null || v === "" ? "0px" : typeof v === "number" ? `${v}px` : String(v));
   const tone = (c) => (!c ? "var(--primary-color)" : /^(#|rgb|hsl|var\()/.test(c) ? c : `var(--${c}-color)`);
 
@@ -206,6 +222,11 @@
       away: a.away && typeof a.away === "object" ? a.away : undefined,
       // run only when occupied: where the building stands (null on other days)
       presence: a.presence && typeof a.presence === "object" ? a.presence : null,
+      // Cadence 0.10.0+: today's journal and tomorrow (absent on older versions: no event rows)
+      events: Array.isArray(a.events) ? a.events.filter((e) => e && e.type && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(e.t) && !isNaN(Date.parse(e.t))) : null,
+      events_dropped: +a.events_dropped || 0,
+      tomorrow: a.tomorrow && typeof a.tomorrow === "object" ? a.tomorrow : null,
+      transition: a.transition && typeof a.transition === "object" ? a.transition : null,
     };
   }
   const stateOf = (m) => (!m || !m.auto_active ? "off" : m.hold?.active ? "hold" : !m.chapter ? "idle" : "auto");
@@ -255,31 +276,39 @@
     const next = band.find((x) => x.a > nowMin) || band[0];
     return { inside: false, at: next ? next.a : null };
   }
-  function reasonText(hass, m) {
-    const r = m.auto_reason || "";
-    const now = nowParts(hass).min;
+  /* an entity by its name, never its id */
+  const entName = (hass, id) => hass?.states?.[id]?.attributes?.friendly_name || "a sensor";
+  /* the engine's auto_reason in words, where no clock is needed */
+  function whyText(hass, r) {
+    r = typeof r === "string" ? r : "";
     if (/^manual override: on/.test(r)) return "Turned on for today";
     if (/^manual override: off/.test(r)) return "Turned off for today";
     if (r === "day plan: auto on") return "On all day (day plan)";
     if (r === "day plan: auto off") return "Off today (day plan)";
     if (r === "always on") return "Always on";
+    if (r === "schedule window") return "In the schedule window";
+    if (r.startsWith("outside schedule")) { const em = r.match(/, (\S+\.\S+) off$/); return `Outside the schedule${em ? ` · ${entName(hass, em[1])} off` : ""}`; }
+    const em = r.match(/^(\S+\.\S+) is (on|off)$/);
+    if (em) return cap(`${entName(hass, em[1])} is ${em[2]}`);
+    if (r === "no schedule or entity configured") return "No schedule or auto entity set up";
+    return cap(r.replace(/\b[a-z_]+\.[a-z0-9_]+\b/g, (id) => entName(hass, id)));
+  }
+  function reasonText(hass, m) {
+    const r = m.auto_reason || "";
     if (r === "schedule window") {
-      const e = windowEdge(m, now);
+      const now = nowParts(hass).min, e = windowEdge(m, now);
       return e.inside && e.at && e.at !== now ? `In the schedule until ${minLabel(hass, e.at)}` : "In the schedule window";
     }
     if (r.startsWith("outside schedule")) {
-      const e = windowEdge(m, now);
-      const ent = m.auto_entity ? ` · ${friendly(hass, m.auto_entity)} off` : "";
+      const e = windowEdge(m, nowParts(hass).min);
+      const ent = m.auto_entity ? ` · ${entName(hass, m.auto_entity)} off` : "";
       return (e.at != null && !e.inside ? `Outside the schedule · back at ${minLabel(hass, e.at)}` : "Outside the schedule") + ent;
     }
-    const em = r.match(/^(\S+\.\S+) is (on|off)$/);
-    if (em) return `${friendly(hass, em[1])} is ${em[2]}`;
-    if (r === "no schedule or entity configured") return "No schedule or auto entity set up";
-    return cap(r);
+    return whyText(hass, r);
   }
   function holdText(hass, m) {
-    if (m.hold?.until) return `Resumes at ${fmtT(hass, m.hold.until)}`;
-    return m.next ? `Resumes when ${m.next.name} starts${m.next.at && !m.next.pending ? ` · ${fmtT(hass, m.next.at)}` : ""}` : "Resumes at the next chapter";
+    if (m.hold?.until) return `resumes at ${fmtT(hass, m.hold.until)}`;
+    return m.next ? `resumes when ${m.next.name} starts${m.next.at && !m.next.pending ? ` · ${fmtT(hass, m.next.at)}` : ""}` : "resumes at the next chapter";
   }
   const nextShort = (hass, m) => (m.next ? `next ${m.next.name}${m.next.at && !m.next.pending ? ` ${fmtT(hass, m.next.at)}` : ""}` : "");
 
@@ -318,24 +347,32 @@
     if (p.active) return ["mdi:account-check-outline", p.kept_awake_by ? `In use · kept awake by ${p.kept_awake_by}` : "In use · someone is here"];
     return ["mdi:timer-sand", p.off_at ? `Quiet · lights fade off at ${fmtT(hass, p.off_at)}` : "In use"];
   }
-  /* Run only when occupied: the quiet margin under the running chapter, or null. `live`: "now" sits in it;
-     `done`: percent of the quiet time, or of the fade-off, gone by. */
-  function marginOf(hass, m) {
-    const p = m?.presence, now = Date.now();
-    if (!p || !p.state || p.sensor_down) return null;
-    const pct = (a, b) => (b > a ? Math.round(Math.max(0, Math.min(1, (now - a) / (b - a))) * 100) : 100);
-    const g = (state, done, text, icon = "mdi:timer-sand") => ({ state, done, text, icon, live: state !== "idle" });
-    if (p.state !== "in_use") {
-      const [icon, text] = presOf(hass, m), end = Date.parse(p.fade_ends_at);
-      return g(p.state, p.state === "fading_off" && end ? pct(Date.parse(p.since), end) : 100, text, icon);
-    }
-    const T = +p.timeout_minutes || 0, off = Date.parse(p.off_at);
-    if (!p.active && off) {
-      const left = Math.ceil((off - now) / 60000);
-      return g("quiet", T ? pct(off - T * 60000, off) : 0, `Quiet · lights fade off ${left >= 1 ? `in ${left} min` : "now"}`);
-    }
-    return g("idle", 0, T ? `Lights fade off after ${T} quiet min` : "Lights fade off when it goes quiet");
-  }
+  /* Today's events (Cadence 0.10.0+): type -> [icon, (hass, e) => [lead, rest]] */
+  const BAND_WORDS = { lit: ["Lights on"], hold: ["On hold"], fading: ["Fading off"], empty: ["Empty", "lights off"], off: ["Auto mode off"], away: ["Away lights on"] };
+  const RELEASED = { resume: "resumed", chapter: "new chapter", timeout: "time up", away: "away mode", template: "new template", in_use: "someone came in", empty: "building empty" };
+  const AWAY_WORDS = { started: ["Away", "away lights on"], visit: ["Someone came in"], returning: ["Going back", "to the away lights"], ended: ["Away ended"] };
+  const EVENT = {
+    state: ["mdi:information-outline", (h, e) => BAND_WORDS[e.band] || ["State"]],
+    lights_on: ["mdi:motion-sensor", (h, e) => (e.by_hand ? ["By hand", "lights on", "mdi:hand-back-left-outline"] : e.cause ? ["Motion", `${e.cause}, lights on`] : ["Lights on"])],
+    fading_off: ["mdi:transition", (h, e) => [e.quiet != null ? `Quiet ${e.quiet} min` : "Nobody here", "fading off"]],
+    empty: ["mdi:lightbulb-off-outline", (h, e) => (e.by_hand ? ["Off by hand", "lights off"] : ["Empty", e.quiet != null ? `lights off after ${e.quiet} quiet min` : "lights off"])],
+    hold: ["mdi:hand-back-left-outline", (h, e) => { const u = fmtT(h, e.until); return [!e.reason || /by hand/i.test(e.reason) ? "Changed by hand" : cap(e.reason), u ? `on hold until ${u}` : "on hold"]; }],
+    hold_released: ["mdi:play-circle-outline", (h, e) => ["Hold released", RELEASED[e.why]]],
+    variant: ["mdi:swap-horizontal", (h, e) => [e.to ? (e.from ? `${e.from} to ${e.to}` : e.to) : "Variant changed"]],
+    chapter_hold_released: ["mdi:lock-open-outline", (h, e) => [`${e.name || "Chapter"} released`, { sensor_cleared: "sensor cleared", hard_end: "reached its end" }[e.why]]],
+    applied: ["mdi:check-circle-outline", (h, e) => ["Applied", [e.name, e.variant].filter(Boolean).join(" · ")]],
+    template: ["mdi:calendar-sync-outline", (h, e) => ["Template changed", `${e.name || ""}${e.when === "next_chapter" ? " from the next chapter" : ""}`.trim()]],
+    auto: ["mdi:robot-outline", (h, e) => [e.on ? "Auto mode on" : "Auto mode off", whyText(h, e.why)]],
+    music_failed: ["mdi:music-note-off-outline", (h, e) => ["Music did not start", [e.label || (e.entity_id && friendly(h, e.entity_id)), e.error && musicError(e.error)].filter(Boolean).join(": ")]],
+    away: [AWAY_ICON, (h, e) => { const [lead, rest] = AWAY_WORDS[e.what] || ["Away"]; return [lead, rest || e.cause]; }],
+    sensor: ["mdi:radar", (h, e) => [e.down ? "Sensors unavailable" : "Sensors back", e.which === "away" ? "away mode" : "presence"]],
+  };
+  const evWords = (hass, e) => {
+    const [icon, fn] = Object.prototype.hasOwnProperty.call(EVENT, e.type) ? EVENT[e.type] : ["mdi:circle-small", () => [cap(String(e.type).replace(/_/g, " "))]];
+    const [lead, rest, own] = fn(hass, e);
+    return [own || icon, lead, rest || ""];
+  };
+  const BY = { motion: "on motion", asleep: "once asleep", "hard start": "hard start" };
   /* what the Away button says to a screen reader */
   function awayHint(hass, a) {
     if (a.active) return `${awayUntil(hass, a)} · ${awayLine(hass, a)}`;
@@ -350,31 +387,96 @@
     go: "End away",
   });
 
-  /* Today's chapters as blocks [{r, a, b, cur, past, from, end}].
+  /* Today's timeline as rows in time order: [{k, t, x, band, ...}]. x: minutes since today's midnight.
+     k: "ch" chapter heading {r, a, b, cur, past, next, from, end, fromPlan}, "ev" event {e}, "sun" {which}, "now",
+     then from m.tomorrow: "day" divider {date, template, pending}, "tch" tomorrow's chapter {r, a, b, from}.
+     band: lit | hold | fading | empty | off | away, and "ahead" for every row after now and every tomorrow row.
+     Headings up to now come from `chapter` events. A published row gives way to a `chapter` event with its id from
+     2 min before its start on, and once it started over 2 min ago is drawn only when it started before the day's
+     first event, when it is the running chapter and the day's latest `chapter` event is another's, or when Cadence publishes
+     no events (then the band is lit up to now).
      A chapter that waits on a condition (asleep, motion, a sensor) has no start yet. Once its earliest time
      (`from`) has passed it sits ahead of now: at its latest start when Cadence says one (0.9.1+), else just
-     after now. The block before it gets `end` {by, min, name}: it ends by then, not at a set time. */
-  function blocksOf(m, nowMin) {
-    const late = (r) => { const t = minOf(r.latest); return t == null ? null : t + (String(r.latest).slice(0, 10) > m.date ? 1440 : 0); };
-    const rows = m.timeline
-      .map((r) => {
-        const a = minOf(r.start || r.nominal);
-        const waits = r.pending && nowMin != null && a != null && a <= nowMin;
-        return { r, from: a, a: waits ? Math.min(1439, Math.max(nowMin + 1, late(r) ?? 0)) : a };
-      })
-      .filter((x) => x.a != null)
-      .sort((x, y) => x.a - y.a);
-    return rows
-      .map((x, i) => {
-        const nx = rows[i + 1];
-        const b = nx ? nx.a : 1440;
-        const cur = !!(m.chapter && m.chapter.id === x.r.id && minOf(m.chapter.start) === minOf(x.r.start));
-        const past = !cur && nowMin != null && b <= nowMin && !x.r.pending;
-        const end = nx?.r.pending ? { by: nx.r.latest || null, min: late(nx.r), name: nx.r.name } : null;
-        return { ...x, b, cur, past, end };
-      })
-      .filter((x) => x.b > x.a);
+     after now. The heading before it gets `end` {by, min, name}: it ends by then, not at a set time. */
+  function rowsOf(hass, m, nowMs = Date.now()) {
+    const np = nowParts(hass, nowMs);
+    const until = daysApart(m.date, np.date) * 1440 + np.min + np.sec / 60, now = np.date === m.date ? until : null;
+    const at = (iso) => {
+      const p = String(iso || "").match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
+      return p ? daysApart(m.date, p[1]) * 1440 + +p[2] * 60 + +p[3] + (+p[4] || 0) / 60 : null;
+    };
+    const evs = m.events, first = evs?.length ? at(evs[0].t) : Infinity;
+    const begun = (r, a) => evs.some((e) => e.type === "chapter" && e.id === r.id && at(e.t) >= a - 2);
+    const unlogged = m.chapter && evs?.filter((e) => e.type === "chapter").pop()?.id !== m.chapter.id;
+    const plan = m.timeline.map((r) => {
+      const a = at(r.start || r.nominal);
+      if (a == null || (evs && !r.pending && (begun(r, a) || (a < until - 2 && !(a < first) && !(unlogged && m.chapter.id === r.id))))) return null;
+      const waits = r.pending && now != null && a <= now;
+      const x = waits ? Math.min(1439, Math.max(Math.floor(now) + 1, at(r.latest) ?? 0)) : a;
+      const t = !waits ? r.start || r.nominal : at(r.latest) >= x ? r.latest : new Date((Math.floor(nowMs / 60000) + 1) * 60000).toISOString();
+      return { k: "ch", r, t, x, from: a, fromPlan: true };
+    }).filter(Boolean);
+    const byId = new Map(m.timeline.map((r) => [r.id, r]));
+    const journal = (evs || []).map((e) => {
+      const x = Math.min(at(e.t) ?? until, until);
+      if (e.type !== "chapter") return { k: "ev", e, t: e.t, x };
+      const p = byId.get(e.id);
+      return { k: "ch", e, t: e.t, x, from: x, r: { variants: [], kind: "clock", ...p, id: e.id, name: e.name || p?.name || "", color: e.color || p?.color || PALETTE[0], start: e.t, pending: false, latest: null, by: e.by } };
+    });
+    const hs = [...plan, ...journal].filter((x) => x.k === "ch").sort((p, q) => p.x - q.x)
+      .filter((h, i, all) => !h.fromPlan || !all[i + 1] || all[i + 1].x > h.x);
+    let ci = -1;
+    if (m.chapter && now != null) hs.forEach((h, i) => { if (h.x <= now) ci = i; });
+    hs.forEach((h, i) => {
+      const nx = hs[i + 1];
+      Object.assign(h, { a: Math.floor(h.x), b: nx ? Math.floor(nx.x) : 1440, cur: i === ci, end: nx?.r.pending ? { by: nx.r.latest || null, min: at(nx.r.latest), name: nx.r.name } : null });
+      h.past = !h.cur && now != null && h.b <= now && !h.r.pending;
+      h.next = !h.cur && !h.past && m.next?.id === h.r.id;
+    });
+    const kept = new Set(hs), from = ci >= 0 ? hs[ci].x : now ?? 0;
+    const suns = [["sunrise", m.sunrise], ["sunset", m.sunset]].map(([which, t]) => ({ k: "sun", which, t, x: at(t) }))
+      .filter((s) => s.x != null && s.x >= Math.max(0, from) && s.x < 1440);
+    const items = [...plan, ...journal, ...suns].filter((x) => x.k !== "ch" || kept.has(x)).sort((p, q) => p.x - q.x);
+    if (now != null) {
+      let i = items.findIndex((x) => x.x > now);
+      if (i < 0) i = items.length;
+      items.splice(i, 0, { k: "now", t: new Date(Math.max(nowMs, ...items.slice(0, i).map((x) => Date.parse(x.t) || 0))).toISOString(), x: now });
+    }
+    const out = [];
+    let band = evs ? null : "lit", prev = null, seenState = false, ahead = false;
+    for (const x of items) {
+      if (x.e) {
+        const shown = x.e.type !== "state" || (seenState && x.e.band !== prev);
+        if (x.e.type === "state") seenState = true;
+        if (/^(lit|hold|fading|empty|off|away)$/.test(x.e.band)) band = x.e.band;
+        if (!shown) continue;
+      }
+      x.band = ahead ? "ahead" : band || "lit";
+      if (x.k === "now") ahead = true;
+      prev = x.band;
+      out.push(x);
+    }
+    const tm = m.tomorrow;
+    if (!tm) return out;
+    const tch = (Array.isArray(tm.chapters) ? tm.chapters : []).filter((c) => c && at(c.nominal) != null && !isNaN(Date.parse(c.nominal)))
+      .map((c) => ({ c, ms: Date.parse(c.nominal), a: Math.floor(at(c.nominal)) })).sort((p, q) => p.ms - q.ms);
+    const days = daysApart(m.date, tm.date), midnight = Math.round((nowMs + ((isNaN(days) ? 1 : days) * 1440 - until) * 60000) / 60000) * 60000;
+    const dayT = Math.max(Math.min(midnight, tch[0]?.ms ?? Infinity), ...out.map((x) => Date.parse(x.t) || 0));
+    out.push({ k: "day", t: new Date(dayT).toISOString(), band: "ahead", date: tm.date, template: tm.away || tm.template_kind === "away" ? "Away" : tm.template, pending: !!tm.pending });
+    tch.forEach(({ c, ms, a }, i) => {
+      const waits = !!c.latest || /^(motion|asleep|sensor)$/.test(c.kind);
+      const r = { ...c, color: c.color || PALETTE[i % PALETTE.length], variants: [], start: null, pending: waits, latest: waits ? c.latest || null : null };
+      out.push({ k: "tch", t: ms < dayT ? new Date(dayT).toISOString() : c.nominal, band: "ahead", r, a, from: a, b: tch[i + 1]?.a ?? (Math.floor(a / 1440) + 1) * 1440 });
+    });
+    return out;
   }
+  /* the fade running now (Cadence 0.10.0+): {done 0..1, left ms}, or null */
+  function transOf(m, nowMs = Date.now()) {
+    const a = Date.parse(m?.transition?.since), b = Date.parse(m?.transition?.until);
+    return a < b && a <= nowMs && nowMs < b ? { done: (nowMs - a) / (b - a), left: b - nowMs } : null;
+  }
+  const RING = 2 * Math.PI * 20;
+  let tlFailed = false;   // a timeline that could not be built is logged once
   /* Music per chapter (Cadence 0.8.2+ publishes timeline[].music): what starts, what plays on, what stops */
   const PLAY_KINDS = ["spotify_context", "play_playlist", "play"];
   const STOP_KINDS = ["pause", "stop"];
@@ -502,6 +604,7 @@
       --soft2: rgba(var(--rgb-primary-text-color, 225, 225, 225), 0.11);
       --cad-auto: var(--success-color, #43a047);
       --cad-hold: var(--orange-color, #ff9800);
+      --cad-hold-text: color-mix(in srgb, var(--cad-hold) 50%, var(--primary-text-color, #e1e1e1));
       --cad-off: var(--disabled-color, #8a8a8a);
       --cad-idle: #7d8ea3;
       --cad-away: #5c6bc0;
@@ -1147,21 +1250,31 @@
 
     connectedCallback() {
       super.connectedCallback();
-      this._t = setInterval(() => {
-        this._tick = (this._tick || 0) + 1;
-        if (Date.now() - (this._userAt || 0) > RECENTRE_MS) this._wantScroll = true;
-      }, 30000);
+      this._t = setInterval(() => this._onTick(), 30000);
       if (this._zonesEl && this._zonesEl.hass !== this._hass) this._zonesEl.hass = this._hass;
       this._wantScroll = true;
+      this._scrolledOnce = false;
+      this.requestUpdate();
     }
     disconnectedCallback() {
       clearInterval(this._t);
       clearInterval(this._cw);
       clearTimeout(this._tt);
       clearTimeout(this._actT);
+      clearTimeout(this._trT);
+      this._trT = null;
+      this._rs?.disconnect();
+      this._tlEl = null;
+      clearTimeout(this._progT);
+      this._prog = false;
       this._tplSheet?.remove();
       this._awaySheet?.remove();
       super.disconnectedCallback();
+    }
+
+    _onTick() {
+      this._tick = (this._tick || 0) + 1;
+      if (this._userAt == null || performance.now() - this._userAt >= RECENTRE_MS) { this._userAt = null; this._wantScroll = true; }
     }
 
     async _buildZones() {
@@ -1199,24 +1312,41 @@
       this._wasAuto = auto;
       const chKey = m?.chapter ? `${m.chapter.id}@${m.chapter.start}` : "";
       if (chKey !== this._chKey) { this._chKey = chKey; this._wantScroll = true; }
+      clearTimeout(this._trT);
+      const tr = transOf(m);
+      this._trT = tr ? setTimeout(() => this.requestUpdate(), Math.min(15000, tr.left + 100)) : null;
     }
 
+    // keep Now in the middle of the timeline's box, unless the user has scrolled it in the last RECENTRE_MS
     updated() {
-      if (!this._wantScroll || this._zopen) return;
       const tl = this.renderRoot?.querySelector(".tl");
       if (!tl) return;
-      if (!tl.clientHeight) { if ((this._tries = (this._tries || 0) + 1) < 20) setTimeout(() => this.requestUpdate(), 150); return; }
-      this._tries = 0;
-      // bring the current chapter's own heading into view (not the now marker, which can sit far down a long chapter)
-      const mark = tl.querySelector(".row.cur") || tl.querySelector(".nowline")?.parentElement || tl.querySelector(".row:not(.past)");
+      if (tl !== this._tlEl) {
+        this._tlEl = tl;
+        this._tlH = 0;
+        this._rs ||= new ResizeObserver(() => {
+          const h = this._tlEl?.clientHeight || 0;
+          if (h && !this._tlH) { this._wantScroll = true; this.requestUpdate(); }
+          this._tlH = h;
+        });
+        this._rs.disconnect();
+        this._rs.observe(tl);
+      }
+      const now = tl.querySelector(".k-now"), n = now ? [...tl.querySelectorAll(".row")].indexOf(now) : -1;
+      if (n !== this._nowN) { this._nowN = n; this._wantScroll = true; }
+      if (!this._wantScroll || this._zopen || !tl.clientHeight || (this._userAt != null && performance.now() - this._userAt < RECENTRE_MS)) return;
       this._wantScroll = false;
-      if (!mark) return;
-      const top = mark.getBoundingClientRect().top - tl.getBoundingClientRect().top + tl.scrollTop;
-      this._prog = true;
-      tl.scrollTo({ top: Math.max(0, top - 8), behavior: this._scrolledOnce && !this._config.panel_only ? "smooth" : "auto" });
+      if (!now) return;
+      let y = now.offsetHeight / 2;
+      for (let e = now; e && e !== tl; e = e.offsetParent) y += e.offsetTop;
+      const top = Math.round(Math.max(0, Math.min(tl.scrollHeight - tl.clientHeight, y - tl.clientHeight / 2)));
+      const smooth = this._scrolledOnce && !this._config.panel_only && !matchMedia("(prefers-reduced-motion: reduce)").matches;
       this._scrolledOnce = true;
-      clearTimeout(this._progT);
-      this._progT = setTimeout(() => { this._prog = false; }, 700);
+      if (Math.abs(top - tl.scrollTop) < 1) return;
+      this._prog = true;
+      this._mark = top;
+      this._progEnd();
+      tl.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
     }
 
     /* ---------- actions ---------- */
@@ -1331,7 +1461,13 @@
       haptic("medium");
       this._send({ command: "away", action: "now" }, "Going to the away lights");
     }
-    _onTlScroll() { if (!this._prog) this._userAt = Date.now(); }
+    // scroll events are the card's own until 300 ms pass without one, or while the timeline sits on the card's mark with no input since;
+    // a pointer, wheel or key hands the timeline to the user at once
+    _onTlScroll(tl) {
+      if (this._prog) this._progEnd();
+      else if (this._mark == null || Math.abs(tl.scrollTop - this._mark) >= 1) this._userAt = performance.now();
+    }
+    _progEnd() { clearTimeout(this._progT); this._progT = setTimeout(() => { this._prog = false; }, 300); }
 
     /* ---------- render ---------- */
     render() {
@@ -1413,34 +1549,70 @@
         </ha-card>`;
     }
 
+    /* the timeline's rows: {heads, body} */
+    _timeline(m, nowMin) {
+      const h = this._hass, rows = rowsOf(h, m), heads = rows.filter((x) => x.k === "ch"), groups = [];
+      musicPlan(heads, h, nowMin).forEach((mi, i) => { heads[i].mi = mi; });
+      rows.forEach((x) => { if (x.k === "ch" || x.k === "day" || !groups.length) groups.push([]); groups[groups.length - 1].push(x); });
+      const co = m.carry_over, until = co?.until ? fmtT(h, co.until) : "";
+      const pre = heads.length && groups[0][0].k !== "ch" && groups[0].some((x) => x.k === "ev");
+      const carry = co?.until && nowMin != null && minOf(co.until) > nowMin ? `← ${co.name} from yesterday runs until ${until}`
+        : !pre ? "" : co?.name ? `← ${co.name} from yesterday${until ? `, until ${until}` : ""}` : "← From yesterday";
+      return { heads, body: html`
+        ${m.events && m.events_dropped > 0 ? html`<div class="dropped" role="listitem">${m.events_dropped} earlier event${m.events_dropped === 1 ? "" : "s"} not shown</div>` : ""}
+        ${carry ? html`<div class="carry" role="listitem">${carry}</div>` : ""}
+        ${heads.length ? "" : html`<div class="empty" role="listitem">No chapters today${m.template ? "" : ": no template runs"}.</div>`}
+        ${groups.map((g) => html`
+          <div class="chap ${g[0].k === "day" ? "tmr" : g[0].k !== "ch" ? "pre" : g[0].cur ? "cur" : ""}" role="none" style=${g[0].k === "ch" ? `--c:${g[0].r.color}` : ""}>
+            ${g[0].cur ? html`<i class="brace" aria-hidden="true"><i></i><i></i></i>` : ""}
+            ${g.map((x) => this._row(m, x, nowMin))}
+          </div>`)}` };
+    }
+
     _panel(m, st) {
       const h = this._hass;
       const aw = awayOf(m)?.active;
       const now = nowParts(h);
       const nowMin = now.date === m.date ? now.min : null;
-      const blocks = blocksOf(m, nowMin);
-      const cur = blocks.find((x) => x.cur);
+      // a timeline that cannot be built falls back to an older Cadence's rows, then to none: the hero still draws
+      let tl = { heads: [], body: "" };
+      for (const mm of [m, { ...m, events: null, tomorrow: null }]) {
+        try { tl = this._timeline(mm, nowMin); break; }
+        catch (err) { if (!tlFailed) { tlFailed = true; console.error("[station-cadence-view] timeline", err); } }
+      }
+      const cur = tl.heads.find((x) => x.cur);
       const color = STATE_COLOR[st];
       const endMin = !cur ? null : cur.end ? cur.end.min : cur.b;   // no bar while the chapter has no known end
       const frac = endMin != null && nowMin != null ? Math.max(0, Math.min(1, (nowMin - cur.a) / Math.max(1, endMin - cur.a))) : null;
       const pres = presOf(h, m);
-      const mg = cur ? marginOf(h, m) : null;
-      const parked = !!mg?.live && nowMin != null;
+      const tr = transOf(m), trTo = tr && (m.transition.label || m.chapter?.name);
+      const kick = st === "hold" ? "holding" : aw ? "away" : tr ? "transitioning" : "";
+      const inp = (this._inp ||= { handleEvent: () => { this._prog = false; this._mark = null; }, passive: true });
+      const resume = html`<button class="h-resume" ?disabled=${this._busy} @click=${(e) => this._resume(e)}><ha-icon icon="mdi:play"></ha-icon>Resume</button>`;
       return html`
         <ha-card class="panel ${this._ro ? "ro" : ""}" style="--sc:${color}">
           <div class="hero">
             <div class="h-top">
-              <button class="h-icon ${st}" aria-label="Open Cadence" @click=${(e) => this._openSheet("now", e)}><ha-icon .icon=${STATE_ICON[st]}></ha-icon></button>
+              <button class="h-icon ${st} ${tr ? "ring" : ""}" @click=${(e) => this._openSheet("now", e)}
+                aria-label=${`${tr ? `Transitioning${trTo ? ` to ${trTo}` : ""}, ${Math.max(1, Math.ceil(tr.left / 60000))} min left. ` : ""}Open Cadence`}>
+                ${tr ? html`<svg class="h-ring" viewBox="0 0 44 44" style="--c:${m.chapter?.color || cur?.r.color || "var(--sc)"}"><circle cx="22" cy="22" r="20"/><circle class="h-arc" cx="22" cy="22" r="20" stroke-dasharray=${RING} stroke-dashoffset=${RING * (1 - tr.done)}/></svg>` : ""}
+                <ha-icon .icon=${STATE_ICON[st]}></ha-icon>
+              </button>
               <div class="h-text">
-                <span class="h-kicker">${st === "hold" ? "Auto mode · holding" : aw ? "Auto mode · away" : "Auto mode"}${m.dry_run ? html` <span class="dry" title="Cadence logs what it would do and leaves the building alone">Dry run</span>` : ""}</span>
+                <span class="h-kicker">${kick ? html`<span class="k-pre">Auto mode · </span><span class="k-st">${kick}</span>` : html`<span class="k-st">Auto mode</span>`}</span>
                 <span class="h-line">
                   <span class="h-name">${m.chapter ? m.chapter.name : "Nothing scheduled now"}</span>
                   ${m.variant && m.chapter ? html`<span class="h-var"><i class="dot" style="--c:${m.chapter.color || cur?.r.color || "var(--sc)"}"></i>${m.variant.label}</span>` : ""}
+                  ${m.dry_run ? html`<span class="dry" title="Cadence logs what it would do and leaves the building alone">Dry run</span>` : ""}
                 </span>
               </div>
-              <button class="offbtn" ?disabled=${this._busy} @click=${(e) => this._autoOff(e)} aria-label="Turn auto mode off for today">
-                <ha-icon icon="mdi:power"></ha-icon><span>Turn off auto</span>
-              </button>
+              ${st !== "hold" ? html`
+                <button class="offbtn" ?disabled=${this._busy} @click=${(e) => this._autoOff(e)} aria-label="Turn auto mode off for today">
+                  <ha-icon icon="mdi:power"></ha-icon><span>Turn off auto</span>
+                </button>` : this._ro ? resume : html`
+                <div class="h-pill">
+                  ${resume}<button class="h-power" ?disabled=${this._busy} @click=${(e) => this._autoOff(e)} aria-label="Turn off auto mode"><ha-icon icon="mdi:power"></ha-icon></button>
+                </div>`}
             </div>
             ${cur && frac != null ? html`
               <div class="prog" style="--c:${cur.r.color}" aria-label=${`${cur.r.name}: ${Math.round(frac * 100)}% through`}>
@@ -1449,12 +1621,7 @@
                 <span class="p-t">${cur.end ? fmtT(h, cur.end.by) : minLabel(h, cur.b % 1440)}</span>
               </div>` : ""}
             ${pres ? html`<div class="pres pr-${m.presence.state}"><ha-icon .icon=${pres[0]}></ha-icon><span>${pres[1]}</span></div>` : ""}
-            ${st === "hold" ? html`
-              <div class="holdbox">
-                <ha-icon icon="mdi:hand-back-left-outline"></ha-icon>
-                <div class="hb-text"><b>Changed by hand</b><span>${holdText(h, m)}</span></div>
-                <button class="resume" ?disabled=${this._busy} @click=${(e) => this._resume(e)}><ha-icon icon="mdi:play"></ha-icon>Resume</button>
-              </div>` : ""}
+            ${st === "hold" ? html`<div class="h-hold"><ha-icon icon="mdi:hand-back-left-outline"></ha-icon><span><b>Changed by hand</b> · ${holdText(h, m)}</span></div>` : ""}
             ${this._awayNote(m)}
           </div>
           <div class="tl-head">
@@ -1468,12 +1635,7 @@
             </div>
             <button class="skip" @click=${(e) => this._openSheet("today", e)}>Skip ahead<ha-icon icon="mdi:chevron-right"></ha-icon></button>
           </div>
-          <div class="tl" @scroll=${() => this._onTlScroll()} role="list" aria-label="Today's chapters">
-            ${m.carry_over?.until && nowMin != null && minOf(m.carry_over.until) > nowMin ? html`
-              <div class="carry">← ${m.carry_over.name} from yesterday runs until ${fmtT(h, m.carry_over.until)}</div>` : ""}
-            ${blocks.length ? ((plan) => blocks.map((x, i) => [this._block(m, x, nowMin, plan[i], parked), x.cur && mg ? this._margin(mg, parked ? nowMin : null) : ""]))(musicPlan(blocks, h, nowMin)) : html`<div class="empty">No chapters today${m.template ? "" : ": no template runs"}.</div>`}
-            <div class="tl-end">Midnight</div>
-          </div>
+          <div class="tl" @scroll=${(e) => this._onTlScroll(e.currentTarget)} @wheel=${inp} @pointerdown=${inp} @keydown=${inp} role="list" aria-label="Today's chapters">${tl.body}</div>
         </ha-card>`;
     }
 
@@ -1499,32 +1661,34 @@
       return "";
     }
 
-    /* the quiet margin (marginOf); nowMin when "now" sits in it */
-    _margin(g, nowMin) {
-      const at = g.state === "empty" ? 50 : Math.max(18, Math.min(82, g.done));
-      return html`
-        <div class="row mg ${g.live ? "live" : ""}" role="listitem" style="--done:${g.done}%">
-          ${nowMin != null ? html`
-            <div class="nowline" style="top:${at}%" aria-label=${`Now, ${minLabel(this._hass, nowMin)}`}>
-              <span class="n-t">${minLabel(this._hass, nowMin)}</span><span class="n-dot"></span>
-            </div>` : ""}
-          <div class="gutter"></div>
-          <div class="rail"><span class="line"></span></div>
-          <div class="blk"><span class="b-meta"><ha-icon .icon=${g.icon}></ha-icon>${g.text}</span></div>
-        </div>`;
-    }
-
-    _block(m, x, nowMin, mi, parked) {
+    _row(m, x, nowMin) {
       const h = this._hass;
-      const { r, a, b, cur, past, from, end } = x;
+      const cls = `row k-${x.k} b-${x.band}${x.e?.type === "hold" ? " e-hold" : ""}`;
+      if (x.k === "now") return html`
+        <div class=${cls} role="listitem" data-t=${x.t}>
+          <div class="gutter" role="img" aria-label=${`Now, ${fmtT(h, x.t)}`}><span class="now-pill" aria-hidden="true">Now</span></div>
+          <div class="band"><span class="node"></span></div><div class="blk"></div>
+        </div>`;
+      if (x.k === "day") {
+        const d = fmtDay(h, x.date), tpl = x.template && `${x.template}${x.pending ? " · may change" : ""}`;
+        return html`
+          <div class=${cls} role="listitem" data-t=${x.t}>
+            <div class="gutter"></div>
+            <div class="band"><span class="node"></span></div>
+            <div class="blk"><span class="d-lbl">Tomorrow${d ? ` · ${d}` : ""}</span>${tpl ? html`<span class="d-tpl">${tpl}</span>` : ""}<i class="d-rule"></i></div>
+          </div>`;
+      }
+      if (x.k !== "ch" && x.k !== "tch") {
+        const [icon, lead, rest] = x.k === "sun" ? [`mdi:weather-sunset-${x.which === "sunrise" ? "up" : "down"}`, "", cap(x.which)] : evWords(h, x.e);
+        return html`
+          <div class=${cls} role="listitem" data-t=${x.t}>
+            <div class="gutter"><span class="t">${fmtT(h, x.t)}</span></div>
+            <div class="band"><span class="node"><ha-icon .icon=${icon}></ha-icon></span></div>
+            <div class="blk">${lead ? html`<b class="ev-lead">${lead}</b><span class="ev-rest">${rest ? ` · ${rest}` : ""}</span>` : html`<span class="ev-rest">${rest}</span>`}</div>
+          </div>`;
+      }
+      const { r, a, b, cur, past, from, end, next, mi } = x;
       const [kIcon, kText] = KIND[r.kind] || KIND.clock;
-      const isNext = !cur && !past && m.next && m.next.id === r.id;
-      const height = (cur ? 86 : past ? 46 : 60) + Math.min(36, (b - a) * 0.09);
-      const sr = minOf(m.sunrise), ss = minOf(m.sunset);
-      const suns = [[sr, "mdi:weather-sunset-up", "Sunrise"], [ss, "mdi:weather-sunset-down", "Sunset"]].filter(([t]) => t != null && t > a && t < b);
-      const nowAt = nowMin != null && nowMin >= a && nowMin < b ? ((nowMin - a) / (b - a)) * 100 : null;
-      const nowIn = parked ? null : nowAt;   // parked: "now" is in the quiet margin
-      const done = past || (parked && cur) ? 100 : nowAt != null ? nowAt : 0;
       const moved = from !== a;   // waiting, its earliest time gone by
       const timeLbl = r.start ? fmtT(h, r.start) : moved ? (r.latest ? `~${fmtT(h, r.latest)}` : "any time") : `${r.pending ? "~" : ""}${minLabel(h, a)}`;
       const left = dur(b - (nowMin ?? a));
@@ -1534,22 +1698,19 @@
       else if (r.pending) meta = `${kText} · ${!r.latest ? `from ${minLabel(h, from)}` : moved ? `by ${fmtT(h, r.latest)}` : `${minLabel(h, a)} to ${fmtT(h, r.latest)}`}`;
       else if (r.kind === "clock") meta = `${dur(b - a)}${r.fade >= 1 ? ` · ${Math.round(r.fade)} min fade` : ""}`;
       else meta = `${kText} · ${dur(b - a)}`;
+      if (r.by) meta += ` · ${BY[r.by] || `on ${r.by}`}`;
       const forced = r.forced ? r.variants.find((v) => v.key === r.forced)?.label || r.forced : null;
       const vars = r.variants.length > 1 && !past ? r.variants : cur && m.variant ? [m.variant] : [];
       return html`
-        <div class="row ${cur ? "cur" : ""} ${past ? "past" : ""} ${r.pending ? "wait" : ""}" role="listitem"
-          style="--c:${r.color};--done:${done}%;min-height:${height}px">
-          <div class="gutter">
-            <span class="t">${timeLbl}</span>
-          </div>
-          <div class="rail"><span class="line"></span><span class="node"></span></div>
+        <div class="${cls} ${past ? "past" : ""} ${r.pending ? "wait" : ""}" role="listitem" data-t=${x.t} style=${x.k === "tch" ? `--c:${r.color}` : ""}>
+          <div class="gutter"><span class="t">${timeLbl}</span></div>
+          <div class="band"><span class="node"></span></div>
           <div class="blk">
             <div class="b-top">
               <span class="b-name">${r.name}</span>
-              ${cur ? html`<span class="tag now">Now</span>` : isNext ? html`<span class="tag">Next</span>` : r.held_by ? html`<span class="tag">Held</span>` : ""}
+              ${next ? html`<span class="tag">Next</span>` : r.held_by && !cur ? html`<span class="tag">Held</span>` : ""}
             </div>
             <span class="b-meta"><ha-icon .icon=${kIcon}></ha-icon>${meta}</span>
-            ${!past ? suns.map(([t, ic, l]) => html`<span class="b-meta sun"><ha-icon .icon=${ic}></ha-icon>${l} ${minLabel(h, t)}</span>`) : ""}
             ${this._music(mi)}
             ${vars.length ? html`
               <div class="vars">${vars.map((v) => {
@@ -1557,10 +1718,6 @@
                 return html`<span class="var ${on ? "on" : ""}">${v.label}</span>`;
               })}</div>` : ""}
           </div>
-          ${nowIn != null ? html`
-            <div class="nowline" style="top:${nowIn}%" aria-label=${`Now, ${minLabel(h, nowMin)}`}>
-              <span class="n-t">${minLabel(h, nowMin)}</span><span class="n-dot"></span>
-            </div>` : ""}
         </div>`;
     }
 
@@ -1857,15 +2014,21 @@
         .ro .h-icon, .ro .tpl, .ro .awayq { pointer-events: none; }
         .hero { padding: 10px 12px 10px 14px; display: flex; flex-direction: column; gap: 8px; }
         .h-top { display: flex; align-items: center; gap: 10px; }
-        .h-icon { width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+        .h-icon { position: relative; width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
           color: var(--sc); background: color-mix(in srgb, var(--sc) 14%, transparent); border: none; padding: 0; cursor: pointer; transition: transform .1s; }
         .h-icon:active { transform: scale(.92); }
         .h-icon ha-icon { --mdc-icon-size: 20px; }
+        .h-ring { position: absolute; inset: -4px; width: 44px; height: 44px; transform: rotate(-90deg); fill: none; stroke: var(--soft2); stroke-width: 3.5; }
+        .h-arc { stroke: var(--c); stroke-linecap: round; transition: stroke-dashoffset .6s; }
         .h-text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
-        .h-kicker { font-size: 10.5px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; color: var(--sc); line-height: 14px; white-space: nowrap; }
+        /* the state word first: "Auto mode · " wraps out of sight (one line tall) when both do not fit */
+        .h-kicker { display: flex; flex-flow: row-reverse wrap; justify-content: flex-end; max-width: 100%; height: 14px; overflow: hidden;
+          font-size: 10.5px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; color: var(--sc); line-height: 14px; white-space: pre; }
+        .k-st { order: -1; }
         .dry { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; font-size: 9.5px; font-weight: 600; letter-spacing: .3px; line-height: 15px;
           vertical-align: 1px; color: var(--secondary-text-color); background: var(--soft2); }
         .h-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; max-width: 100%; }
+        .h-line .dry { margin: 0; text-transform: uppercase; }
         .h-name { min-width: 0; font-size: 16px; font-weight: 600; line-height: 21px; overflow: hidden;
           display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
         .h-var { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; padding: 0 8px 0 7px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
@@ -1875,7 +2038,17 @@
           background: var(--soft2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: transform .1s, background-color .15s, color .15s; }
         .offbtn ha-icon { --mdc-icon-size: 17px; color: var(--secondary-text-color); }
         .offbtn:active { transform: scale(.95); background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
-        .offbtn:disabled, .resume:disabled { opacity: .5; }
+        .h-pill { display: flex; flex-shrink: 0; border-radius: 999px; background: var(--soft2); }
+        .h-resume { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; height: 40px; padding: 0 14px 0 11px; border: none; border-radius: 999px;
+          background: var(--cad-hold); color: #241300 !important; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+        .h-pill .h-resume { border-radius: 999px 0 0 999px; }
+        .h-resume ha-icon { --mdc-icon-size: 17px; }
+        .h-power { display: flex; align-items: center; justify-content: center; width: 44px; height: 40px; padding: 0 2px 0 0; border: none;
+          border-left: 1px solid color-mix(in srgb, var(--primary-text-color) 55%, var(--bg)); border-radius: 0 999px 999px 0; background: none; cursor: pointer; }
+        .h-power ha-icon { --mdc-icon-size: 19px; }
+        .h-resume:active { filter: brightness(.92); }
+        .h-power:active { color: var(--danger); background: color-mix(in srgb, var(--danger) 16%, transparent); }
+        .offbtn:disabled, .h-resume:disabled, .h-power:disabled { opacity: .5; }
 
         .prog { display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
         .p-t { flex-shrink: 0; }
@@ -1888,15 +2061,9 @@
         .pres ha-icon { --mdc-icon-size: 16px; flex-shrink: 0; }
         .pres span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .pres.pr-empty, .pres.pr-fading_off { color: var(--primary-text-color); font-weight: 500; }
-        .holdbox { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; border-radius: 14px; background: var(--soft); }
-        .holdbox > ha-icon { color: var(--cad-hold); --mdc-icon-size: 22px; flex-shrink: 0; }
-        .hb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 12.5px; line-height: 17px; }
-        .hb-text b { font-size: 13.5px; font-weight: 600; }
-        .hb-text span { color: var(--secondary-text-color); }
-        .resume { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; padding: 7px 13px 7px 9px; border: none; border-radius: 999px;
-          background: var(--cad-hold); color: #fff !important; font-size: 12.5px; font-weight: 600; cursor: pointer; }
-        .resume ha-icon { --mdc-icon-size: 17px; }
-        .resume:active { filter: brightness(.92); }
+        .h-hold { display: flex; align-items: flex-start; gap: 6px; font-size: 13px; line-height: 18px; color: var(--cad-hold-text); }
+        .h-hold ha-icon { --mdc-icon-size: 16px; flex-shrink: 0; margin-top: 1px; }
+        .h-hold b { font-weight: 600; }
         /* a queued away time: one line that opens the Away sheet */
         .awayq { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 6px 8px 12px; border: none; border-radius: 12px; background: var(--soft);
           font-size: 12.5px; line-height: 18px; text-align: left; cursor: pointer; }
@@ -1925,36 +2092,64 @@
         .skip ha-icon { --mdc-icon-size: 18px; }
         .skip:active { background: var(--soft2); }
 
-        /* vertical timeline: thin rail, chapter dots, neutral rows */
-        .tl { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 4px 12px 14px 0;
+        /* vertical timeline: each row's band runs from its node to the next row's, in the state from that row on */
+        .tl { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 4px 12px 14px 0;
           -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 16px), transparent 100%);
           mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 16px), transparent 100%); }
         .tl::-webkit-scrollbar { display: none; }
-        .row { position: relative; display: grid; grid-template-columns: 60px 18px 1fr; }
-        .gutter { position: relative; }
-        .t { display: block; padding: 10px 4px 0 0; text-align: right; font-size: 11.5px; font-weight: 500; line-height: 14px;
+        .pre { --c: var(--rail-done); }
+        .row { position: relative; display: grid; grid-template-columns: 62px 22px 1fr; }
+        .k-ch, .k-tch { min-height: 52px; }
+        .k-day { min-height: 44px; }
+        .k-ev, .k-sun { min-height: 40px; }
+        .k-now { min-height: 36px; }
+        .chap > .row:not(.k-ch):last-child { --air: 8px; padding-bottom: var(--air); }
+        .tl > .chap:last-child > .row:last-child > .band { align-self: start; height: 0; margin-bottom: 0; }
+        .chap.cur { position: relative; }
+        .chap.cur .blk { padding-right: 26px; }
+        .brace { position: absolute; top: 2px; bottom: 2px; right: 0; width: 14px; pointer-events: none; color: var(--c); }
+        .brace i { position: absolute; inset: 0 0 50%; }
+        .brace i + i { inset: 50% 0 0; transform: scaleY(-1); }
+        .brace i::before, .brace i::after { content: ""; position: absolute; box-sizing: border-box; width: 8px; border: 0 solid; }
+        .brace i::before { left: 0; top: 0; bottom: 6px; border-width: 2px 2px 0 0; border-top-right-radius: 7px; }
+        .brace i::after { left: 6px; bottom: 0; height: 8px; border-width: 0 0 2px 2px; border-bottom-left-radius: 7px; }
+        .t { display: block; padding: 11px 6px 0 0; text-align: right; font-size: 11.5px; font-weight: 500; line-height: 14px;
           color: var(--secondary-text-color); font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .k-ev .t, .k-sun .t { font-size: 10.5px; font-weight: 400; }
         .wait .t { font-style: italic; }
-        .b-meta.sun ha-icon { color: var(--amber-color, #ffc107); opacity: 1; }
-        .rail { position: relative; }
-        .line { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px;
-          background: linear-gradient(to bottom, var(--rail-done) 0 var(--done), var(--rail) var(--done) 100%); }
-        .row:first-child .line { top: 15px; }
-        .row:last-of-type .line { bottom: 0; }
-        .node { position: absolute; left: 50%; top: 11px; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%;
+        .band { --bw: 2px; position: relative; justify-self: center; width: 0; margin: 18px 0 calc(-18px - var(--air, 0px)); border-left: var(--bw) solid var(--rail); }
+        .b-lit > .band { --bw: 5px; border-left-color: var(--c); }
+        .b-hold > .band { --bw: 5px; border-left-color: transparent;
+          background: repeating-linear-gradient(135deg, var(--cad-hold) 0 4px, color-mix(in srgb, var(--cad-hold) 40%, var(--bg)) 4px 7px) border-box; }
+        .b-fading > .band { --bw: 3px; border-left-style: dashed; border-left-color: var(--c); }
+        .b-empty > .band, .b-off > .band { border-left-style: dashed; border-left-color: var(--rail-done); }
+        .b-away > .band { --bw: 5px; border-left-color: var(--cad-away); }
+        .node { position: absolute; top: 0; left: calc(var(--bw) / -2); width: 11px; height: 11px; transform: translate(-50%, -50%); border-radius: 50%;
           background: var(--c); box-shadow: 0 0 0 3px var(--bg); }
-        .past .node { opacity: .45; }
-        .wait .node { background: var(--bg); box-shadow: 0 0 0 3px var(--bg), inset 0 0 0 1.5px var(--c); }
-        .cur .node { top: 10px; width: 11px; height: 11px; margin-left: -5.5px; }
-        .blk { min-width: 0; display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px 4px; padding: 6px 10px 8px; border-radius: 14px; }
-        .cur .blk { background: var(--soft); }
-        .past .blk { opacity: .55; }
+        .k-ch.b-ahead .node, .k-tch .node { background: var(--bg); box-shadow: 0 0 0 3px var(--bg), inset 0 0 0 2px var(--c); }
+        .k-ev .node, .k-sun .node { width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
+          background: var(--bg); box-shadow: inset 0 0 0 1px var(--rail); color: var(--secondary-text-color); --mdc-icon-size: 12px; }
+        .k-sun .node { color: var(--lamp); }
+        .e-hold .node { color: var(--cad-hold); background: color-mix(in srgb, var(--cad-hold) 12%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cad-hold) 45%, transparent); }
+        /* Now: a pill in the time column, the accent deepened for its white label (4.5:1 with the default accent), and an accent line behind the band */
+        .k-now { --now: color-mix(in srgb, var(--primary-color, #03a9f4) 70%, #000); }
+        .k-now::before { content: ""; position: absolute; left: 50px; right: 0; top: 18px; height: 1px; background: var(--primary-color, #03a9f4); pointer-events: none; }
+        .cur > .k-now { margin-right: 20px; }
+        .k-now .gutter { display: flex; align-items: flex-start; justify-content: flex-end; padding: 9px 6px 0 0; }
+        .k-now .node { visibility: hidden; }
+        .now-pill { position: relative; padding: 0 7px; border-radius: 999px; background: var(--now); color: #fff;
+          font-size: 10.5px; font-weight: 700; letter-spacing: .5px; line-height: 18px; text-transform: uppercase; }
+        .blk { min-width: 0; display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px 4px; padding: 6px 10px 8px; }
+        .k-ev .blk, .k-sun .blk { display: block; margin: 0 0 0 4px; padding: 10px 10px 0; font-size: 12.5px; line-height: 16px;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .e-hold .blk, .e-hold .ev-rest { color: var(--cad-hold-text); }
+        .ev-lead { font-weight: 600; }
+        .ev-rest { color: var(--secondary-text-color); }
         .b-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
         .b-name { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 500; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .cur .b-name { font-weight: 600; }
+        .cur > .k-ch .b-name { font-weight: 600; }
         .tag { flex-shrink: 0; padding: 0 7px; border-radius: 999px; font-size: 10px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; line-height: 17px;
           color: var(--secondary-text-color); background: var(--soft2); }
-        .tag.now { color: var(--sc); background: color-mix(in srgb, var(--sc) 14%, transparent); }
         .b-meta { display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 16px; color: var(--secondary-text-color);
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .b-meta ha-icon { --mdc-icon-size: 13px; flex-shrink: 0; opacity: .8; }
@@ -1974,22 +2169,14 @@
         .var { padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 19px; color: var(--secondary-text-color);
           box-shadow: inset 0 0 0 1px var(--divider-color, rgba(120,120,120,.25)); }
         .var.on { color: var(--primary-text-color); font-weight: 500; background: var(--bg); box-shadow: inset 0 0 0 1px var(--divider-color, rgba(120,120,120,.25)), 0 1px 2px rgba(0,0,0,.06); }
-        .nowline { position: absolute; left: 0; width: 78px; height: 0; pointer-events: none; z-index: 1; }
-        .n-t { position: absolute; right: 22px; top: 0; transform: translateY(-50%); padding: 0 5px; border-radius: 5px;
-          font-size: 10.5px; font-weight: 600; line-height: 16px; color: #fff; background: var(--sc); font-variant-numeric: tabular-nums; }
-        .n-dot { position: absolute; left: 69px; top: 0; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%;
-          background: var(--sc); box-shadow: 0 0 0 2.5px var(--bg); }
-        /* the quiet margin */
-        .row.mg { min-height: 26px; }
-        .row.mg.live { min-height: 46px; }
-        .mg .line { background: repeating-linear-gradient(to bottom, var(--rail) 0 3px, transparent 3px 7px); }
-        .mg.live .line { background: linear-gradient(to bottom, var(--rail-done) 0 var(--done), transparent var(--done) 100%),
-          repeating-linear-gradient(to bottom, var(--rail) 0 3px, transparent 3px 7px); }
-        .mg .blk { justify-content: center; margin: 0 0 6px 4px; padding: 2px 10px; border-radius: 12px; }
-        .mg.live .blk { box-shadow: inset 0 0 0 1px var(--rail); }
-        .mg.live .b-meta { color: var(--primary-text-color); font-weight: 500; }
-        .carry, .empty { padding: 6px 0 8px 82px; font-size: 12px; color: var(--secondary-text-color); }
-        .tl-end { padding: 2px 0 0 82px; font-size: 11px; color: var(--secondary-text-color); opacity: .7; }
+        .dropped, .carry, .empty { padding: 6px 0 8px 88px; font-size: 12px; color: var(--secondary-text-color); }
+        .k-day .node { visibility: hidden; }
+        .k-day .blk { flex-direction: row; align-items: center; gap: 8px; margin: 0 0 0 4px; padding: 10px 0 0 10px; line-height: 16px; white-space: nowrap; }
+        .d-lbl { flex-shrink: 0; font-size: 11.5px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: var(--secondary-text-color); }
+        .d-tpl { min-width: 0; padding: 0 9px; border-radius: 999px; font-size: 11.5px; font-weight: 500; line-height: 19px; overflow: hidden; text-overflow: ellipsis;
+          box-shadow: inset 0 0 0 1px var(--rail); }
+        .d-rule { flex: 1; min-width: 0; height: 1px; background: var(--rail); }
+        .k-tch .b-name { font-weight: 400; color: color-mix(in srgb, var(--primary-text-color) 80%, var(--bg)); }
 
         .toast { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; max-width: calc(100% - 32px);
           padding: 10px 16px; border-radius: 12px; background: rgba(30,30,30,.92); color: #fff; font-size: 13px; white-space: nowrap;

@@ -11,6 +11,7 @@
            idle           set up, no away times
            queued         two away times queued, none running
            away           running, on the away lights
+                          (&fade=1: a chapter's fade running too)
            visit-active   running, someone is in the building
            visit-quiet    running, someone was in; the away lights come back at a set time
            visit-down     running, the sensors are unavailable
@@ -23,14 +24,40 @@
            wait           the next chapter waits on a condition, its earliest time gone by, latest start in 43 min
            wait-early     ... its earliest time still 30 min off
            wait-open      ... no latest start
-           wait-tomorrow  ... latest start 01:00 tomorrow
+           wait-tomorrow  ... latest start 01:00 tomorrow, and tomorrow's first chapter at 12:00 AM (8:00 PM here, on a pinned clock)
+         What the building did today (Cadence 0.10.0: `events`, `events_dropped`, `transition`, `tomorrow`).
+         These run on a pinned clock: the page starts at the time given, today, and the clock runs on from there.
+           activity       5:00 PM, someone here, on hold since 1:39 PM; eleven events since midnight; tomorrow's chapters
+           fading         6:38 PM, Evening fading in (6:30 to 6:50): the hold released by the chapter
+                          (&moved=1: the published Evening starts at 6:34, after its chapter event, as after a template swap)
+           quiet          5:00 PM, no 1:39 PM hold; nobody on the sensors, the lights fade off at 5:12 PM
+           old            5:00 PM, activity's timeline from a Cadence older than 0.10.0: no events, no tomorrow
+           swap           5:00 PM, another template since 3:00 PM (and its running chapter's event): earlier events name chapters it does not have
+           midnight       12:20 AM, only the two events of midnight
+                          (&early=1: 11:59:40 PM here, and Cadence already on the next day: Home Assistant's date is not the plan's)
+           odd            5:00 PM, an unknown event type, an event before the first chapter, 7 events dropped,
+                          a sensor back with no "down" before it, two restarts (one changes the band, one does not),
+                          auto mode off and on, away lights on and off: every band state between its events
+                          (&empty=1: `events` is there and empty), and an event whose time is not a date
+           broken         5:00 PM, activity's day with wrong-typed fields in four events (a hold's reason, a type, an auto's why, a nameless chapter)
+                          (&throw=events: one event throws when read: the rows an older Cadence gets;
+                           &throw=all: a published chapter throws as well: no rows at all. Only the scene's own checks run)
+           change         6:29:30 PM here: Evening's chapter event (6:30:04, Cadence's clock) is in, the planned start not yet reached
+                          (&late=1: 6:30:40 PM here, and Evening's chapter event not in yet;
+                           &missing=1: 6:35 PM here, Evening runs and its chapter event never comes)
   &auto=off     auto mode turned off for today (strip layout, or the tile row with &tiles)
   &tiles=3      the tile row (config `actions`) with that many action tiles, 1 to 3, instead of the strip / switch card.
   &dark         dark theme
+  &dry          Cadence in dry run
+  &tall         a 1900 px card: the whole timeline without scrolling (for screenshots)
+  &w=343        the card that many px wide (default 390, or the window's width less 16 if narrower)
   &answer=none  Cadence never answers (the 6 s "did not answer" path)
+  &check=1      run the self-checks: the list under the page and the tab title say PASS or FAIL
+                (window.checkResults = { pass, fail, results }). The pinned clock stands still meanwhile.
   &tz=Area/City time zone of the mock Home Assistant (default: this browser's)
+  &old-engine=1 take Array.prototype.findLast, Array.prototype.at and Object.hasOwn away before the card loads (an older WebView)
 
-  Lit comes from esm.sh and the icons from api.iconify.design, so the page needs the internet.
+  Lit comes from esm.sh, so the page needs the internet.
 -->
 <html lang="en">
 <head>
@@ -57,14 +84,17 @@
   nav span { align-self: center; opacity: .6; }
   main { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; padding: 0 8px 24px; }
   home-assistant { display: block; width: 390px; max-width: 100%; }
-  #log { flex: 1 1 320px; min-width: 0; margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--card-background-color);
+  #log, #checks { flex: 1 1 320px; min-width: 0; margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--card-background-color);
     box-shadow: inset 0 0 0 1px var(--divider-color); font: 11.5px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 640px; overflow: auto; }
+  #checks:empty { display: none; }
+  #checks .f { color: #db4437; font-weight: 700; }
 </style>
 </head>
 <body>
 <nav id="nav"></nav>
 <main>
   <home-assistant id="ha"></home-assistant>
+  <pre id="checks"></pre>
   <pre id="log">callService / callWS log
 </pre>
 </main>
@@ -79,16 +109,48 @@ HaBase.prototype.html = html;
 HaBase.prototype.css = css;
 customElements.define("ha-panel-lovelace", class extends HaBase {});
 
-customElements.define("ha-icon", class extends HTMLElement {
+// the icons this card's hero and timeline draw, as Material Design paths (no network); any other name is a small dot
+const MDI = {
+"robot-outline":"M17.5 15.5C17.5 16.61 16.61 17.5 15.5 17.5S13.5 16.61 13.5 15.5 14.4 13.5 15.5 13.5 17.5 14.4 17.5 15.5M8.5 13.5C7.4 13.5 6.5 14.4 6.5 15.5S7.4 17.5 8.5 17.5 10.5 16.61 10.5 15.5 9.61 13.5 8.5 13.5M23 15V18C23 18.55 22.55 19 22 19H21V20C21 21.11 20.11 22 19 22H5C3.9 22 3 21.11 3 20V19H2C1.45 19 1 18.55 1 18V15C1 14.45 1.45 14 2 14H3C3 10.13 6.13 7 10 7H11V5.73C10.4 5.39 10 4.74 10 4C10 2.9 10.9 2 12 2S14 2.9 14 4C14 4.74 13.6 5.39 13 5.73V7H14C17.87 7 21 10.13 21 14H22C22.55 14 23 14.45 23 15M21 16H19V14C19 11.24 16.76 9 14 9H10C7.24 9 5 11.24 5 14V16H3V17H5V20H19V17H21V16Z",
+"robot-off-outline":"M23 15V18C23 18.5 22.64 18.88 22.17 18.97L20.2 17H21V16H19.2L19 15.8V14C19 11.24 16.76 9 14 9H12.2L10.2 7H11V5.73C10.4 5.39 10 4.74 10 4C10 2.9 10.9 2 12 2S14 2.9 14 4C14 4.74 13.6 5.39 13 5.73V7H14C17.87 7 21 10.13 21 14H22C22.55 14 23 14.45 23 15M8.5 13.5C7.4 13.5 6.5 14.4 6.5 15.5S7.4 17.5 8.5 17.5 10.5 16.61 10.5 15.5 9.61 13.5 8.5 13.5M22.11 21.46L20.84 22.73L19.89 21.78C19.62 21.92 19.32 22 19 22H5C3.9 22 3 21.11 3 20V19H2C1.45 19 1 18.55 1 18V15C1 14.45 1.45 14 2 14H3C3 11.53 4.29 9.36 6.22 8.11L1.11 3L2.39 1.73L22.11 21.46M18.11 20L15.6 17.5C15.57 17.5 15.53 17.5 15.5 17.5C14.4 17.5 13.5 16.61 13.5 15.5C13.5 15.47 13.5 15.43 13.5 15.4L7.7 9.59C6.1 10.42 5 12.08 5 14V16H3V17H5V20H18.11Z",
+"robot-confused-outline":"M19 8H20V9H19V8M20 5H19V7H20V6H20.5C20.78 6 21 5.78 21 5.5V3.5C21 3.22 20.78 3 20.5 3H18V4H20V5M17 3H16V7H17V3M13.5 15.5C13.5 16.61 14.4 17.5 15.5 17.5S17.5 16.61 17.5 15.5 16.61 13.5 15.5 13.5 13.5 14.4 13.5 15.5M17 8H16V9H17V8M22 14H21C21 12.5 20.53 11.13 19.74 10H16.97C18.19 10.91 19 12.36 19 14V16H21V17H19V20H5V17H3V16H5V14C5 11.24 7.24 9 10 9H14C14.34 9 14.68 9.04 15 9.1V7.08C14.67 7.03 14.34 7 14 7H13V5.73C13.6 5.39 14 4.74 14 4C14 2.9 13.11 2 12 2S10 2.9 10 4C10 4.74 10.4 5.39 11 5.73V7H10C6.13 7 3 10.13 3 14H2C1.45 14 1 14.45 1 15V18C1 18.55 1.45 19 2 19H3V20C3 21.11 3.9 22 5 22H19C20.11 22 21 21.11 21 20V19H22C22.55 19 23 18.55 23 18V15C23 14.45 22.55 14 22 14M8.5 13.5C7.4 13.5 6.5 14.4 6.5 15.5S7.4 17.5 8.5 17.5 10.5 16.61 10.5 15.5 9.61 13.5 8.5 13.5Z",
+"hand-back-left-outline":"M3 16C3 20.42 6.58 24 11 24C14.43 24 17.5 21.91 18.77 18.73L21.33 12.3C21.58 11.66 21.56 10.92 21.18 10.35C20.69 9.61 19.82 9.29 19 9.5L18.22 9.73C17.76 9.85 17.34 10.08 17 10.39V4.5C17 3.12 15.88 2 14.5 2C14.31 2 14.13 2 13.96 2.06C13.75 .89 12.73 0 11.5 0C10.44 0 9.54 .66 9.17 1.59C8.96 1.53 8.73 1.5 8.5 1.5C7.12 1.5 6 2.62 6 4V4.55C5.84 4.5 5.67 4.5 5.5 4.5C4.12 4.5 3 5.62 3 7V16M5 7C5 6.72 5.22 6.5 5.5 6.5S6 6.72 6 7V12H8V4C8 3.72 8.22 3.5 8.5 3.5S9 3.72 9 4V12H11V2.5C11 2.22 11.22 2 11.5 2S12 2.22 12 2.5V12H14V4.5C14 4.22 14.22 4 14.5 4S15 4.22 15 4.5V15H17L18 12.5C18.15 12.05 18.5 11.71 19 11.59L19.5 11.45L16.91 18C15.95 20.41 13.61 22 11 22C7.69 22 5 19.31 5 16V7Z",
+"power":"M16.56,5.44L15.11,6.89C16.84,7.94 18,9.83 18,12A6,6 0 0,1 12,18A6,6 0 0,1 6,12C6,9.83 7.16,7.94 8.88,6.88L7.44,5.44C5.36,6.88 4,9.28 4,12A8,8 0 0,0 12,20A8,8 0 0,0 20,12C20,9.28 18.64,6.88 16.56,5.44M13,3H11V13H13",
+"play":"M8,5.14V19.14L19,12.14L8,5.14Z",
+"account-check-outline":"M21.1,12.5L22.5,13.91L15.97,20.5L12.5,17L13.9,15.59L15.97,17.67L21.1,12.5M11,4A4,4 0 0,1 15,8A4,4 0 0,1 11,12A4,4 0 0,1 7,8A4,4 0 0,1 11,4M11,6A2,2 0 0,0 9,8A2,2 0 0,0 11,10A2,2 0 0,0 13,8A2,2 0 0,0 11,6M11,13C11.68,13 12.5,13.09 13.41,13.26L11.74,14.93L11,14.9C8.03,14.9 4.9,16.36 4.9,17V18.1H11.1L13,20H3V17C3,14.34 8.33,13 11,13Z",
+"timer-sand":"M6,2H18V8H18V8L14,12L18,16V16H18V22H6V16H6V16L10,12L6,8V8H6V2M16,16.5L12,12.5L8,16.5V20H16V16.5M12,11.5L16,7.5V4H8V7.5L12,11.5M10,6H14V6.75L12,8.75L10,6.75V6Z",
+"alert-circle-outline":"M11,15H13V17H11V15M11,7H13V13H11V7M12,2C6.47,2 2,6.5 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20Z",
+"lightbulb-off-outline":"M12,2C9.76,2 7.78,3.05 6.5,4.68L7.93,6.11C8.84,4.84 10.32,4 12,4A5,5 0 0,1 17,9C17,10.68 16.16,12.16 14.89,13.06L16.31,14.5C17.94,13.21 19,11.24 19,9A7,7 0 0,0 12,2M3.28,4L2,5.27L5.04,8.3C5,8.53 5,8.76 5,9C5,11.38 6.19,13.47 8,14.74V17A1,1 0 0,0 9,18H14.73L18.73,22L20,20.72L3.28,4M7.23,10.5L12.73,16H10V13.58C8.68,13 7.66,11.88 7.23,10.5M9,20V21A1,1 0 0,0 10,22H14A1,1 0 0,0 15,21V20H9Z",
+"transition":"M15,2A7,7 0 0,1 22,9C22,11.71 20.46,14.05 18.22,15.22C17.55,16.5 16.5,17.55 15.22,18.22C14.05,20.46 11.71,22 9,22A7,7 0 0,1 2,15C2,12.29 3.54,9.95 5.78,8.78C6.45,7.5 7.5,6.45 8.78,5.78C9.95,3.54 12.29,2 15,2M12,19A7,7 0 0,1 5,12C4.37,12.84 4,13.87 4,15A5,5 0 0,0 9,20C10.13,20 11.16,19.63 12,19M15,16A7,7 0 0,1 8,9H8C7.37,9.84 7,10.87 7,12A5,5 0 0,0 12,17C13.13,17 14.16,16.63 15,16V16M15,4C13.87,4 12.84,4.37 12,5V5A7,7 0 0,1 19,12H19C19.63,11.16 20,10.13 20,9A5,5 0 0,0 15,4M10,9A5,5 0 0,0 15,14C15.6,14 16.17,13.9 16.7,13.7C16.9,13.17 17,12.6 17,12A5,5 0 0,0 12,7C11.4,7 10.83,7.1 10.3,7.3C10.1,7.83 10,8.4 10,9Z",
+"home-export-outline":"M24 13L20 17V14H11V12H20V9L24 13M4 20V12H1L11 3L18 9.3V10H15.79L11 5.69L6 10.19V18H16V16H18V20H4Z",
+"walk":"M14.12,10H19V8.2H15.38L13.38,4.87C13.08,4.37 12.54,4.03 11.92,4.03C11.74,4.03 11.58,4.06 11.42,4.11L6,5.8V11H7.8V7.33L9.91,6.67L6,22H7.8L10.67,13.89L13,17V22H14.8V15.59L12.31,11.05L13.04,8.18M14,3.8C15,3.8 15.8,3 15.8,2C15.8,1 15,0.2 14,0.2C13,0.2 12.2,1 12.2,2C12.2,3 13,3.8 14,3.8Z",
+"calendar-sync-outline":"M18,11V12.5C21.19,12.5 23.09,16.05 21.33,18.71L20.24,17.62C21.06,15.96 19.85,14 18,14V15.5L15.75,13.25L18,11M18,22V20.5C14.81,20.5 12.91,16.95 14.67,14.29L15.76,15.38C14.94,17.04 16.15,19 18,19V17.5L20.25,19.75L18,22M19,3H18V1H16V3H8V1H6V3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H14C13.36,20.45 12.86,19.77 12.5,19H5V9H19V10.59C19.71,10.7 20.39,10.94 21,11.31V5A2,2 0 0,0 19,3M19,7H5V5H19",
+"chevron-down":"M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z",
+"chevron-right":"M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z",
+"arrow-right-thick":"M4,10V14H13L9.5,17.5L11.92,19.92L19.84,12L11.92,4.08L9.5,6.5L13,10H4Z",
+"clock-outline":"M12,20A8,8 0 0,0 20,12A8,8 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22C6.47,22 2,17.5 2,12A10,10 0 0,1 12,2M12.5,7V12.25L17,14.92L16.25,16.15L11,13V7H12.5Z",
+"weather-sunset":"M3,12H7A5,5 0 0,1 12,7A5,5 0 0,1 17,12H21A1,1 0 0,1 22,13A1,1 0 0,1 21,14H3A1,1 0 0,1 2,13A1,1 0 0,1 3,12M5,16H19A1,1 0 0,1 20,17A1,1 0 0,1 19,18H5A1,1 0 0,1 4,17A1,1 0 0,1 5,16M17,20A1,1 0 0,1 18,21A1,1 0 0,1 17,22H7A1,1 0 0,1 6,21A1,1 0 0,1 7,20H17M15,12A3,3 0 0,0 12,9A3,3 0 0,0 9,12H15M12,2L14.39,5.42C13.65,5.15 12.84,5 12,5C11.16,5 10.35,5.15 9.61,5.42L12,2M3.34,7L7.5,6.65C6.9,7.16 6.36,7.78 5.94,8.5C5.5,9.24 5.25,10 5.11,10.79L3.34,7M20.65,7L18.88,10.79C18.74,10 18.47,9.23 18.05,8.5C17.63,7.78 17.1,7.15 16.5,6.64L20.65,7Z",
+"weather-sunset-up":"M3,12H7A5,5 0 0,1 12,7A5,5 0 0,1 17,12H21A1,1 0 0,1 22,13A1,1 0 0,1 21,14H3A1,1 0 0,1 2,13A1,1 0 0,1 3,12M15,12A3,3 0 0,0 12,9A3,3 0 0,0 9,12H15M12,2L14.39,5.42C13.65,5.15 12.84,5 12,5C11.16,5 10.35,5.15 9.61,5.42L12,2M3.34,7L7.5,6.65C6.9,7.16 6.36,7.78 5.94,8.5C5.5,9.24 5.25,10 5.11,10.79L3.34,7M20.65,7L18.88,10.79C18.74,10 18.47,9.23 18.05,8.5C17.63,7.78 17.1,7.15 16.5,6.64L20.65,7M12.71,16.3L15.82,19.41C16.21,19.8 16.21,20.43 15.82,20.82C15.43,21.21 14.8,21.21 14.41,20.82L12,18.41L9.59,20.82C9.2,21.21 8.57,21.21 8.18,20.82C7.79,20.43 7.79,19.8 8.18,19.41L11.29,16.3C11.5,16.1 11.74,16 12,16C12.26,16 12.5,16.1 12.71,16.3Z",
+"weather-sunset-down":"M3,12H7A5,5 0 0,1 12,7A5,5 0 0,1 17,12H21A1,1 0 0,1 22,13A1,1 0 0,1 21,14H3A1,1 0 0,1 2,13A1,1 0 0,1 3,12M15,12A3,3 0 0,0 12,9A3,3 0 0,0 9,12H15M12,2L14.39,5.42C13.65,5.15 12.84,5 12,5C11.16,5 10.35,5.15 9.61,5.42L12,2M3.34,7L7.5,6.65C6.9,7.16 6.36,7.78 5.94,8.5C5.5,9.24 5.25,10 5.11,10.79L3.34,7M20.65,7L18.88,10.79C18.74,10 18.47,9.23 18.05,8.5C17.63,7.78 17.1,7.15 16.5,6.64L20.65,7M12.71,20.71L15.82,17.6C16.21,17.21 16.21,16.57 15.82,16.18C15.43,15.79 14.8,15.79 14.41,16.18L12,18.59L9.59,16.18C9.2,15.79 8.57,15.79 8.18,16.18C7.79,16.57 7.79,17.21 8.18,17.6L11.29,20.71C11.5,20.9 11.74,21 12,21C12.26,21 12.5,20.9 12.71,20.71Z",
+"motion-sensor":"M10,0.2C9,0.2 8.2,1 8.2,2C8.2,3 9,3.8 10,3.8C11,3.8 11.8,3 11.8,2C11.8,1 11,0.2 10,0.2M15.67,1A7.33,7.33 0 0,0 23,8.33V7A6,6 0 0,1 17,1H15.67M18.33,1C18.33,3.58 20.42,5.67 23,5.67V4.33C21.16,4.33 19.67,2.84 19.67,1H18.33M21,1A2,2 0 0,0 23,3V1H21M7.92,4.03C7.75,4.03 7.58,4.06 7.42,4.11L2,5.8V11H3.8V7.33L5.91,6.67L2,22H3.8L6.67,13.89L9,17V22H10.8V15.59L8.31,11.05L9.04,8.18L10.12,10H15V8.2H11.38L9.38,4.87C9.08,4.37 8.54,4.03 7.92,4.03Z",
+"sleep":"M23,12H17V10L20.39,6H17V4H23V6L19.62,10H23V12M15,16H9V14L12.39,10H9V8H15V10L11.62,14H15V16M7,20H1V18L4.39,14H1V12H7V14L3.62,18H7V20Z",
+"radar":"M19.07,4.93L17.66,6.34C19.1,7.79 20,9.79 20,12A8,8 0 0,1 12,20A8,8 0 0,1 4,12C4,7.92 7.05,4.56 11,4.07V6.09C8.16,6.57 6,9.03 6,12A6,6 0 0,0 12,18A6,6 0 0,0 18,12C18,10.34 17.33,8.84 16.24,7.76L14.83,9.17C15.55,9.9 16,10.9 16,12A4,4 0 0,1 12,16A4,4 0 0,1 8,12C8,10.14 9.28,8.59 11,8.14V10.28C10.4,10.63 10,11.26 10,12A2,2 0 0,0 12,14A2,2 0 0,0 14,12C14,11.26 13.6,10.62 13,10.28V2H12A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12C22,9.24 20.88,6.74 19.07,4.93Z",
+"information-outline":"M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z",
+"play-circle-outline":"M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M10,16.5L16,12L10,7.5V16.5Z",
+"swap-horizontal":"M21,9L17,5V8H10V10H17V13M7,11L3,15L7,19V16H14V14H7V11Z",
+"lock-open-outline":"M18,20V10H6V20H18M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6C4.89,22 4,21.1 4,20V10A2,2 0 0,1 6,8H15V6A3,3 0 0,0 12,3A3,3 0 0,0 9,6H7A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,17A2,2 0 0,1 10,15A2,2 0 0,1 12,13A2,2 0 0,1 14,15A2,2 0 0,1 12,17Z",
+"check-circle-outline":"M12 2C6.5 2 2 6.5 2 12S6.5 22 12 22 22 17.5 22 12 17.5 2 12 2M12 20C7.59 20 4 16.41 4 12S7.59 4 12 4 20 7.59 20 12 16.41 20 12 20M16.59 7.58L10 14.17L7.41 11.59L6 13L10 17L18 9L16.59 7.58Z"
+};
+if (!customElements.get("ha-icon")) customElements.define("ha-icon", class extends HTMLElement {
   static get observedAttributes() { return ["icon"]; }
   constructor() {
     super();
     this.attachShadow({ mode: "open" }).innerHTML = `<style>
       :host { display: inline-flex; flex-shrink: 0; width: var(--mdc-icon-size, 24px); height: var(--mdc-icon-size, 24px); vertical-align: middle; }
-      i { display: block; width: 100%; height: 100%; background: currentColor; -webkit-mask: var(--u) center / contain no-repeat; mask: var(--u) center / contain no-repeat; }
-    </style><i></i>`;
+      svg { width: 100%; height: 100%; fill: currentColor; }
+    </style><svg viewBox="0 0 24 24"><path/></svg>`;
   }
-  set icon(v) { this._icon = v; const n = String(v || "").replace(/^mdi:/, ""); this.shadowRoot.querySelector("i").style.setProperty("--u", n ? `url(https://api.iconify.design/mdi/${n}.svg)` : "none"); }
+  set icon(v) { this._icon = v; const n = String(v || "").replace(/^mdi:/, ""); this.shadowRoot.querySelector("path").setAttribute("d", n ? MDI[n] || "M12 10a2 2 0 1 1 0 4a2 2 0 1 1 0-4z" : ""); }
   get icon() { return this._icon; }
   attributeChangedCallback(n, o, v) { this.icon = v; }
 });
@@ -124,11 +186,19 @@ window.openCadenceSheet = (o) => say(`openCadenceSheet({ tab: "${o?.tab}" })   (
 /* ---------- parameters ---------- */
 const Q = new URLSearchParams(location.search);
 const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active", "visit-quiet", "visit-down", "returning",
-  "occ-here", "occ-quiet", "occ-fading", "occ-empty", "occ-down", "wait", "wait-early", "wait-open", "wait-tomorrow"];
+  "occ-here", "occ-quiet", "occ-fading", "occ-empty", "occ-down", "wait", "wait-early", "wait-open", "wait-tomorrow",
+  "activity", "fading", "quiet", "old", "swap", "midnight", "odd", "change", "broken"];
+// the activity scenes and the wall-clock time each one starts at, today
+const PINNED = { activity: "17:00", broken: "17:00", fading: "18:38", quiet: "17:00", old: "17:00", swap: "17:00", midnight: Q.has("early") ? "23:59:40" : "00:20", odd: "17:00",
+  change: Q.has("late") ? "18:30:40" : Q.has("missing") ? "18:35" : "18:29:30" };
+// and every scene whose clock is pinned (wait-tomorrow keeps the mock's own day)
+const CLOCK = { ...PINNED, "wait-tomorrow": "20:00" };
 const scene = SCENES.includes(Q.get("scene")) ? Q.get("scene") : "away";
 const TZ = Q.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;
-const flags = { auto: Q.get("auto") === "off", tiles: Q.has("tiles") ? Math.min(3, Math.max(1, +Q.get("tiles") || 3)) : 0, dark: Q.has("dark") };
+const CHECK = Q.has("check");
+const flags = { auto: Q.get("auto") === "off", tiles: Q.has("tiles") ? Math.min(3, Math.max(1, +Q.get("tiles") || 3)) : 0, dark: Q.has("dark"), empty: Q.has("empty"), tall: Q.has("tall") };
 document.documentElement.classList.toggle("dark", flags.dark);
+if (+Q.get("w") > 0) document.getElementById("ha").style.cssText = `width:${+Q.get("w")}px;max-width:none`;
 const link = (over) => { const q = new URLSearchParams(Q); Object.entries(over).forEach(([k, v]) => (v == null ? q.delete(k) : q.set(k, v))); return `?${q}`; };
 document.getElementById("nav").innerHTML =
   SCENES.map((s) => `<a class="${s === scene ? "on" : ""}" href="${link({ scene: s })}">${s}</a>`).join("") + "<span>·</span>" +
@@ -136,7 +206,13 @@ document.getElementById("nav").innerHTML =
   `<a class="${flags.tiles === 2 ? "on" : ""}" href="${link({ tiles: flags.tiles === 2 ? null : "2" })}">2 tiles</a>` +
   `<a class="${flags.tiles === 3 ? "on" : ""}" href="${link({ tiles: flags.tiles === 3 ? null : "3" })}">3 tiles</a>` +
   `<a class="${flags.dark ? "on" : ""}" href="${link({ dark: flags.dark ? null : "1" })}">dark</a>` +
-  `<a class="${Q.get("answer") === "none" ? "on" : ""}" href="${link({ answer: Q.get("answer") === "none" ? null : "none" })}">no answer</a>`;
+  `<a class="${Q.get("answer") === "none" ? "on" : ""}" href="${link({ answer: Q.get("answer") === "none" ? null : "none" })}">no answer</a>` +
+  (scene === "odd" ? `<a class="${flags.empty ? "on" : ""}" href="${link({ empty: flags.empty ? null : "1" })}">no events</a>` : "") +
+  (scene === "away" ? `<a class="${Q.has("fade") ? "on" : ""}" href="${link({ fade: Q.has("fade") ? null : "1" })}">fade</a>` : "") +
+  (scene === "fading" ? `<a class="${Q.has("moved") ? "on" : ""}" href="${link({ moved: Q.has("moved") ? null : "1" })}">moved</a>` : "") +
+  (scene === "midnight" ? `<a class="${Q.has("early") ? "on" : ""}" href="${link({ early: Q.has("early") ? null : "1" })}">early</a>` : "") +
+  (scene === "change" ? ["late", "missing"].map((k) => `<a class="${Q.has(k) ? "on" : ""}" href="${link({ [k]: Q.has(k) ? null : "1" })}">${k}</a>`).join("") : "") +
+  `<a class="${CHECK ? "on" : ""}" href="${link({ check: CHECK ? null : "1" })}">self-checks</a>`;
 const logEl = document.getElementById("log");
 const say = (s) => { logEl.textContent += `${new Date().toLocaleTimeString()}  ${s}\n`; logEl.scrollTop = logEl.scrollHeight; };
 
@@ -151,15 +227,29 @@ const isoAt = (ms) => { // "2026-12-14T16:45:00-05:00": wall time in TZ with its
   const off = offsetMin(ms), a = Math.abs(off);
   return `${new Date(ms + off * 60000).toISOString().slice(0, 19)}${off < 0 ? "-" : "+"}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;
 };
-const wall = (ymd, hhmm) => { // the instant of a wall-clock time on a day in TZ
-  const [y, mo, d] = ymd.split("-").map(Number), [h, mi] = hhmm.split(":").map(Number);
-  const guess = Date.UTC(y, mo - 1, d, h, mi);
+const wall = (ymd, hhmm) => { // the instant of a wall-clock time ("16:45" or "16:45:07") on a day in TZ
+  const [y, mo, d] = ymd.split("-").map(Number), [h, mi, s = 0] = hhmm.split(":").map(Number);
+  const guess = Date.UTC(y, mo - 1, d, h, mi, s);
   return isoAt(guess - offsetMin(guess) * 60000);
 };
 const todayStr = () => isoAt(Date.now()).slice(0, 10);
 const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const dayLabel = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }); // "Dec 30", as the engine says it
 const inMin = (n) => isoAt(Date.now() + n * 60000);
+
+/* The activity scenes pin the clock, for this page and the card (loaded below): `new Date()` and `Date.now()`
+   start at the scene's wall-clock time today and run on in real time. With &check=1 the clock stands still,
+   so the checks see the same time however long the page takes to settle (t.advance(ms) moves it on). */
+function pinClock(at, runs) {
+  const Real = Date, t0 = Real.now();
+  const now = () => (runs ? at + (Real.now() - t0) : at);
+  globalThis.Date = class PinnedDate extends Real {
+    constructor(...a) { if (a.length) super(...a); else super(now()); }
+    static now() { return now(); }
+  };
+  return (ms) => { at += ms; };
+}
+const advance = CLOCK[scene] ? pinClock(Date.parse(wall(todayStr(), CLOCK[scene])), !CHECK) : null;
 
 /* ---------- mock Cadence ---------- */
 const TEMPLATES = [
@@ -249,9 +339,9 @@ function attributes() {
       } : {}),
     };
   }
-  return {
+  const attrs = {
     friendly_name: "Cadence", icon: autoOn ? "mdi:robot-outline" : "mdi:robot-off-outline", version: S.hasAway ? "0.9.0" : "0.8.3",
-    date: today, timezone: TZ, dry_run: false, ha_connected: true,
+    date: today, timezone: TZ, dry_run: Q.has("dry"), ha_connected: true,
     auto_active: autoOn, auto_reason: !autoOn ? "manual override: off" : cur ? "away mode" : PRESENCE ? "run only when occupied" : "always on", auto_override: S.auto_override,
     auto_mode: "windows", auto_source: "always", auto_entity: null, auto_windows: [],
     template: running?.name || null, template_kind: onAwayLights ? "away" : S.normalKind,
@@ -266,10 +356,131 @@ function attributes() {
     sunrise: wall(today, "07:42"), sunset: wall(today, "16:45"),
     timeline: tl, show: null,
     template_id: running?.id || null, templates: TEMPLATES, day_detached: false, last_command: S.last_command,
+    ...(scene === "wait-tomorrow" ? { tomorrow: { date: addDays(today, 1), template: "Weekday", template_id: "weekday", template_kind: "default", pending: false, away: false,
+      chapters: [["nightlight", "Nightlight", "#7d8ea3", "00:00"], ["daytime", "Daytime", "#93c47d", "08:30"]].map(([id, name, color, t]) => ({ id, name, color, kind: "clock", nominal: wall(addDays(today, 1), t), latest: null, fade: 2 })) } } : {}),
+    ...(scene === "away" && Q.has("fade") ? { transition: { since: inMin(-5), until: inMin(15), what: "chapter", label: ch?.name || null } } : {}),
   };
+  return PINNED[scene] ? activityDay(attrs, scene === "midnight" && Q.has("early") ? addDays(today, 1) : today, now, autoOn) : attrs;
+}
+
+/* ---------- the activity scenes: what the building did today ---------- */
+const WEEKDAY = { id: "weekday", name: "Weekday", color: "#93c47d", description: "Early lights, then lit only while someone is in", default: true };
+const OPEN_HOUSE = { id: "open_house", name: "Open House", color: "#c27ba0", description: "Doors open all afternoon", default: false };
+const DARK_LIGHT = [{ key: "dark", label: "Dark" }, { key: "light", label: "Light" }];
+// [id, name, color, "HH:MM", kind, fade, more]
+const DAY_CHAPTERS = {
+  weekday: [
+    ["nightlight", "Nightlight", "#7d8ea3", "00:00", "clock", 2],
+    ["morning", "Morning", "#f6b26b", "07:00", "clock", 20],
+    ["daytime", "Daytime", "#93c47d", "08:30", "clock", 10, { variants: DARK_LIGHT }],
+    ["evening", "Evening", "#e06666", "18:30", "clock", 20],
+    ["late_nightlight", "Nightlight", "#7d8ea3", "23:00", "sensor", 2, { pending: true, latest: "23:55" }],   // waits on a sensor, 11:00 to 11:55 PM
+  ],
+  open_house: [
+    ["oh_night", "Late Night", "#8e7cc3", "00:00", "clock", 2],
+    ["oh_welcome", "Welcome", "#f2b24a", "06:30", "clock", 15],
+    ["oh_doors", "Open Doors", "#6fa8dc", "09:00", "clock", 10],
+    ["oh_dinner", "Dinner", "#e06666", "18:30", "clock", 20],
+    ["oh_close", "Closing", "#7d8ea3", "22:00", "clock", 5],
+  ],
+};
+function dayTimeline(tid, day) {
+  return DAY_CHAPTERS[tid].map(([id, name, color, t, kind, fade, more = {}]) => {
+    const pending = !!more.pending;
+    return {
+      id, name, color, kind, start: pending ? null : wall(day, t), nominal: wall(day, t), pending, latest: more.latest ? wall(day, more.latest) : null,
+      enabled: true, fade, held_by: null, forced: null, variants: more.variants || [], music: [],
+    };
+  });
+}
+// one entry of `events`: t is wall-clock "HH:MM:SS" on `day`
+const ev = (day, hms, type, band, fields = {}) => ({ t: wall(day, hms), type, band, ...fields });
+const chapterEv = (day, hms, band, id) => {
+  const [, name, color] = Object.values(DAY_CHAPTERS).flat().find((c) => c[0] === id);
+  return ev(day, hms, "chapter", band, { id, name, color });
+};
+function activityDay(a, today, now, autoOn) {
+  const tid = scene === "swap" ? "open_house" : "weekday";
+  const tl = dayTimeline(tid, today);
+  if (scene === "fading" && Q.has("moved")) Object.assign(tl.find((r) => r.id === "evening"), { start: wall(today, "18:34"), nominal: wall(today, "18:34") });
+  const idx = tl.reduce((best, r, i) => (r.start && Date.parse(r.start) <= now ? i : best), -1);
+  const ch = tl[idx] || null, nx = tl[idx + 1] || null;
+  const tpl = tid === "weekday" ? WEEKDAY : OPEN_HOUSE;
+
+  // today's events, oldest first
+  const events = scene === "midnight"
+    ? [ev(today, "00:00:00", "state", "empty"), chapterEv(today, "00:00:00", "empty", "nightlight")]
+    : [
+        ev(today, "00:00:00", "state", "empty"),
+        chapterEv(today, "00:00:00", "empty", "nightlight"),
+        ev(today, "00:22:14", "lights_on", "lit", { cause: "Lobby Occupancy" }),
+        ev(today, "00:23:02", "hold", "hold", { reason: "lights changed by hand" }),
+        ev(today, "03:57:40", "fading_off", "fading", { quiet: 15, fade: 10 }),
+        ev(today, "04:07:40", "empty", "empty"),
+        chapterEv(today, "07:00:00", "empty", "morning"),
+        ev(today, "07:35:53", "lights_on", "lit", { cause: "Lobby Occupancy" }),
+        chapterEv(today, "08:30:00", "lit", "daytime"),
+        ev(today, "09:04:31", "variant", "lit", { from: "Dark", to: "Light" }),
+        ...(scene === "quiet" ? [] : [ev(today, "13:39:12", "hold", "hold", { reason: "lights changed by hand", until: wall(today, "18:30") })]),
+      ];
+  if (scene === "change" && !Q.has("late") && !Q.has("missing")) events.push(ev(today, "18:30:04", "hold_released", "lit", { why: "chapter" }), chapterEv(today, "18:30:04", "lit", "evening"));
+  if (scene === "fading") events.push(ev(today, "18:30:00", "hold_released", "lit", { why: "chapter" }), chapterEv(today, "18:30:00", "lit", "evening"));
+  if (scene === "swap") events.push(ev(today, "15:00:00", "template", "hold", { name: OPEN_HOUSE.name, when: "now" }), chapterEv(today, "15:00:00", "hold", "oh_doors"));
+  if (scene === "odd") {
+    events.unshift(ev(addDays(today, -1), "23:55:00", "lights_on", "lit", { cause: "Hall Occupancy" }));   // 5 min before the first chapter
+    events.push(ev(today, "11:15:00", "weather", "lit", { sky: "cloudy" }),                              // a type this card does not know
+      ev(today, "10:00:00", "sensor", "lit", { which: "presence", down: false }),                       // trouble that began yesterday
+      ev(today, "12:00:00", "state", "lit"),                                                            // a restart, same band: not drawn
+      ev(today, "12:05:00", "state", "empty"),                                                          // a restart, new band: drawn
+      ev(today, "14:00:00", "auto", "off", { on: false, why: "turned off for today" }),                  // the bands not seen elsewhere: off ...
+      ev(today, "14:30:00", "auto", "lit", { on: true, why: "back on its schedule" }),
+      ev(today, "15:00:00", "away", "away", { what: "started" }),                                       // ... and away
+      ev(today, "16:00:00", "away", "lit", { what: "ended", cause: "by hand" }));
+  }
+  if (scene === "broken") {
+    events.push(ev(today, "16:10:00", "hold", "hold", { reason: 42, until: wall(today, "18:30") }),
+      ev(today, "16:20:00", 7, "hold"),
+      ev(today, "16:30:00", "auto", "hold", { on: true, why: {} }),
+      ev(today, "16:40:00", "chapter", "hold"));
+    if (Q.get("throw")) events.push(Object.defineProperty(ev(today, "16:50:00", "chapter", "hold", { id: "daytime" }), "name", { enumerable: true, get() { throw new Error("an event that cannot be read"); } }));
+  }
+  events.sort((x, y) => Date.parse(x.t) - Date.parse(y.t));   // stable: same-second events keep their order
+  if (scene === "odd") events.push({ t: "soon", type: "lights_on", band: "lit", cause: "Hall Occupancy" });   // a time that is not a date
+
+  const held = ["activity", "old", "swap", "odd", "broken"].includes(scene);
+  const pres = scene === "midnight" ? { state: "empty", since: wall(today, "00:00"), active: false, off_at: null }
+    : scene === "quiet" ? { state: "in_use", since: wall(today, "07:35:53"), active: false, off_at: wall(today, "17:12"), cause: "Lobby Occupancy" }
+    : { state: "in_use", since: wall(today, "07:35:53"), active: true, off_at: null, cause: "Lobby Occupancy" };
+  const tmr = addDays(today, 1);
+  const out = {
+    ...a,
+    date: today,
+    version: scene === "old" ? "0.9.1" : "0.10.0",
+    auto_reason: autoOn ? "run only when occupied" : a.auto_reason,
+    template: tpl.name, template_id: tpl.id, template_kind: tid === "weekday" ? "default" : "custom", template_reason: null,
+    templates: [WEEKDAY, OPEN_HOUSE, TEMPLATES[0]],
+    chapter: ch ? { id: ch.id, name: ch.name, color: ch.color, start: ch.start, kind: ch.kind } : null,
+    variant: ch?.id === "daytime" ? DARK_LIGHT[1] : null,
+    next: nx ? { id: nx.id, name: nx.name, at: nx.start || nx.nominal, pending: !!nx.pending } : null,
+    hold: held ? { active: true, since: wall(today, "13:39:12"), until: wall(today, "18:30"), reason: "lights changed by hand" } : { active: false, since: null, until: null, reason: null },
+    presence: autoOn ? { timeout_minutes: 15, fade_ends_at: null, by_hand: false, sensor: "Building in use (group)", sensor_down: false, cause: null, ...pres } : null,
+    timeline: tl,
+    events: scene === "odd" && flags.empty ? [] : events,
+    events_dropped: scene === "odd" ? 7 : 0,
+    transition: scene === "fading" ? { since: wall(today, "18:30"), until: wall(today, "18:50"), what: "chapter", label: "Evening" } : null,
+    tomorrow: {
+      date: tmr, template: WEEKDAY.name, template_id: WEEKDAY.id, template_kind: "default", pending: false, away: false,
+      chapters: DAY_CHAPTERS.weekday.slice(0, 4).map(([id, name, color, t, kind, fade]) => ({ id, name, color, kind, nominal: wall(tmr, t), latest: null, fade })),
+    },
+  };
+  if (scene === "old") ["events", "events_dropped", "transition", "tomorrow"].forEach((k) => delete out[k]);
+  const boom = { toString() { throw new Error("a chapter that cannot be read"); } };
+  if (Q.get("throw") === "all") out.timeline = [...tl, { ...tl[0], id: "unreadable", start: boom, nominal: boom }];
+  return out;
 }
 const ZONES = [["Lobby", "3", "on"], ["Hall", "0", "off"], ["Kitchen", "2", "off"], ["Workshop", "0", "off"], ["Loft", "0", "off"], ["Porch", "1", "off"]];
 let hass;
+const calls = [];   // what the card sent: { domain, service, data } or { ws }
 function push() {
   const at = new Date(Date.now() - 4 * 60000).toISOString();
   const states = {
@@ -285,11 +496,13 @@ function push() {
     states, config: { time_zone: TZ }, locale: { language: "en" }, themes: { darkMode: flags.dark },
     callService(domain, service, data, target) {
       say(`callService ${domain}.${service} ${JSON.stringify(data)}${target ? ` target ${JSON.stringify(target)}` : ""}`);
+      calls.push({ domain, service, data });
       if (domain === "script" && service === "cadence_command") setTimeout(() => cadence(data), 300);
       return Promise.resolve();
     },
     callWS(msg) {
       say(`callWS ${JSON.stringify(msg)}`);
+      calls.push({ ws: msg });
       if (msg.type === "fire_event" && msg.event_type === "cadence_command") setTimeout(() => cadence(msg.event_data), 300);
       return Promise.resolve();
     },
@@ -360,6 +573,10 @@ function cadence(data) {
 }
 
 /* ---------- mount ---------- */
+if (Q.has("old-engine")) { delete Array.prototype.findLast; delete Array.prototype.at; delete Object.hasOwn; }
+// what the card logs as an error
+const cardErrors = [], logError = console.error;
+console.error = (...a) => { if (/station-cadence-view/.test(String(a[0]))) cardErrors.push(a.map(String).join(" ")); return logError.apply(console, a); };
 let card = null;
 push();
 await import(`../station-cadence-view.js?t=${Date.now()}`);
@@ -367,7 +584,7 @@ await customElements.whenDefined("station-cadence-view");
 card = document.createElement("station-cadence-view");
 card.setConfig({
   type: "custom:station-cadence-view",
-  height: "600px",
+  height: flags.tall ? "1900px" : "600px",
   panel_gap: 16,
   zones_footer: true,
   zones: {
@@ -382,9 +599,847 @@ card.setConfig({
 });
 card.hass = hass;
 document.getElementById("ha").appendChild(card);
-window.harness = { card, S, push, cadence, get hass() { return hass; } };
-say(`scene ${scene}${flags.auto ? ", auto off" : ""}${flags.tiles ? `, ${flags.tiles} action tiles` : ""} · time zone ${TZ}`);
+window.harness = { card, S, push, cadence, calls, get hass() { return hass; } };
+say(`scene ${scene}${flags.auto ? ", auto off" : ""}${flags.tiles ? `, ${flags.tiles} action tiles` : ""} · time zone ${TZ}` +
+  (CLOCK[scene] ? ` · clock pinned at ${CLOCK[scene]} today${CHECK ? ", standing still" : ""}` : ""));
 setInterval(push, 30000); // the clock moves: chapters and "min left" follow
+
+/* ---------- self-checks (&check=1) ----------
+   EVERY_SCENE runs in each scene; BY_SCENE[name] only in that scene (odd's &empty=1 variant runs BY_SCENE.odd,
+   with t.empty true). A check is a function of the toolkit t, sync or async:
+     t.ok(name, pass, got)  record one result (got is shown when it fails)
+     t.panel                the card's shadow root;  t.$(sel) / t.$$(sel) query it
+     t.attrs                what sensor.cadence_status carries now
+     t.settle()             await the card's render and two animation frames (no real waiting)
+     t.push()               publish the mock state again, then settle
+     t.advance(ms)          move the pinned clock on (scenes with a pinned clock only)
+     t.until(fn, ms)        wait, in short steps, until fn() is true or ms have gone by
+     t.calls                what the card sent, oldest first: { domain, service, data } or { ws }
+     t.withAttrs(over)      show the card sensor.cadence_status with some attributes replaced, then settle
+                            (t.push() puts the scene's own state back)
+     t.scene, t.empty, t.card, t.S */
+const txt = (el) => (el?.textContent || "").replace(/\s+/g, " ").trim();
+const lastOf = (a) => a[a.length - 1];
+const rows = (t, k = "") => t.$$(`.tl .row${k}`);
+const heads = (t) => rows(t, ".k-ch").map((r) => txt(r.querySelector(".b-name")));
+const evText = (t) => rows(t, ".k-ev").map((r) => txt(r.querySelector(".blk")));
+const rowAt = (t, iso, k = "") => t.$(`.tl .row${k}[data-t="${iso}"]`);
+const evOf = (t, type, i = 0) => t.attrs.events.filter((e) => e.type === type)[i];
+const before = (a, b) => !!(a && b && a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+const headNamed = (t, name) => rows(t, ".k-ch").find((r) => txt(r.querySelector(".b-name")) === name);
+const look = (el, pseudo) => getComputedStyle(el, pseudo);
+// the colour a CSS value resolves to inside el, e.g. paint(t, chap, "var(--c)")
+const paint = (el, value) => { const p = document.createElement("i"); p.style.color = value; el.appendChild(p); const c = look(p).color; p.remove(); return c; };
+const bandOf = (r) => r.querySelector(":scope > .band");
+const mid = (el) => { const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
+// band state: [width px, border style, colour]
+const BAND = { lit: [5, "solid", "var(--c)"], hold: [5], fading: [3, "dashed", "var(--c)"], empty: [2, "dashed", "var(--rail-done)"],
+  off: [2, "dashed", "var(--rail-done)"], away: [5, "solid", "var(--cad-away)"], ahead: [2, "solid", "var(--rail)"] };
+const stateOf = (r) => r.className.match(/(^| )b-(\w+)/)[2];
+// WCAG contrast ratio of two computed colours: "rgb(r, g, b)" (0 to 255) or "color(srgb r g b)" (0 to 1, from color-mix)
+const contrast = (a, b) => {
+  const lum = (c) => {
+    const [r, g, bl] = c.match(/[\d.]+/g).slice(0, 3).map((v) => { v = c.startsWith("color(") ? +v : v / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+};
+// a computed colour laid over another, as the eye sees it: "rgb(r, g, b)"
+const rgba = (c) => { const v = c.match(/[\d.]+/g).map(Number), s = c.startsWith("color(") ? 255 : 1; return [v[0] * s, v[1] * s, v[2] * s, v[3] ?? 1]; };
+const over = (fg, bg) => { const [f, b] = [rgba(fg), rgba(bg)]; return `rgb(${[0, 1, 2].map((i) => f[i] * f[3] + b[i] * (1 - f[3])).join(", ")})`; };
+// tomorrow's date as the card writes it ("Wed, Dec 16"), in the mock Home Assistant's language
+const tmrLabel = (t) => `Tomorrow · ${new Date(`${t.attrs.tomorrow.date}T12:00:00Z`).toLocaleDateString("en", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}`;
+const dayPill = (t) => txt(t.$(".tl .row.k-day .d-tpl"));
+const RESUME_CALL = { domain: "script", service: "cadence_command", data: { command: "resume" } };
+const AUTO_OFF_CALL = { domain: "script", service: "cadence_command", data: { command: "auto", mode: "off" } };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const confirmEl = () => document.querySelector("station-cadence-confirm");
+// a hold running: the pill (Resume, then power), the amber line, no hold box
+const pillChecks = [
+  (t) => {
+    const p = t.$$(".hero .h-pill"), b = p[0] ? [...p[0].children] : [];
+    t.ok("one pill at the hero's top right: Resume, then power, nothing else", p.length === 1 && b.length === 2 && b[0].matches("button.h-resume") && b[1].matches("button.h-power")
+      && p[0].parentElement.classList.contains("h-top") && !p[0].nextElementSibling, b.map((x) => x.className));
+  },
+  (t) => {
+    const r = t.$(".h-pill .h-resume"), w = t.$(".h-pill .h-power");
+    t.ok("Resume has an icon and its label; power is the power icon, named, with no text", txt(r) === "Resume" && !!r.querySelector("ha-icon")
+      && w?.getAttribute("aria-label") === "Turn off auto mode" && !txt(w) && w.querySelector("ha-icon")?.icon === "mdi:power", [txt(r), w?.getAttribute("aria-label"), txt(w)]);
+  },
+  (t) => t.ok("the hold box and the labelled Turn off auto are gone", !t.$(".holdbox, .resume, .hb-text, .offbtn"), t.$(".holdbox, .resume, .hb-text, .offbtn")?.className),
+  (t) => {
+    const r = t.$(".h-pill .h-resume"), w = t.$(".h-pill .h-power"), [rb, wb] = [r, w].map((x) => x?.getBoundingClientRect());
+    t.ok("tap targets: both halves 40 px tall at least, power 40 px wide at least", rb?.height >= 40 && wb?.height >= 40 && wb?.width >= 40, rb && [rb.height, wb.height, wb.width]);
+  },
+  (t) => {
+    const p = t.$(".h-pill"), w = t.$(".h-pill .h-power"), r = t.$(".h-pill .h-resume");
+    const pb = p?.getBoundingClientRect(), rr = r?.getBoundingClientRect(), wr = w?.getBoundingClientRect();
+    t.ok("one rounded container, the halves edge to edge with a hairline between", !!p && parseFloat(look(p).borderTopLeftRadius) >= pb.height / 2 && Math.abs(rr.right - wr.left) <= 0.5
+      && parseFloat(look(w).borderLeftWidth) >= 0.5 && parseFloat(look(w).borderLeftWidth) <= 1.5 && look(w).borderLeftStyle === "solid", p && [look(p).borderTopLeftRadius, rr.right, wr.left, look(w).borderLeft]);
+  },
+  (t) => {
+    const r = t.$(".h-pill .h-resume"), fill = look(r).backgroundColor, ic = r.querySelector("ha-icon");
+    const [a, b] = [contrast(look(r).color, fill), contrast(look(ic).color, fill)];
+    t.ok("Resume is amber, its label and icon 4.5:1 or more against it", fill === paint(t.$(".hero"), "var(--cad-hold)") && a >= 4.5 && b >= 4.5, `${a.toFixed(2)} / ${b.toFixed(2)} (${look(r).color} on ${fill})`);
+  },
+  (t) => {
+    const p = t.$(".h-pill"), bad = [".h-resume", ".h-power"].filter((sel) => {
+      const b = t.$(`.h-pill ${sel}`);
+      b.focus();
+      const c = look(b), ok = t.panel.activeElement === b && b.matches(":focus-visible") && c.outlineStyle !== "none" && parseFloat(c.outlineWidth) >= 2;
+      b.blur();
+      return !ok;
+    });
+    t.ok("each half shows a focus ring, and the pill does not clip it", !bad.length && look(p).overflow === "visible", [bad, p && look(p).overflow]);
+  },
+  (t) => {
+    const l = t.$(".hero .h-hold"), amber = paint(t.$(".hero"), "var(--cad-hold-text)");
+    t.ok("one amber line: Changed by hand (bold), then when it resumes", txt(l) === "Changed by hand · resumes at 6:30 PM" && txt(l.querySelector("b")) === "Changed by hand"
+      && look(l).color === amber, [txt(l), l && look(l).color]);
+  },
+  (t) => {
+    const l = t.$(".hero .h-hold"), ratio = l ? contrast(look(l).color, look(t.$(".panel")).backgroundColor) : 0;
+    t.ok("the amber line reads: 4.5:1 or more against the panel", ratio >= 4.5, ratio.toFixed(2));
+  },
+  (t) => {
+    const p = t.$(".h-pill"), w = t.$(".h-pill .h-power"), r = t.$(".h-pill .h-resume");
+    const side = over(look(p).backgroundColor, look(t.$(".panel")).backgroundColor), line = over(look(w).borderLeftColor, side);
+    const [a, b] = [contrast(line, look(r).backgroundColor), contrast(line, side)];
+    t.ok("the line between Resume and power shows: 1.5:1 or more against the amber and against the power half", a >= 1.5 && b >= 1.5, `${a.toFixed(2)} / ${b.toFixed(2)} (${line})`);
+  },
+];
+// where Now sits: its row's middle less the middle of the timeline's visible box, once the card has had time to scroll
+const scrolled = async (t) => { await t.settle(); await new Promise((r) => setTimeout(r, 800)); };
+const offMid = (t) => { const tl = t.$(".tl"), b = tl.getBoundingClientRect(); return mid(t.$(".tl .row.k-now"))[1] - (b.top + tl.clientTop + tl.clientHeight / 2); };
+const centred = (t) => Math.abs(offMid(t)) <= 12;
+const onNow = async (t) => {
+  await scrolled(t);
+  t.ok("the timeline opens with Now in the middle of its box, and its own scroll is not taken for the user's", centred(t) && t.card._userAt == null, [offMid(t), t.$(".tl").scrollTop, t.card._userAt]);
+};
+/* Headless Chrome under a virtual time budget draws no frames: no scroll events, and a smooth scroll never moves.
+   So the checks play the browser: the card's scrollTo jumps half way, then to its mark (or stops half way),
+   with a scroll event at each step; a user's scroll starts with a wheel event, as a real one does. */
+const fakeScroll = (t, stop) => {
+  const tl = t.$(".tl"), seen = [];
+  tl.scrollTo = (o) => {
+    seen.push(o);
+    for (const y of stop ? [(tl.scrollTop + o.top) / 2] : [(tl.scrollTop + o.top) / 2, o.top]) { tl.scrollTop = y; tl.dispatchEvent(new Event("scroll")); }
+  };
+  return seen;
+};
+// back to the scene's own state, the timeline on Now, no user scroll on record (a full stand-in scroll left in place)
+const reset = async (t) => { fakeScroll(t); t.card._userAt = null; await t.push(); await scrolled(t); };
+const userScroll = (t, y) => { const tl = t.$(".tl"); tl.dispatchEvent(new WheelEvent("wheel", { deltaY: y - tl.scrollTop })); tl.scrollTop = y; tl.dispatchEvent(new Event("scroll")); };
+// one more event before Now (4:50 PM), drawn as a row of its own
+const moreEvents = (t) => ({ events: [...t.attrs.events, { t: wall(t.attrs.date, "16:50:00"), type: "lights_on", band: "hold", cause: "Hall Occupancy" }] });
+// Home Assistant's date is the plan's (not so in the seconds around midnight: then there is no Now row)
+const dated = (t) => t.attrs.date === todayStr();
+// a box fully inside another; an element no ancestor up to stop clips (an ancestor that clips: overflow other than visible)
+const inside = (a, b) => { const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return x.width > 0 && x.left >= y.left - 0.5 && x.right <= y.right + 0.5 && x.top >= y.top - 0.5 && x.bottom <= y.bottom + 0.5; };
+const unclipped = (el, stop) => { for (let p = el.parentElement; p && p !== stop; p = p.parentElement) if (look(p).overflow !== "visible" && !inside(el, p)) return false; return el.getBoundingClientRect().width > 0; };
+// the kicker at four card widths, then with Dry run: the state word is never cut, the prefix shows at 390 px, Dry run always shows
+const kicker = async (t) => {
+  const ha = document.getElementById("ha"), hero = t.$(".hero"), got = {};
+  let pass = true;
+  for (const dry of [false, true]) {
+    if (dry) await t.withAttrs({ dry_run: true });
+    for (const w of [390, 374, 343, 320]) {
+      Object.assign(ha.style, { width: `${w}px`, maxWidth: "none" });
+      await t.settle();
+      const k = t.$(".h-kicker"), st = k.querySelector(".k-st") || k, pre = k.querySelector(".k-pre"), d = t.$(".hero .dry");
+      const word = st.scrollWidth <= st.clientWidth && unclipped(st, hero) && (st === k || inside(st, k));
+      const shown = pre ? inside(pre, k) : k.scrollWidth <= k.clientWidth && /^Auto mode · /.test(txt(k));
+      const whole = !pre || shown || pre.getBoundingClientRect().top >= k.getBoundingClientRect().bottom - 0.5;   // the prefix shows whole or not at all
+      const badge = !dry || (!!d && unclipped(d, t.$(".panel")) && txt(d) === "Dry run");
+      const fine = word && whole && badge && (w !== 390 || dry || shown);
+      got[`${w}${dry ? " dry" : ""}`] = [Math.round(t.card.getBoundingClientRect().width), txt(k), fine || { word, shown, whole, badge }];
+      pass &&= fine;
+    }
+  }
+  Object.assign(ha.style, { width: "", maxWidth: "" });
+  await t.push();
+  t.ok("the kicker at 390, 374, 343 and 320 px: the state word whole, the prefix shown at 390 or dropped whole, Dry run always in view", pass, got);
+};
+const EVERY_SCENE = [
+  (t) => t.ok("the panel rendered", !!t.panel.querySelector(".tl"), "no .tl in the card"),
+  (t) => {
+    if (!Q.has("old-engine")) return;
+    t.ok("an older engine: no findLast, no Array at, no Object.hasOwn", !Array.prototype.findLast && !Array.prototype.at && !Object.hasOwn, [typeof Array.prototype.findLast, typeof Array.prototype.at, typeof Object.hasOwn]);
+  },
+  (t) => {
+    const ms = rows(t).map((r) => Date.parse(r.dataset.t));
+    t.ok("rows run in time order", ms.length > 0 && ms.every((x, i) => !i || x >= ms[i - 1]), rows(t).map((r) => r.dataset.t));
+  },
+  (t) => {
+    const hs = rows(t, ".k-ch"), name = (r) => txt(r.querySelector(".b-name"));
+    const twice = hs.filter((r, i) => hs.some((q, j) => j > i && name(q) === name(r) && Math.abs(Date.parse(q.dataset.t) - Date.parse(r.dataset.t)) <= 120000));
+    t.ok("never two headings for one chapter start", !twice.length, twice.map(name));
+  },
+  (t) => t.ok("no quiet margin", !t.$(".mg, .nowline"), t.$(".mg, .nowline")?.className),
+  (t) => {
+    const bad = rows(t).filter((r) => !r.parentElement.classList.contains("chap") || !r.dataset.t || isNaN(Date.parse(r.dataset.t))
+      || !/(^| )k-(ch|ev|sun|now|day|tch)( |$)/.test(r.className) || !/(^| )b-(lit|hold|fading|empty|off|away|ahead)( |$)/.test(r.className) || !r.querySelector(":scope > .band"));
+    t.ok("every row sits in a .chap, with data-t, k- and b- classes and a .band", rows(t).length > 0 && !bad.length, bad.map((r) => r.className));
+  },
+  (t) => {
+    const bad = [...t.$$(".tl > *").filter((c) => (c.matches(".chap") ? c.getAttribute("role") !== "none" : c.getAttribute("role") !== "listitem")), ...t.$$(".tl > .chap > *").filter((r) => r.matches(".row") ? r.getAttribute("role") !== "listitem" : !r.matches(".brace"))];
+    t.ok("the timeline is a list: its groups are role none; every row in them, and every line beside them, is a listitem", t.$(".tl").getAttribute("role") === "list" && rows(t).length > 0 && !bad.length,
+      bad.map((x) => `${x.className} ${x.getAttribute("role")}`));
+  },
+  (t) => {
+    const now = rows(t, ".k-now");
+    if (!dated(t)) return t.ok("no Now row while Home Assistant's date is not the plan's", !now.length, now.length);
+    t.ok("one Now row, in the one running chapter's group", now.length === 1 && t.$$(".tl .chap.cur").length === 1 && !!now[0].closest(".chap.cur"), [now.length, t.$$(".tl .chap.cur").length]);
+  },
+  (t) => {
+    if (!dated(t)) return;
+    const r = t.$(".tl .row.k-now"), p = r?.querySelectorAll(".now-pill"), n = r?.querySelector(":scope > .band .node"), img = r?.querySelectorAll("[role=img]");
+    t.ok("the Now row is a pill and a line: one pill reading Now, one image in the row named Now and its time, no arrow, no dot, no time, nothing in its block, 36 px",
+      p?.length === 1 && p[0].matches(".gutter > span") && txt(p[0]) === "Now" && p[0].getAttribute("aria-hidden") === "true" && r.getAttribute("role") === "listitem"
+      && img.length === 1 && img[0].contains(p[0]) && /^Now, \d/.test(img[0].getAttribute("aria-label") || "") && !r.hasAttribute("aria-label") && !t.$(".now-arrow, .now-dot") && (!n || look(n).visibility === "hidden") && !r.querySelector(".t, .n-t, ha-icon")
+      && !txt(r.querySelector(".blk")) && look(r).minHeight === "36px" && r.getBoundingClientRect().height === 36,
+      [r?.outerHTML.replace(/\s+/g, " ").slice(0, 300), r && r.getBoundingClientRect().height, n && look(n).visibility]);
+  },
+  async (t) => {
+    if (!dated(t)) return;
+    const ha = document.getElementById("ha");
+    for (const w of ["", "320px"]) {   // the harness's 390 px card, then a 320 px one
+      ha.style.width = w;
+      await t.settle();
+      const at = w ? " (320 px card)" : "";
+      const r = t.$(".tl .row.k-now"), p = r.querySelector(".now-pill"), pb = p.getBoundingClientRect(), rb = r.getBoundingClientRect(), py = mid(p)[1];
+      const tm = t.$(".tl .row.k-ch .gutter .t"), tr = tm.getBoundingClientRect().right - parseFloat(look(tm).paddingRight), edge = t.$(".panel").getBoundingClientRect().left;
+      t.ok(`the pill sits in the time column, its right edge on the times' right edge, its middle on the node line, not clipped${at}`, Math.abs(pb.right - tr) <= 1
+        && pb.left >= edge + 2 && pb.left >= t.$(".tl").getBoundingClientRect().left && Math.abs(py - bandOf(r).getBoundingClientRect().top) <= 1, [pb.left, pb.right, tr, edge, py, bandOf(r).getBoundingClientRect().top]);
+      const ln = look(r, "::before"), l = { left: rb.left + parseFloat(ln.left), right: rb.right - parseFloat(ln.right), top: rb.top + parseFloat(ln.top), h: parseFloat(ln.height) };
+      const br = r.closest(".chap.cur")?.querySelector(":scope > .brace")?.getBoundingClientRect(), accent = paint(r, "var(--primary-color)");
+      t.ok(`the line: 1 px, the accent's blue, from the pill to the row's right edge, level with the pill, clear of the brace, never in the way${at}`, ln.content !== "none" && ln.position === "absolute"
+        && l.h === 1 && l.left <= pb.right + 0.5 && Math.abs(l.right - rb.right) <= 2 && Math.abs(l.top + l.h / 2 - py) <= 1 && ln.backgroundColor === accent
+        && ln.pointerEvents === "none" && (!br || br.left - l.right >= 4), [ln.content, l, pb.right, rb.right, py, ln.backgroundColor, accent, br?.left]);
+    }
+    ha.style.width = "";
+    await t.settle();
+    const p = t.$(".tl .row.k-now .now-pill"), [f, a] = [rgba(look(p).backgroundColor), rgba(paint(p, "var(--primary-color)"))], k = f[2] / a[2], ratio = contrast(look(p).color, look(p).backgroundColor);
+    t.ok("the pill is the accent deepened, its label 4.5:1 or more against it", k > 0 && k < 1 && [0, 1, 2].every((i) => Math.abs(f[i] - a[i] * k) <= 2) && ratio >= 4.5,
+      `${ratio.toFixed(2)} (${look(p).color} on ${look(p).backgroundColor}, accent ${paint(p, "var(--primary-color)")})`);
+  },
+  (t) => {
+    if (!dated(t)) return;
+    const all = rows(t), i = all.findIndex((r) => r.classList.contains("k-now"));
+    const bad = all.filter((r, j) => (j > i) !== r.classList.contains("b-ahead"));
+    t.ok("the rows after Now, and only those, are b-ahead", i >= 0 && !bad.length, bad.map((r) => `${r.className} ${txt(r)}`));
+  },
+  (t) => {
+    const bad = rows(t, ".k-ev").filter((r) => !r.querySelector(".gutter .t") || !r.querySelector(".band .node ha-icon") || !r.querySelector(".blk .ev-lead") || !r.querySelector(".blk .ev-rest"));
+    t.ok("each event row has its time, an icon on the band, a lead and the rest", !bad.length, bad.map((r) => txt(r)));
+  },
+  (t) => {
+    const bad = rows(t, ".k-sun").filter((r) => !r.querySelector(".gutter .t") || !r.querySelector(".band .node ha-icon") || !/^Sun(rise|set)$/.test(txt(r.querySelector(".blk"))));
+    t.ok("sunrise and sunset are rows of their own, not lines under a heading", !bad.length && !t.$(".tl .k-ch .sun"), bad.map((r) => txt(r)));
+  },
+  (t) => t.ok("the running chapter has no Now tag", !t.$(".tl .tag.now"), "a .tag.now"),
+  (t) => {
+    const bad = rows(t).filter((r) => {
+      const s = stateOf(r), [w, style, colour] = BAND[s], b = bandOf(r), c = look(b);
+      if (Math.abs(b.getBoundingClientRect().width - w) > 0.5) return true;
+      if (s === "hold") return !c.backgroundImage.includes("repeating-linear-gradient");
+      return c.backgroundImage !== "none" || c.borderLeftStyle !== style || c.borderLeftColor !== paint(r.closest(".chap"), colour);
+    });
+    t.ok("each band state has its width, line and colour (hold: stripes)", !bad.length, bad.map((r) => `${r.className} ${txt(r)}`));
+  },
+  (t) => {
+    const all = rows(t), bad = [];
+    all.forEach((r, i) => {
+      const b = bandOf(r).getBoundingClientRect(), [nx, ny] = mid(r.querySelector(".band .node")), next = all[i + 1];
+      if (Math.abs(b.top - ny) > 1 || Math.abs(b.left + b.width / 2 - nx) > 1) bad.push(`${txt(r)}: band starts at ${b.top}, node at ${ny}`);
+      if (next && Math.abs(b.bottom - bandOf(next).getBoundingClientRect().top) > 0.5) bad.push(`${txt(r)}: band ends at ${b.bottom}, next starts at ${bandOf(next).getBoundingClientRect().top}`);
+    });
+    t.ok("the band is one line: each segment runs from its row's node to the next row's node, the node on it", all.length > 1 && !bad.length, bad);
+  },
+  (t) => {
+    const last = lastOf(rows(t)), b = last && bandOf(last).getBoundingClientRect(), ny = last && mid(last.querySelector(".band .node"))[1];
+    t.ok("the band ends at the last row's node, with no tail below it", !!last && b.bottom - ny <= 1, last && [last.className, b.bottom, ny]);
+  },
+  (t) => t.ok('no "Midnight" label at the end', !t.$(".tl-end") && !/Midnight/.test(txt(t.$(".tl"))), txt(t.$(".tl-end"))),
+  (t) => {
+    const br = t.$$(".tl .brace"), cur = t.$$(".tl .chap.cur");
+    const bad = br.filter((b) => !b.parentElement.matches(".chap.cur") || b.getAttribute("aria-hidden") !== "true" || look(b).pointerEvents !== "none" || look(b).position !== "absolute");
+    t.ok("a brace for the running chapter's group alone: hidden from screen readers, never in the way", br.length === cur.length && cur.length <= 1 && !bad.length, [br.length, cur.length, bad.map((b) => b.parentElement.className)]);
+  },
+  (t) => {
+    const c = t.$(".tl .chap.cur"), b = c?.querySelector(":scope > .brace");
+    if (!c) return;
+    const cb = c.getBoundingClientRect(), bb = b?.getBoundingClientRect(), blks = [...c.querySelectorAll(".blk")];
+    const hit = blks.filter((x) => x.getBoundingClientRect().right - parseFloat(look(x).paddingRight) > bb.left);
+    t.ok("the brace spans its whole group at the right edge, 14 to 16 px wide, clear of the text", !!bb && Math.abs(bb.height - cb.height) <= 4 && bb.width >= 14 && bb.width <= 16
+      && cb.right - bb.right <= 2 && blks.every((x) => look(x).paddingRight === "26px") && !hit.length, bb && [bb.height, cb.height, bb.width, cb.right - bb.right, hit.map(txt)]);
+  },
+  (t) => {
+    const b = t.$(".tl .chap.cur > .brace");
+    if (!b) return;
+    const ink = [...b.querySelectorAll("*")].map((x) => [look(x, "::before"), look(x, "::after")]).flat().filter((s) => s.content !== "none" && parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth) > 0);
+    const box = (s) => { const bl = parseFloat(s.borderLeftWidth), br = parseFloat(s.borderRightWidth), l = parseFloat(s.left);
+      return [l, l + parseFloat(s.width) + (s.boxSizing === "border-box" ? 0 : bl + br), bl, br]; };
+    const [top, tip] = [look(b.firstElementChild, "::before"), look(b.firstElementChild, "::after")].map(box), wide = b.getBoundingClientRect().width;
+    const inks = [...b.children].flatMap((x) => ["::before", "::after"].map((p) => box(look(x, p))));
+    t.ok("the brace's ink stays inside it, and its spine meets the point (no jog)", inks.every(([l, r]) => l >= 0 && r <= wide + 0.01) && Math.abs(top[1] - top[3] - tip[0]) < 0.01
+      && Math.abs(top[1] - (tip[0] + tip[2])) < 0.01, [wide, inks, top, tip]);
+    t.ok("the brace is drawn in the chapter's colour, curled (rounded corners), not a plain bracket", ink.length >= 4 && ink.every((s) => [s.borderTopColor, s.borderBottomColor].includes(paint(b.parentElement, "var(--c)")))
+      && ink.some((s) => parseFloat(s.borderTopRightRadius) > 0) && ink.some((s) => parseFloat(s.borderBottomLeftRadius) > 0), ink.map((s) => [s.borderTopColor, s.borderTopRightRadius]));
+  },
+  (t) => {
+    const tm = t.attrs.tomorrow, day = rows(t, ".k-day"), tch = rows(t, ".k-tch"), g = t.$$(".tl .chap.tmr");
+    const want = tm ? (tm.chapters || []).filter((c) => /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(c.nominal) && !isNaN(Date.parse(c.nominal))).length : 0;
+    const placed = [...day, ...tch].every((r) => r.parentElement === g[0] && r.classList.contains("b-ahead"));
+    t.ok(tm ? "tomorrow: one divider, then its chapters, all b-ahead in a group of their own after today" : "no tomorrow: no divider and no tomorrow rows",
+      tm ? day.length === 1 && tch.length === want && g.length === 1 && placed && !g[0].nextElementSibling && day[0] === g[0].querySelector(".row") && !g[0].matches(".cur, .pre")
+        : !day.length && !tch.length && !g.length, [day.length, tch.length, want, g.length, placed]);
+  },
+];
+const BY_SCENE = {
+  "wait-tomorrow": [
+    (t) => {
+      const all = rows(t), ms = all.map((r) => Date.parse(r.dataset.t)), day = t.$(".tl .row.k-day"), tch = rows(t, ".k-tch");
+      const lastToday = all[all.indexOf(day) - 1], waits = lastOf(all.filter((r) => r.matches(".k-ch.wait")));
+      t.ok("today's last chapter waits past midnight: tomorrow still follows it in order, both its chapters drawn, the first at 12:00 AM",
+        ms.every((x, i) => !i || x >= ms[i - 1]) && !!day && lastToday === waits && Date.parse(day.dataset.t) >= Date.parse(waits.dataset.t)
+        && tch.length === 2 && txt(tch[0].querySelector(".t")) === "12:00 AM" && txt(tch[0].querySelector(".b-name")) === "Nightlight",
+        all.map((r) => `${txt(r.querySelector(".t"))} ${txt(r.querySelector(".b-name, .d-lbl"))} ${r.dataset.t}`));
+    },
+  ],
+  activity: [
+    onNow,
+    async (t) => {
+      const tl = t.$(".tl"), seen = fakeScroll(t), was = tl.scrollTop;
+      await t.withAttrs(moreEvents(t));
+      await scrolled(t);
+      t.ok("a new event moves Now down: the timeline comes back to it, smoothly, and its own scroll is not taken for the user's", seen.length === 1 && seen[0].behavior === "smooth"
+        && tl.scrollTop - was >= 30 && centred(t) && t.card._userAt == null, [seen, was, tl.scrollTop, offMid(t), t.card._userAt]);
+    },
+    async (t) => {
+      const tl = t.$(".tl"), seen = fakeScroll(t);
+      await t.push();
+      await scrolled(t);
+      const at = tl.scrollTop;
+      userScroll(t, 0);
+      await t.push();
+      await scrolled(t);
+      const a = tl.scrollTop;
+      await t.withAttrs(moreEvents(t));
+      await scrolled(t);
+      t.ok("a user's scroll is respected: after a re-render, and after a new event, the timeline stays where they left it", at > 0 && a === 0 && tl.scrollTop === 0 && seen.length === 1,
+        [at, a, tl.scrollTop, seen]);
+      t.card._userAt -= 121000;   // two minutes since their scroll
+      await t.push();
+      await scrolled(t);
+      t.ok("two minutes after the user's last scroll, the timeline comes back to Now", centred(t) && seen.length === 2, [offMid(t), tl.scrollTop, seen]);
+    },
+    async (t) => {
+      const seen = fakeScroll(t, true);
+      t.card._userAt = null;
+      await t.withAttrs(moreEvents(t));
+      const going = t.card._prog;
+      await scrolled(t);
+      const after = t.card._prog;
+      userScroll(t, 0);
+      t.ok("a scroll of its own that stops short does not leave the card deaf to the user", seen.length === 1 && going === true && !after && t.card._userAt != null, [seen, going, after, t.card._userAt]);
+      await reset(t);
+    },
+    async (t) => {
+      const tl = t.$(".tl"), seen = fakeScroll(t, true);
+      await t.withAttrs(moreEvents(t));   // the card scrolls, stops half way, and still counts the scroll as its own
+      const going = t.card._prog;
+      tl.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      tl.scrollTop = 0;
+      tl.dispatchEvent(new Event("scroll"));
+      const user = t.card._userAt != null;
+      await t.push();   // Now moves back up: a reason to re-centre, held off by the user's scroll
+      await scrolled(t);
+      t.ok("a touch while the card's own scroll is still under way hands the timeline to the user: no re-centre after it", going === true && user && seen.length === 1 && tl.scrollTop === 0,
+        [going, user, seen, tl.scrollTop]);
+      await reset(t);
+    },
+    async (t) => {
+      const tl = t.$(".tl"), seen = fakeScroll(t);
+      userScroll(t, 0);
+      await t.push();
+      await scrolled(t);
+      const stayed = tl.scrollTop === 0 && !seen.length;
+      t.card._userAt -= 121000;
+      t.card._onTick();   // the 30 s tick, two minutes after the user's scroll
+      await scrolled(t);
+      const cleared = t.card._userAt == null, once = seen.length;
+      await t.push();
+      await scrolled(t);
+      t.ok("the tick two minutes after the user's scroll clears it, and the timeline comes back to Now, once", stayed && cleared && once === 1 && seen.length === 1 && centred(t),
+        [stayed, cleared, once, seen.length, offMid(t)]);
+      await reset(t);
+    },
+    async (t) => {
+      const tl = t.$(".tl"), seen = fakeScroll(t);
+      await t.withAttrs(moreEvents(t));
+      await scrolled(t);   // the card scrolled to its mark, and its 300 ms are long over
+      const prog = t.card._prog, at = tl.scrollTop;
+      tl.dispatchEvent(new Event("scroll"));   // a late event of that scroll, at the mark, with no touch, wheel or key since
+      t.ok("a late scroll event at the card's own mark, with no input since, is not taken for the user's", seen.length === 1 && !prog && Math.abs(at - seen[0].top) < 1 && t.card._userAt == null,
+        [seen, prog, at, t.card._userAt]);
+      await reset(t);
+    },
+    (t) => {
+      const r = t.$$(".tl .row.k-now");
+      t.ok("one Now row: no time, no text, named Now and its time", r.length === 1 && !r[0].querySelector(".n-t") && !txt(r[0].querySelector(".blk"))
+        && r[0].querySelector("[role=img]")?.getAttribute("aria-label") === `Now, ${new Date().toLocaleTimeString("en", { hour: "numeric", minute: "2-digit", timeZone: TZ })}`, r.map((x) => x.outerHTML.replace(/\s+/g, " ").slice(0, 200)));
+    },
+    (t) => t.ok("the hero keeps its line for where the building stands", !!t.$(".hero .pres"), "no .pres"),
+    (t) => t.ok("no transition: no ring, and the kicker does not say transitioning", !t.$(".h-ring") && !/transitioning/i.test(txt(t.$(".h-kicker"))), txt(t.$(".h-kicker"))),
+    (t) => t.ok("seven event rows", rows(t, ".k-ev").length === 7, evText(t)),
+    (t) => t.ok("the first three headings read Nightlight, Morning, Daytime", heads(t).slice(0, 3).join("|") === "Nightlight|Morning|Daytime", heads(t)),
+    (t) => t.ok("Morning began in an empty building: b-empty", !!headNamed(t, "Morning")?.classList.contains("b-empty"), headNamed(t, "Morning")?.className),
+    (t) => {
+      const h = rows(t, ".k-ev").find((r) => /^Changed by hand/.test(txt(r.querySelector(".blk"))));
+      t.ok("the first hold row is b-hold", !!h?.classList.contains("b-hold"), h?.className || "no hold row");
+    },
+    (t) => {
+      const want = ["Motion · Lobby Occupancy, lights on", "Changed by hand · on hold", "Quiet 15 min · fading off", "Empty · lights off",
+        "Motion · Lobby Occupancy, lights on", "Dark to Light", "Changed by hand · on hold until 6:30 PM"];
+      t.ok("the events read as the design words them", JSON.stringify(evText(t)) === JSON.stringify(want), evText(t));
+    },
+    (t) => {
+      const n = t.$$(".tl .chap:not(.tmr)").map((c) => c.querySelectorAll(".row.k-ev").length);
+      t.ok("each event sits under its chapter (4, 1, 2, 0, 0)", n.join() === "4,1,2,0,0", n);
+    },
+    (t) => {
+      const cur = t.$(".tl .chap.cur"), now = t.$(".tl .row.k-now"), sun = rows(t, ".k-sun");
+      t.ok("Daytime runs: its group holds the sunset, then Now last", txt(cur?.querySelector(".k-ch .b-name")) === "Daytime" && sun.length === 1
+        && txt(sun[0].querySelector(".blk")) === "Sunset" && now?.previousElementSibling === sun[0] && !now.nextElementSibling, sun.map((r) => txt(r)));
+    },
+    (t) => {
+      const v = [...(t.$(".tl .chap.cur .k-ch")?.querySelectorAll(".vars .var") || [])].map(txt);
+      t.ok("the running heading keeps its variant pills", v.join("|") === "Dark|Light", v);
+    },
+    (t) => t.ok("Evening is tagged Next", txt(headNamed(t, "Evening")?.querySelector(".tag")) === "Next", txt(headNamed(t, "Evening"))),
+    (t) => t.ok("event rows are 40 px tall at least", rows(t, ".k-ev").every((r) => look(r).minHeight === "40px"), rows(t, ".k-ev").map((r) => look(r).minHeight)),
+    (t) => t.ok("the running chapter has no fill", look(t.$(".tl .chap.cur .blk")).backgroundColor === "rgba(0, 0, 0, 0)", look(t.$(".tl .chap.cur .blk")).backgroundColor),
+    (t) => {
+      const h = t.$(".tl .row.b-hold .band");
+      t.ok("a hold band is amber stripes", !!h && look(h).backgroundImage.includes("repeating-linear-gradient"), h && look(h).backgroundImage);
+    },
+    (t) => {
+      const g = t.$$(".tl .band").filter((b) => !b.closest(".b-hold") && look(b).backgroundImage.includes("linear-gradient"));
+      t.ok("no other band is a gradient", !g.length, g.map((b) => b.parentElement.className));
+    },
+    (t) => {
+      const all = rows(t), i = all.findIndex((r) => r.classList.contains("k-now"));
+      const dim = all.slice(0, i).filter((r) => r.classList.contains("k-ch") && (look(r).opacity !== "1" || look(r.querySelector(".blk")).opacity !== "1"));
+      t.ok("headings before Now are not faded", t.$$(".tl .past .blk").length > 0 && t.$$(".tl .past .blk").every((b) => look(b).opacity === "1") && !dim.length, dim.map(txt));
+    },
+    (t) => {
+      const h = rows(t, ".k-ev").filter((r) => /^Changed by hand/.test(txt(r.querySelector(".blk")))), amber = paint(t.$(".tl"), "var(--cad-hold-text)");
+      t.ok("hold events are amber", h.length === 2 && h.every((r) => look(r.querySelector(".ev-lead")).color === amber && look(r.querySelector(".ev-rest")).color === amber), h.map((r) => look(r.querySelector(".ev-lead")).color));
+    },
+    (t) => {
+      const lead = t.$(".tl .row.e-hold .ev-lead"), bg = look(t.$(".panel")).backgroundColor, ratio = lead ? contrast(look(lead).color, bg) : 0;
+      t.ok("hold text reads: contrast 4.5:1 or more against the panel", ratio >= 4.5, `${ratio.toFixed(2)} (${lead && look(lead).color} on ${bg})`);
+    },
+    (t) => {
+      const c = t.$(".tl .chap.cur"), b = t.$$(".tl .brace");
+      t.ok("one brace, around Daytime's group: its heading, events, sunset and Now", b.length === 1 && b[0].parentElement === c && txt(c.querySelector(".k-ch .b-name")) === "Daytime"
+        && !!c.querySelector(".k-now") && !!c.querySelector(".k-sun"), [b.length, txt(c?.querySelector(".k-ch .b-name"))]);
+    },
+    (t) => {
+      const d = t.$(".tl .row.k-day");
+      t.ok("the divider reads Tomorrow · its date, with the template's name in a pill", txt(d?.querySelector(".d-lbl")) === tmrLabel(t) && dayPill(t) === "Weekday", [txt(d), tmrLabel(t)]);
+    },
+    (t) => {
+      const got = rows(t, ".k-tch").map((r) => [txt(r.querySelector(".t")), txt(r.querySelector(".b-name")), txt(r.querySelector(".b-meta"))].join(" | "));
+      t.ok("tomorrow's four chapters: time, name, length and fade", same(got, ["12:00 AM | Nightlight | 7 h · 2 min fade", "7:00 AM | Morning | 1 h 30 min · 20 min fade",
+        "8:30 AM | Daytime | 10 h · 10 min fade", "6:30 PM | Evening | 5 h 30 min · 20 min fade"]), got);
+    },
+    (t) => {
+      const bg = paint(t.$(".tl"), "var(--bg)");
+      const bad = rows(t, ".k-tch").filter((r, i) => { const n = r.querySelector(".node"); return look(n).backgroundColor !== bg || !look(n).boxShadow.includes(paint(r, t.attrs.tomorrow.chapters[i].color)); });
+      t.ok("tomorrow's dots are hollow, ringed in each chapter's colour", rows(t, ".k-tch").length === 4 && !bad.length, bad.map(txt));
+    },
+    (t) => {
+      const ev = headNamed(t, "Evening"), tm = rows(t, ".k-tch")[0];
+      const w = (r) => +look(r.querySelector(".b-name")).fontWeight, quiet = w(tm) < w(ev) || look(tm.querySelector(".b-name")).color !== look(ev.querySelector(".b-name")).color;
+      const bg = look(t.$(".panel")).backgroundColor, parts = [".k-day .d-lbl", ".k-day .d-tpl", ".k-tch .t", ".k-tch .b-name", ".k-tch .b-meta"].map((s) => [s, contrast(look(t.$(`.tl ${s}`)).color, bg)]);
+      t.ok("tomorrow is quieter than today's upcoming rows, its text still 4.5:1 or more against the panel", quiet && parts.every(([, r]) => r >= 4.5), parts.map(([s, r]) => `${s} ${r.toFixed(2)}`));
+    },
+    async (t) => {
+      const tm = t.attrs.tomorrow, got = {};
+      const see = () => [rows(t, ".k-day").length, rows(t, ".k-tch").length, dayPill(t)];
+      await t.withAttrs({ tomorrow: null });
+      got.none = [...see(), lastOf(rows(t))?.closest(".chap")?.classList.contains("tmr")];
+      await t.withAttrs({ tomorrow: { ...tm, chapters: [] } });
+      got.empty = [...see(), lastOf(rows(t))?.classList.contains("k-day")];
+      await t.withAttrs({ tomorrow: { ...tm, pending: true } });
+      got.pending = see();
+      await t.withAttrs({ tomorrow: { ...tm, template: "Away", template_id: "away", template_kind: "away", away: true } });
+      got.away = see();
+      await t.withAttrs({ tomorrow: { ...tm, away: true } });
+      got.awayFlag = see();
+      await t.withAttrs({ tomorrow: { ...tm, template: null, template_id: null, template_kind: "own" } });
+      got.own = [...see(), !!t.$(".tl .k-day .d-tpl")];
+      await t.withAttrs({ tomorrow: { ...tm, chapters: [...tm.chapters, { id: "late_nightlight", name: "Nightlight", color: "#7d8ea3", kind: "sensor", nominal: tm.chapters[0].nominal.replace("T00:00", "T23:00"), latest: tm.chapters[0].nominal.replace("T00:00", "T23:55"), fade: 2 }] } });
+      const w = lastOf(rows(t, ".k-tch"));
+      got.waiting = [...see(), txt(w?.querySelector(".t")), !!w?.classList.contains("wait")];
+      await t.withAttrs({ tomorrow: { ...tm, chapters: tm.chapters.map((c, i) => (i === 1 ? { ...c, nominal: "soon" } : c)) } });
+      got.bad = [...see(), rows(t, ".k-tch").map((r) => txt(r.querySelector(".b-name"))).join("|")];
+      await t.push();
+      t.ok("tomorrow's variants: none, no chapters, may change, Away, a day of its own, a waiting chapter, a time that is not a date", same(got, {
+        none: [0, 0, "", false], empty: [1, 0, "Weekday", true], pending: [1, 4, "Weekday · may change"], away: [1, 4, "Away"], awayFlag: [1, 4, "Away"],
+        own: [1, 4, "", false], waiting: [1, 5, "Weekday", "~11:00 PM", true], bad: [1, 3, "Weekday", "Nightlight|Daytime|Evening"],
+      }), got);
+    },
+    ...pillChecks,
+    kicker,
+    async (t) => {
+      const d = t.attrs.date, H = "binary_sensor.hall_occupancy";
+      const cases = [["manual override: on for today", true, "Turned on for today"], ["manual override: off for today", false, "Turned off for today"],
+        ["day plan: auto on", true, "On all day (day plan)"], ["day plan: auto off", false, "Off today (day plan)"], ["always on", true, "Always on"],
+        ["away mode", true, "Away mode"], ["run only when occupied", true, "Run only when occupied"], ["schedule window", true, "In the schedule window"],
+        ["outside schedule", false, "Outside the schedule"], [`outside schedule, ${H} off`, false, "Outside the schedule · Hall Occupancy off"],
+        ["outside schedule, input_boolean.unnamed_switch off", false, "Outside the schedule · a sensor off"], [`${H} is on`, true, "Hall Occupancy is on"],
+        ["switch.unnamed_switch is off", false, "A sensor is off"], ["no schedule or entity configured", false, "No schedule or auto entity set up"],
+        ["waiting on sensor.front_door", true, "Waiting on a sensor"], [{}, true, ""], [null, false, ""]];
+      const evs = cases.map(([why, on], i) => ({ t: wall(d, `16:${pad(10 + i)}:00`), type: "auto", band: "hold", on, why }));
+      await t.withAttrs({ events: [...t.attrs.events, ...evs] });
+      const got = evs.map((e) => txt(rowAt(t, e.t, ".k-ev")?.querySelector(".blk")));
+      const ids = rows(t).map(txt).filter((x) => /\b[a-z_]+\.[a-z0-9_]+\b/.test(x));
+      await t.push();
+      t.ok("auto rows word the engine's reason as the hero does, and never show an entity id", same(got, cases.map(([, on, w]) => `Auto mode ${on ? "on" : "off"}${w ? ` · ${w}` : ""}`)) && !ids.length, [got, ids]);
+    },
+    async (t) => {
+      const d = t.attrs.date, h = t.card.hass, base = h.config.time_zone, other = base === "Asia/Tokyo" ? "Europe/London" : "Asia/Tokyo";
+      const evs = Array.from({ length: 200 }, (_, i) => ({ t: wall(d, `${pad(1 + Math.floor(i / 20))}:${pad((i % 20) * 3)}:00`), type: "lights_on", band: "lit", cause: "Hall Occupancy" }));
+      const st = h.states["sensor.cadence_status"], states = { ...h.states, "sensor.cadence_status": { ...st, attributes: { ...st.attributes, events: [...st.attributes.events, ...evs] } } };
+      // every formatter made, whether by Intl.DateTimeFormat or by a Date's toLocale... method: its options
+      const Real = Intl.DateTimeFormat, made = [], keep = ["toLocaleTimeString", "toLocaleDateString", "toLocaleString"].map((k) => [k, Object.getOwnPropertyDescriptor(Date.prototype, k), Date.prototype[k]]);
+      const timeOpts = (o) => !!o && "hour" in o && "timeZone" in o && !("year" in o);
+      Intl.DateTimeFormat = new Proxy(Real, { construct: (T, a) => { made.push(a[1]); return new T(...a); }, apply: (T, _, a) => { made.push(a[1]); return T(...a); } });
+      keep.forEach(([k, , f]) => { Date.prototype[k] = function (...a) { made.push(a[1]); return f.apply(this, a); }; });
+      const times = () => rows(t, ".k-ev").map((r) => [txt(r.querySelector(".gutter .t")), r.dataset.t]);
+      // the words the card wrote before: a Date's own toLocaleTimeString
+      const want = (tz) => times().map(([, iso]) => keep[0][2].call(new Date(iso), "en-GB", { hour: "numeric", minute: "2-digit", timeZone: tz }));
+      let got;
+      try {
+        t.card.hass = { ...h, locale: { ...h.locale, language: "en-GB" }, states };
+        await t.settle();
+        const n1 = made.filter(timeOpts).length, out1 = times(), same1 = same(out1.map(([x]) => x), want(base));
+        t.card.hass = { ...h, locale: { ...h.locale, language: "en-GB" }, config: { ...h.config, time_zone: other }, states };
+        await t.settle();
+        const n2 = made.filter(timeOpts).length - n1, same2 = same(times().map(([x]) => x), want(other));
+        got = { rows: out1.length, n1, n2, same1, same2, sample: out1.slice(0, 2) };
+      } finally {
+        Intl.DateTimeFormat = Real;
+        keep.forEach(([k, desc]) => (desc ? Object.defineProperty(Date.prototype, k, desc) : delete Date.prototype[k]));
+      }
+      await t.push();
+      t.ok("200 event rows' times come from one formatter, the same words as before; another zone makes one more", got.rows >= 200 && got.n1 === 1 && got.n2 === 1 && got.same1 && got.same2, got);
+    },
+    async (t) => {
+      const d = t.attrs.date, a = { t: wall(d, "16:20:00"), type: "lights_on", band: "hold", by_hand: true }, b = { t: wall(d, "16:21:00"), type: "hold", band: "hold", reason: "lights changed by hand", until: "soon" };
+      await t.withAttrs({ events: [...t.attrs.events, a, b] });
+      const ra = rowAt(t, a.t, ".k-ev"), rb = rowAt(t, b.t, ".k-ev"), got = [txt(ra?.querySelector(".blk")), ra?.querySelector(".node ha-icon")?.icon, txt(rb?.querySelector(".blk"))];
+      await t.push();
+      t.ok("lights on by hand has the hand icon; a hold whose end does not read says on hold alone", same(got, ["By hand · lights on", "mdi:hand-back-left-outline", "Changed by hand · on hold"]), got);
+    },
+    async (t) => {
+      const a = t.attrs, got = [];
+      await t.withAttrs({ hold: { ...a.hold, until: null } });
+      got.push(txt(t.$(".h-hold")));
+      await t.withAttrs({ hold: { ...a.hold, until: null }, next: { ...a.next, pending: true } });
+      got.push(txt(t.$(".h-hold")));
+      await t.withAttrs({ hold: { ...a.hold, until: null }, next: null });
+      got.push(txt(t.$(".h-hold")));
+      await t.push();
+      t.ok("a hold with no end keeps today's words", same(got, ["Changed by hand · resumes when Evening starts · 6:30 PM", "Changed by hand · resumes when Evening starts",
+        "Changed by hand · resumes at the next chapter"]), got);
+    },
+    async (t) => {
+      const n = t.calls.length;
+      t.$(".h-pill .h-resume").click();
+      await t.settle();
+      t.ok("Resume sends what the old Resume sent, with no prompt", t.calls.length === n + 1 && same(t.calls[n], RESUME_CALL) && !confirmEl(), t.calls.slice(n));
+      await t.until(() => !t.card._busy, 8000);
+    },
+    async (t) => {
+      const n = t.calls.length;
+      t.$(".h-pill .h-power").click();
+      await t.settle();
+      const cf = confirmEl(), asked = !!cf && t.calls.length === n && /Turn auto mode off/.test(cf.shadowRoot?.textContent || "");
+      cf?.shadowRoot.querySelector(".cf-go").click();
+      await t.until(() => t.calls.length > n, 2000);
+      t.ok("power asks first, as Turn off auto did, then sends what it sent", asked && t.calls.length === n + 1 && same(t.calls[n], AUTO_OFF_CALL), [asked, t.calls.slice(n)]);
+      await t.until(() => t.attrs.auto_active === false, 2000);
+      t.S.auto_override = "none";
+      await t.push();
+    },
+  ],
+  fading: [
+    onNow,
+    (t) => {
+      const b = t.$(".hero .h-icon");
+      t.ok("one ring, on the hero's round icon, still a button with the state's icon", t.$$(".h-ring").length === 1 && b?.tagName === "BUTTON" && b.classList.contains("ring")
+        && !!b.querySelector(".h-ring") && b.querySelector("ha-icon")?.icon === "mdi:robot-outline", b?.outerHTML.slice(0, 300));
+    },
+    (t) => t.ok("the kicker says transitioning", /transitioning/i.test(txt(t.$(".h-kicker"))), txt(t.$(".h-kicker"))),
+    kicker,
+    (t) => t.ok("the hold released: no Resume, no amber line, Turn off auto as before", !t.$(".h-resume, .h-pill, .h-hold") && txt(t.$(".h-top .offbtn")) === "Turn off auto", txt(t.$(".h-top"))),
+    (t) => {
+      const l = t.$(".hero .h-icon")?.getAttribute("aria-label") || "";
+      t.ok("the ring's label names the chapter and the minutes left, and still says what the button does", l === "Transitioning to Evening, 12 min left. Open Cadence", l);
+    },
+    (t) => {
+      const c = t.$(".h-ring .h-arc"), f = c ? 1 - parseFloat(c.getAttribute("stroke-dashoffset")) / (2 * Math.PI * c.r.baseVal.value) : NaN;
+      t.ok("the ring is drawn 0.35 to 0.45 of the way round", f >= 0.35 && f <= 0.45, f);
+    },
+    (t) => {
+      const c = t.$(".h-ring .h-arc"), len = c?.getTotalLength(), dash = c && parseFloat(c.getAttribute("stroke-dasharray"));
+      t.ok("the ring's dash is the circle's real length (no pathLength)", !!c && !c.hasAttribute("pathLength") && Math.abs(len - dash) < len * 0.01, c && [len, dash]);
+    },
+    (t) => {
+      const c = t.$(".h-ring .h-arc");
+      t.ok("the ring is in the running chapter's colour", !!c && look(c).stroke === paint(t.$(".hero"), t.attrs.chapter.color), c && look(c).stroke);
+    },
+    (t) => t.ok("the Now row still has no text", rows(t, ".k-now").length === 1 && !txt(t.$(".tl .row.k-now .blk")), txt(t.$(".tl .row.k-now"))),
+    (t) => {
+      const cur = t.$(".tl .chap.cur"), name = txt(cur?.querySelector(".k-ch .b-name"));
+      t.ok("no row under the Evening heading mentions a fade", name === "Evening" && !/fad/i.test(txt(cur)), txt(cur));
+    },
+    (t) => t.ok("Evening runs, from its chapter event, lit", txt(t.$(".tl .chap.cur .k-ch .b-name")) === "Evening" && !!t.$(".tl .chap.cur .k-ch.b-lit"), txt(t.$(".tl .chap.cur .k-ch"))),
+    (t) => {
+      const h = rows(t, ".k-ch").filter((r) => txt(r.querySelector(".b-name")) === t.attrs.chapter.name);
+      t.ok("the running chapter has one heading, in .chap.cur", h.length === 1 && !!h[0].closest(".chap.cur"), h.map((r) => `${r.dataset.t} ${r.closest(".chap").className}`));
+    },
+    (t) => t.ok("the hold released by the chapter reads so", evText(t).includes("Hold released · new chapter"), evText(t)),
+    (t) => {
+      const h = rowAt(t, evOf(t, "hold", 1).t);
+      t.ok("the afternoon hold stays under Daytime", txt(h?.closest(".chap")?.querySelector(".k-ch .b-name")) === "Daytime", txt(h?.closest(".chap")));
+    },
+    async (t) => {
+      t.advance(13 * 60000);   // 6:51 PM: the fade ended at 6:50; the card's own timer has to notice
+      const gone = await t.until(() => !t.$(".h-ring"), 20000);
+      t.ok("past its end the ring goes by itself, the kicker is back and no timer is left", gone && txt(t.$(".h-kicker")) === "Auto mode" && !t.$(".hero .h-icon.ring")
+        && !t.card._trT, [gone, txt(t.$(".h-kicker")), !!t.card._trT]);
+    },
+    async (t) => {
+      t.advance(-13 * 60000);   // back to 6:38 PM, the fade running
+      await t.push();
+      const was = !!t.$(".h-ring"), host = t.card.parentNode;
+      t.card.remove();
+      t.advance(13 * 60000);    // it ends while the card is off the page
+      host.appendChild(t.card);
+      await t.settle();
+      t.ok("a card put back after its fade ended draws no ring at once", was && !t.$(".h-ring"), [was, !!t.$(".h-ring")]);
+    },
+  ],
+  away: [
+    async (t) => {
+      const a = t.attrs, until = a.next?.at || null;
+      await t.withAttrs({ hold: { active: true, since: a.chapter?.start || null, until, reason: "lights changed by hand" } });
+      const pill = !!t.$(".h-pill .h-resume + .h-power"), line = txt(t.$(".h-hold")), box = !!t.$(".awaybox"), kick = txt(t.$(".h-kicker"));
+      await t.push();
+      t.ok("a hold during Away: the pill and the amber line, the away box stays", pill && /^Changed by hand · resumes /.test(line) && box && /holding/i.test(kick) && !t.$(".h-pill"), [pill, line, box, kick]);
+    },
+    (t) => t.ok("Away, no hold: Turn off auto with its label, as before", txt(t.$(".h-top .offbtn")) === "Turn off auto" && !t.$(".h-pill, .h-hold"), txt(t.$(".h-top"))),
+    (t) => {
+      if (!Q.has("fade")) return;
+      t.ok("away with a fade running: the kicker keeps its Away wording, the ring still draws", txt(t.$(".h-kicker")) === "Auto mode · away" && !!t.$(".h-ring"), txt(t.$(".h-kicker")));
+    },
+  ],
+  quiet: [
+    (t) => t.ok("no ring", !t.$(".h-ring"), "an .h-ring"),
+    (t) => {
+      const b = t.$(".h-top .offbtn");
+      t.ok("no hold: no pill, no amber line; the Turn off auto button with its label", !t.$(".h-pill, .h-resume, .h-power, .h-hold") && txt(b) === "Turn off auto"
+        && b.getAttribute("aria-label") === "Turn auto mode off for today", [txt(b), t.$(".h-pill, .h-resume, .h-power, .h-hold")?.className]);
+    },
+    (t) => t.ok("the hero still says when the lights fade off", /lights fade off at /.test(txt(t.$(".hero .pres"))), txt(t.$(".hero .pres"))),
+    (t) => t.ok("six event rows (no afternoon hold)", rows(t, ".k-ev").length === 6, evText(t)),
+  ],
+  old: [
+    (t) => t.ok("no transition attribute: no ring, the kicker as before", !t.$(".h-ring") && !/transitioning/i.test(txt(t.$(".h-kicker"))), txt(t.$(".h-kicker"))),
+    (t) => t.ok("no event rows", rows(t, ".k-ev").length === 0, evText(t)),
+    (t) => t.ok("headings as in the published timeline", heads(t).join("|") === t.attrs.timeline.map((r) => r.name).join("|"), heads(t)),
+    (t) => {
+      const all = rows(t), i = all.findIndex((r) => r.classList.contains("k-now"));
+      t.ok("the band is lit up to Now", i > 0 && all.slice(0, i).every((r) => r.classList.contains("b-lit")), all.slice(0, i).map((r) => r.className));
+    },
+    (t) => t.ok("the sunset is still a row", rows(t, ".k-sun").length === 1, rows(t, ".k-sun").length),
+    (t) => t.ok("no dropped line", !t.$(".tl .dropped"), txt(t.$(".tl .dropped"))),
+    (t) => t.ok("no tomorrow attribute: no divider, no tomorrow rows, the brace still drawn", !rows(t, ".k-day").length && !rows(t, ".k-tch").length && t.$$(".tl .chap.cur > .brace").length === 1,
+      [rows(t, ".k-day").length, rows(t, ".k-tch").length, t.$$(".tl .brace").length]),
+    (t) => t.ok("on hold: the pill and the amber line, as with a newer Cadence", !!t.$(".h-pill .h-resume + .h-power") && txt(t.$(".h-hold")) === "Changed by hand · resumes at 6:30 PM", txt(t.$(".h-hold"))),
+  ],
+  swap: [
+    (t) => {
+      const tpl = rowAt(t, evOf(t, "template").t, ".k-ev");
+      const names = rows(t, ".k-ch").filter((r) => before(r, tpl)).map((r) => txt(r.querySelector(".b-name")));
+      t.ok("headings before the template event carry the chapter events' names", !!tpl && names.join("|") === "Nightlight|Morning|Daytime", names);
+    },
+    (t) => {
+      const tpl = rowAt(t, evOf(t, "template").t, ".k-ev"), h = rows(t, ".k-ch").find((r) => before(tpl, r));
+      t.ok("the heading after the template event is the new template's chapter, from its event", txt(h?.querySelector(".b-name")) === "Open Doors"
+        && h.dataset.t === evOf(t, "chapter", 3).t && !!h.closest(".chap.cur"), txt(h));
+    },
+    (t) => t.ok("upcoming headings come from the published timeline", heads(t).slice(4).join("|") === "Dinner|Closing", heads(t)),
+    (t) => t.ok("the template event names the template", txt(rowAt(t, evOf(t, "template").t, ".k-ev")?.querySelector(".blk")) === "Template changed · Open House", txt(rowAt(t, evOf(t, "template").t, ".k-ev"))),
+  ],
+  midnight: [
+    async (t) => {
+      await scrolled(t);
+      const tl = t.$(".tl");
+      if (Q.has("early")) return t.ok("no Now row: the timeline does not scroll", !t.$(".tl .row.k-now") && tl.scrollTop === 0, tl.scrollTop);
+      t.ok("early in the day: nothing above to scroll to, so the timeline is at its top and Now sits above the middle", tl.scrollTop === 0 && offMid(t) < 0, [tl.scrollTop, offMid(t)]);
+    },
+    (t) => t.ok("no event rows (the first state event is not drawn)", rows(t, ".k-ev").length === 0, evText(t)),
+    (t) => {
+      if (Q.has("early")) return;
+      const h = t.$(".tl .chap.cur .k-ch");
+      t.ok("Nightlight runs, empty, and Now comes right after it", txt(h?.querySelector(".b-name")) === "Nightlight" && h.classList.contains("b-empty")
+        && !!h.nextElementSibling?.classList.contains("k-now"), txt(h?.closest(".chap")));
+    },
+    (t) => t.ok("upcoming headings from the published timeline", heads(t).join("|") === "Nightlight|Morning|Daytime|Evening|Nightlight", heads(t)),
+    (t) => {
+      if (!Q.has("early")) return;
+      t.ok("no running chapter (Home Assistant already on the next day): no brace", !t.$(".tl .chap.cur") && !t.$(".tl .brace") && rows(t, ".k-ch").length > 0, t.$(".tl .brace")?.parentElement.className);
+    },
+  ],
+  odd: [
+    (t) => t.ok("a line says how many earlier events are not shown", txt(t.$(".tl .dropped")) === "7 earlier events not shown", txt(t.$(".tl .dropped"))),
+    (t) => {
+      if (!t.empty) return;
+      t.ok("events empty: no event rows, and the panel still has headings", rows(t, ".k-ev").length === 0 && heads(t).length === 5, [rows(t, ".k-ev").length, heads(t)]);
+    },
+    (t) => {
+      if (t.empty) return;
+      const r = rowAt(t, evOf(t, "weather").t);
+      t.ok('the unknown event\'s row reads "Weather", with a small dot', txt(r?.querySelector(".blk")) === "Weather" && r.querySelector(".node ha-icon")?.icon === "mdi:circle-small", txt(r));
+    },
+    (t) => {
+      if (t.empty) return;
+      const r = rowAt(t, t.attrs.events[0].t), g = r?.closest(".chap");
+      t.ok("the early event's row comes before the first heading, in a group of its own", before(r, t.$(".tl .row.k-ch")) && !!g?.classList.contains("pre") && !g.querySelector(".k-ch"), txt(g));
+    },
+    (t) => {
+      if (t.empty) return;
+      const [s0, s1, s2] = t.attrs.events.filter((e) => e.type === "state").map((e) => rowAt(t, e.t, ".k-ev"));
+      t.ok("state events: the first and an unchanged one are not drawn; a new band is, worded by it", !s0 && !s1 && txt(s2?.querySelector(".blk")) === "Empty · lights off" && !!s2?.classList.contains("b-empty"), [!!s0, !!s1, txt(s2)]);
+    },
+    (t) => {
+      if (t.empty) return;
+      t.ok("a sensor back with no down before it is drawn on its own", txt(rowAt(t, evOf(t, "sensor").t)?.querySelector(".blk")) === "Sensors back · presence", txt(rowAt(t, evOf(t, "sensor").t)));
+    },
+    (t) => {
+      if (t.empty) return;
+      const n = rows(t, ".k-ev").filter((r) => txt(r.querySelector(".blk")) === "Motion · Hall Occupancy, lights on").length;
+      t.ok("an event whose time is not a date is not drawn", n === 1, n);
+    },
+    (t) => {
+      if (t.empty) return;
+      const seen = [...new Set(rows(t).map(stateOf))].sort();
+      t.ok("every band state is drawn", seen.join() === Object.keys(BAND).sort().join(), seen);
+    },
+    (t) => {
+      if (t.empty) return;
+      const g = t.$(".tl .chap.pre"), c = t.$(".tl > .carry");
+      t.ok("no carry-over: the events before the first heading still sit under a from-yesterday line", !!g && c?.nextElementSibling === g && txt(c) === "← From yesterday", [txt(c), c?.nextElementSibling?.className]);
+    },
+    async (t) => {
+      if (t.empty) return;
+      const d = t.attrs.date, co = { chapter_id: "late_nightlight", name: "Nightlight", color: "#7d8ea3" }, got = [];
+      await t.withAttrs({ carry_over: { ...co, until: wall(d, "00:00") } });
+      got.push(txt(t.$(".tl > .carry")));
+      await t.withAttrs({ carry_over: { ...co, until: wall(d, "23:00") } });
+      got.push(txt(t.$(".tl > .carry")));
+      await t.push();
+      t.ok("a carry-over that has ended keeps its line over the early events, in the past tense", same(got, ["← Nightlight from yesterday, until 12:00 AM", "← Nightlight from yesterday runs until 11:00 PM"]), got);
+    },
+    async (t) => {
+      await t.withAttrs({ timeline: [], events: [], tomorrow: null });
+      const e = t.$(".tl > .empty"), got = [txt(e), e?.getAttribute("role")];
+      await t.push();
+      t.ok("no chapters at all: the empty line is a listitem", same(got, ["No chapters today.", "listitem"]), got);
+    },
+    (t) => {
+      if (t.empty) return;
+      const g = t.$(".tl .chap.pre");
+      t.ok("rows before the first heading use the neutral rail colour", !!g && paint(g, "var(--c)") === paint(g, "var(--rail-done)"), g && paint(g, "var(--c)"));
+    },
+  ],
+  broken: [
+    (t) => t.ok("the hero draws: the running chapter's name, the kicker and Resume", txt(t.$(".hero .h-name")) === "Daytime" && /holding/i.test(txt(t.$(".h-kicker"))) && !!t.$(".h-pill .h-resume"),
+      [txt(t.$(".hero .h-name")), txt(t.$(".h-kicker"))]),
+    (t) => {
+      const mode = Q.get("throw"), h = heads(t), ev = rows(t, ".k-ev").length;
+      if (mode === "all") return t.ok("rows that cannot be built either way: the timeline is there, empty", !!t.$(".tl") && !rows(t).length && !t.$(".tl .empty"), rows(t).length);
+      if (mode === "events") return t.ok("events that cannot be read: the rows an older Cadence gets (published headings, no events, no tomorrow)",
+        h.join("|") === t.attrs.timeline.map((r) => r.name).join("|") && !ev && !rows(t, ".k-day, .k-tch").length && rows(t, ".k-now").length === 1, [h, ev]);
+      const bad = t.attrs.events.filter((e) => e.t > wall(t.attrs.date, "16:00")).map((e) => rowAt(t, e.t));
+      t.ok("wrong-typed fields: the timeline keeps its headings, and each odd event has its row", h.slice(0, 3).join("|") === "Nightlight|Morning|Daytime" && bad.length === 4 && bad.every(Boolean),
+        [h, bad.map((r) => txt(r))]);
+    },
+    async (t) => {
+      for (let i = 0; i < 3; i++) await t.push();
+      t.ok(Q.has("throw") ? "the error is logged once, not on every render" : "nothing logged", cardErrors.length === (Q.has("throw") ? 1 : 0), cardErrors);
+    },
+  ],
+  change: [
+    (t) => {
+      const ev = t.attrs.events.find((e) => e.type === "chapter" && e.id === "evening"), plan = t.attrs.timeline.find((r) => r.id === "evening");
+      const h = rows(t, ".k-ch").filter((r) => txt(r.querySelector(".b-name")) === "Evening");
+      t.ok(ev ? "Evening's event is in early: one heading, from the event" : "Evening's heading is drawn from the plan while its event is not in",
+        h.length === 1 && h[0].dataset.t === (ev ? ev.t : plan.start), h.map((r) => r.dataset.t));
+    },
+    (t) => {
+      if (!Q.has("late") && !Q.has("missing")) return;
+      const h = rows(t, ".k-ch").filter((r) => txt(r.querySelector(".b-name")) === t.attrs.chapter.name);
+      t.ok("the running chapter has its heading, marked running, named as in the hero", h.length === 1 && !!h[0].closest(".chap.cur")
+        && txt(t.$(".hero .h-name")) === txt(h[0].querySelector(".b-name")), [h.length, txt(t.$(".tl .chap.cur .k-ch .b-name")), txt(t.$(".hero .h-name"))]);
+    },
+  ],
+};
+if (CHECK) {
+  const results = [];
+  const out = document.getElementById("checks");
+  const ok = (name, pass, got) => {
+    results.push({ name, pass: !!pass, got });
+    const line = document.createElement("div");
+    if (!pass) line.className = "f";
+    line.textContent = `${pass ? "ok  " : "FAIL"}  ${name}${pass ? "" : `   (got: ${typeof got === "string" ? got : JSON.stringify(got)})`}`;
+    out.appendChild(line);
+  };
+  // an animation frame, or a moment if the page draws none (a hidden tab)
+  const frame = () => new Promise((r) => { requestAnimationFrame(() => r()); setTimeout(r, 50); });
+  const settle = async () => { await card.updateComplete; await frame(); await frame(); await card.updateComplete; };
+  const t = {
+    ok, settle, scene, empty: flags.empty, card, S, calls,
+    get panel() { return card.shadowRoot; },
+    $: (sel) => card.shadowRoot.querySelector(sel),
+    $$: (sel) => [...card.shadowRoot.querySelectorAll(sel)],
+    get attrs() { return hass.states["sensor.cadence_status"].attributes; },
+    push: async () => { push(); await settle(); },
+    advance: (ms) => advance?.(ms),
+    withAttrs: async (over) => {
+      const st = hass.states["sensor.cadence_status"];
+      card.hass = { ...hass, states: { ...hass.states, "sensor.cadence_status": { ...st, attributes: { ...st.attributes, ...over } } } };
+      await settle();
+    },
+    until: async (fn, ms) => { for (const end = performance.now() + ms; !fn() && performance.now() < end;) await new Promise((r) => setTimeout(r, 250)); return fn(); },
+  };
+  try { await settle(); } catch (e) { ok("the card settled", false, String(e?.message ?? e)); }
+  const checks = [...(Q.has("throw") ? [] : EVERY_SCENE), ...(BY_SCENE[scene] || [])];
+  for (const [i, check] of checks.entries()) {
+    try { await check(t); } catch (e) { ok(`check ${i + 1} ran`, false, String(e?.message ?? e)); }
+  }
+  const fail = results.filter((r) => !r.pass).length;
+  window.checkResults = { pass: results.length - fail, fail, results };
+  document.title = `${fail || !results.length ? "FAIL" : "PASS"} ${results.length - fail}/${results.length}`;
+  say(document.title);
+}
 </script>
 </body>
 </html>

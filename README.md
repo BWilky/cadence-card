@@ -11,7 +11,9 @@ send it commands, so every Home Assistant account can use them, admin or not.
 | `custom:station-cadence-tablet` | `station-cadence-tablet.js` | The same idea for wall tablets: the Cadence panel beside condensed zone rows while Cadence drives, the zone tiles otherwise. View-only, no animation. Comes with a small toggle tile. |
 
 They need Cadence **0.5.0** or later (`sensor.cadence_status`). Newer features appear when the app
-has them: the template picker from 0.8.1, music on the timeline from 0.8.2, **away mode from 0.9.0**.
+has them: the template picker from 0.8.1, music on the timeline from 0.8.2, **away mode from 0.9.0**,
+and from **0.10.0** the phone view's timeline shows the day's activity, tomorrow's chapters and a ring
+while a chapter fades in. Older versions still work; those parts are simply left out.
 
 ## Install
 
@@ -111,11 +113,17 @@ zones:                      # required: any card, shown as the light zones
 
 It opens the cadence-card sheet for the pages it does not draw itself, so install both files.
 
+The timeline is the day's plan with what the building did inside it. Under each chapter's heading
+come its events (Cadence 0.10.0+): motion turning the lights on, holds, fades, the building going
+empty, auto and away mode turning on or off. A band beside them shows the building's state: solid
+while lit, amber stripes on hold, dashed while fading off, empty or off. A brace marks the running
+chapter, Now is a pill and a line kept in the middle (the timeline comes back to it 2 minutes after
+your last scroll), and tomorrow's chapters follow today's. While a chapter fades in, the round icon
+at the top fills as a ring. With an older Cadence the timeline shows the plan alone.
+
 On a day that [runs only when occupied](https://github.com/bwilky/cadence/blob/main/cadence/DOCS.md),
-the timeline draws a quiet margin under the running chapter: how long the building has to stay quiet
-before the lights fade off. Once nobody is seen, the "now" marker leaves the chapter and sits in the
-margin (the countdown, then the fade-off, then *lights off*); it goes back to the chapter as soon as
-someone is seen again.
+a line under the progress bar says where the building stands: in use, quiet and when the lights fade
+off, fading off, or empty.
 
 ## station-cadence-tablet
 
@@ -288,6 +296,12 @@ mock data. Serve the folder (`python3 -m http.server`) and open one with `?scene
 `unconfigured`, `idle`, `queued`, `away`, `visit-active`, `visit-quiet` or `returning`; add
 `&auto=off` for auto mode off.
 
+`test/harness-view.html` also has scenes with Cadence 0.10.0's activity, on a pinned clock:
+`activity`, `fading`, `quiet`, `old` (an older Cadence), `swap`, `midnight`, `odd`, `change` and
+`broken`; the comment at the top of the file lists them and their switches.
+
 `test/harness-tablet.html` lays the tablet card out like a wall tablet's page (`?scene=auto`,
-`hold`, `occ`, `away`, `off`, `missing`). Add `&check=1` to run its self-checks: the tab title
-says `PASS n/n` or `FAIL`.
+`hold`, `occ`, `away`, `off`, `missing`), with a day of activity in its mock.
+
+Add `&check=1` to either page to run its self-checks: the tab title says `PASS n/n` or `FAIL`, and
+the failures are listed under the card.
