@@ -58,6 +58,8 @@
  * 1.2.0 (14 Dec 2026): on a day that runs only when occupied, the tile and the Now page say where
  *   the building stands (in use, quiet and when the lights fade off, fading off, empty). A chapter
  *   that waits on a condition shows when it starts at the latest (Cadence 0.9.1+).
+ * 1.3.0 (22 Dec 2026): a hold reads "paused", not "holding": the chip, the hero ("Paused · 32 min left") and
+ *   the line on the Now page, the same words as station-cadence-view 1.13.0 and the tablet toggle.
  */
 (async () => {
   if (window.__cadenceCard) return;
@@ -73,7 +75,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.2.0";
+  const VERSION = "1.3.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -346,8 +348,8 @@
   }
 
   /* ---------- words ---------- */
-  const TITLES = { auto: "Running the building", hold: "Holding · changed by hand", off: "Auto mode is off", idle: "Nothing scheduled now" };
-  const SHORT = { auto: "Auto", hold: "Hold", off: "Off", idle: "Idle" };
+  const TITLES = { auto: "Running the building", hold: "Paused", off: "Auto mode is off", idle: "Nothing scheduled now" };
+  const SHORT = { auto: "Auto", hold: "Paused", off: "Off", idle: "Idle" };
   const STATE_ICON = { auto: "mdi:robot-outline", hold: "mdi:hand-back-left-outline", off: "mdi:robot-off-outline", idle: "mdi:robot-confused-outline" };
   const SKY = {
     sunny: ["mdi:weather-sunny", "Sunny"], cloudy: ["mdi:weather-cloudy", "Cloudy"], dark: ["mdi:weather-night", "Dark"],
@@ -438,6 +440,20 @@
   function holdText(hass, m) {
     if (m.hold?.until) return `Resumes at ${fmtT(hass, m.hold.until)}`;
     return m.next ? `Resumes when ${m.next.name} starts${m.next.at && !m.next.pending ? ` · ${fmtT(hass, m.next.at)}` : ""}` : "Resumes at the next chapter";
+  }
+  /* "Paused · 32 min left", "Paused" with nothing to count to: the same words as station-cadence-view and the tablet toggle */
+  function holdLeft(m, now = Date.now()) {
+    const h = m.hold || {}, nx = m.next;
+    const at = h.until ? Date.parse(h.until) : !h.timed && nx && !nx.pending && nx.at ? Date.parse(nx.at) : NaN;
+    return isNaN(at) ? null : at - now;
+  }
+  const holdSpan = (left) => {
+    const min = Math.floor(left / 60000), h = Math.floor(min / 60), r = min % 60;
+    return left < 60000 ? "under a minute" : min < 60 ? `${min} min` : r ? `${h} h ${r} min` : `${h} h`;
+  };
+  function holdPaused(m) {
+    const left = holdLeft(m);
+    return left == null ? "Paused" : `Paused · ${holdSpan(left)} left`;
   }
   function nextText(hass, m) {
     const n = m.next;
@@ -1064,7 +1080,7 @@
         <section class="hero" style="--sc:${STATE_COLOR[st]}">
           <div class="hero-ic"><ha-icon .icon=${STATE_ICON[st]}></ha-icon></div>
           <div class="hero-t">
-            <div class="hero-title">${TITLES[st]}</div>
+            <div class="hero-title">${st === "hold" ? holdPaused(m) : TITLES[st]}</div>
             <div class="hero-sub">${reason}</div>
             ${m.dry_run && !this._dialog ? html`<span class="chip warn hero-dry" title="Cadence logs what it would do and leaves the lights alone"><ha-icon icon="mdi:test-tube"></ha-icon>Dry run · logging only</span>` : ""}
           </div>
@@ -1293,7 +1309,7 @@
         <section class="away">
           ${link ? html`<button class="aw-head" @click=${() => this._openAway()} aria-label="Away: schedule and queue">${head}</button>` : html`<div class="aw-head">${head}</div>`}
           ${!m.auto_active ? html`<div class="muted small">Auto mode is off, so Cadence is not changing the lights. Away keeps its place until auto mode is back on.</div>`
-            : m.hold?.active ? html`<div class="muted small">Cadence is holding after a change by hand. ${holdText(this.hass, m)}.</div>` : ""}
+            : m.hold?.active ? html`<div class="muted small">Cadence is paused after a change by hand. ${holdLeft(m) == null ? holdText(this.hass, m) : holdLeft(m) <= 0 ? "Carries on any moment" : `Carries on in ${holdSpan(holdLeft(m))}`}.</div>` : ""}
           <div class="aw-btns">
             ${a.state === "visit" ? html`<button class="pill" ?disabled=${busy} @click=${() => this._awayNow()}><ha-icon icon="mdi:exit-run"></ha-icon>Away lights now</button>` : ""}
             <button class="pill" ?disabled=${busy} @click=${() => this._awayEnd(m)}>End away</button>

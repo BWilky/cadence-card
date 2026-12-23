@@ -102,7 +102,8 @@
  *   says where the building stands.
  * 1.13.0: a hold reads "paused", not "holding": the kicker says so, and one box under the chapter says what was changed
  *   (the hold's own reason, in full), since when and how long until it carries on (counted down at least once a minute),
- *   and what comes next. The hold's row in the timeline wraps instead of being cut off.
+ *   and what comes next. The hold's row in the timeline wraps instead of being cut off. The strip and tiles say
+ *   "Paused · 32 min left" (the same words as the tablet toggle), and the timeline says "paused" where it said "on hold".
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -318,7 +319,13 @@
     const at = h.until ? Date.parse(h.until) : !h.timed && nx && !nx.pending && nx.at ? Date.parse(nx.at) : NaN;
     return isNaN(at) ? null : at - now;
   }
-  const holdIn = (left) => (left <= 0 ? "any moment" : left < 60000 ? "in under a minute" : `in ${dur(Math.floor(left / 60000))}`);
+  const holdSpan = (left) => (left < 60000 ? "under a minute" : dur(Math.floor(left / 60000)));   // the words for a time left, wherever it shows
+  const holdIn = (left) => (left <= 0 ? "any moment" : `in ${holdSpan(left)}`);
+  /* the short form: "Paused · 32 min left" (the strip, the tiles; the tablet toggle says the same), "Paused" with nothing to count to */
+  function holdPaused(m, now = Date.now()) {
+    const left = holdLeft(m, now);
+    return left == null ? "Paused" : `Paused · ${holdSpan(left)} left`;
+  }
   function holdLine(hass, m) {
     const since = fmtT(hass, m.hold?.since), left = holdLeft(m), go = left == null ? "" : `carries on ${holdIn(left)}`;
     return since ? `Paused since ${since}${go ? ` · ${go}` : ""}` : go ? cap(go) : "Paused";
@@ -368,7 +375,7 @@
     return ["mdi:timer-sand", p.off_at ? `Quiet · lights fade off at ${fmtT(hass, p.off_at)}` : "In use"];
   }
   /* Today's events (Cadence 0.10.0+): type -> [icon, (hass, e) => [lead, rest]] */
-  const BAND_WORDS = { lit: ["Lights on"], hold: ["On hold"], fading: ["Fading off"], empty: ["Empty", "lights off"], off: ["Auto mode off"], away: ["Away lights on"] };
+  const BAND_WORDS = { lit: ["Lights on"], hold: ["Paused"], fading: ["Fading off"], empty: ["Empty", "lights off"], off: ["Auto mode off"], away: ["Away lights on"] };
   const RELEASED = { resume: "resumed", chapter: "new chapter", timeout: "time up", away: "away mode", template: "new template", in_use: "someone came in", empty: "building empty" };
   const AWAY_WORDS = { started: ["Away", "away lights on"], visit: ["Someone came in"], returning: ["Going back", "to the away lights"], ended: ["Away ended"] };
   const EVENT = {
@@ -376,7 +383,7 @@
     lights_on: ["mdi:motion-sensor", (h, e) => (e.by_hand ? ["By hand", "lights on", "mdi:hand-back-left-outline"] : e.cause ? ["Motion", `${e.cause}, lights on`] : ["Lights on"])],
     fading_off: ["mdi:transition", (h, e) => [e.quiet != null ? `Quiet ${e.quiet} min` : "Nobody here", "fading off"]],
     empty: ["mdi:lightbulb-off-outline", (h, e) => (e.by_hand ? ["Off by hand", "lights off"] : ["Empty", e.quiet != null ? `lights off after ${e.quiet} quiet min` : "lights off"])],
-    hold: ["mdi:hand-back-left-outline", (h, e) => { const u = fmtT(h, e.until); return [!e.reason || /by hand/i.test(e.reason) ? "Changed by hand" : cap(String(e.reason).replace(HOLD_TAIL, "").trim()) || "Changed by hand", u ? `on hold until ${u}` : "on hold"]; }],
+    hold: ["mdi:hand-back-left-outline", (h, e) => { const u = fmtT(h, e.until); return [!e.reason || /by hand/i.test(e.reason) ? "Changed by hand" : cap(String(e.reason).replace(HOLD_TAIL, "").trim()) || "Changed by hand", u ? `paused until ${u}` : "paused"]; }],
     hold_released: ["mdi:play-circle-outline", (h, e) => ["Hold released", RELEASED[e.why]]],
     variant: ["mdi:swap-horizontal", (h, e) => [e.to ? (e.from ? `${e.from} to ${e.to}` : e.to) : "Variant changed"]],
     chapter_hold_released: ["mdi:lock-open-outline", (h, e) => [`${e.name || "Chapter"} released`, { sensor_cleared: "sensor cleared", hard_end: "reached its end" }[e.why]]],
@@ -1838,7 +1845,7 @@
       else {
         const aw = awayOf(m)?.active ? m.away : null;
         cName = m.chapter ? `${m.chapter.name}${m.variant ? ` · ${m.variant.label}` : ""}` : "Cadence";
-        cSub = st === "hold" ? "Holding · changed by hand"
+        cSub = st === "hold" ? holdPaused(m)
           : aw ? awayUntil(h, aw, false)
           : st === "idle" ? "Auto · nothing scheduled"
           : m.next?.at && !m.next.pending ? `Auto · until ${fmtT(h, m.next.at)}` : `Auto · ${reasonText(h, m)}`;
@@ -1897,7 +1904,7 @@
       const cPrimary = m.chapter ? `${m.chapter.name}${m.variant ? ` · ${m.variant.label}` : ""}` : "Cadence";
       const aw = awayOf(m)?.active ? m.away : null;
       const pres = m.presence && m.presence.state !== "in_use" ? presOf(h, m) : null;   // empty or fading off says more than what is next
-      const cSub = st === "hold" ? "Holding · changed by hand" : aw ? `${awayUntil(h, aw)} · ${awayLine(h, aw)}` : pres ? pres[1]
+      const cSub = st === "hold" ? holdPaused(m) : aw ? `${awayUntil(h, aw)} · ${awayLine(h, aw)}` : pres ? pres[1]
         : st === "idle" ? "Auto · nothing scheduled now" : `Auto · ${nextShort(h, m) || reasonText(h, m)}`;
       const flip = () => this._setZones(!zopen);
       return html`

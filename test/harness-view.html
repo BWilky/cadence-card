@@ -1024,8 +1024,8 @@ const BY_SCENE = {
       t.ok("the first hold row is b-hold", !!h?.classList.contains("b-hold"), h?.className || "no hold row");
     },
     (t) => {
-      const want = ["Motion · Lobby Occupancy, lights on", "Changed by hand · on hold", "Quiet 15 min · fading off", "Empty · lights off",
-        "Motion · Lobby Occupancy, lights on", "Dark to Light", "Changed by hand · on hold until 6:30 PM"];
+      const want = ["Motion · Lobby Occupancy, lights on", "Changed by hand · paused", "Quiet 15 min · fading off", "Empty · lights off",
+        "Motion · Lobby Occupancy, lights on", "Dark to Light", "Changed by hand · paused until 6:30 PM"];
       t.ok("the events read as the design words them", JSON.stringify(evText(t)) === JSON.stringify(want), evText(t));
     },
     (t) => {
@@ -1167,7 +1167,7 @@ const BY_SCENE = {
       await t.withAttrs({ events: [...t.attrs.events, a, b] });
       const ra = rowAt(t, a.t, ".k-ev"), rb = rowAt(t, b.t, ".k-ev"), got = [txt(ra?.querySelector(".blk")), ra?.querySelector(".node ha-icon")?.icon, txt(rb?.querySelector(".blk"))];
       await t.push();
-      t.ok("lights on by hand has the hand icon; a hold whose end does not read says on hold alone", same(got, ["By hand · lights on", "mdi:hand-back-left-outline", "Changed by hand · on hold"]), got);
+      t.ok("lights on by hand has the hand icon; a hold whose end does not read says paused alone", same(got, ["By hand · lights on", "mdi:hand-back-left-outline", "Changed by hand · paused"]), got);
     },
     async (t) => {
       const a = t.attrs, got = [];
@@ -1444,7 +1444,13 @@ const holdCase = async (t, name, over, want) => {
   t.ok(`hold box: ${name}`, same([b.what, b.line, b.then], want), b);
 };
 const at = (t, min) => wall(t.attrs.date, `${String(17 + Math.floor((43 + min) / 60)).padStart(2, "0")}:${String((43 + min) % 60).padStart(2, "0")}`);
+// the strip's (or tile's) Cadence face: "Paused · 32 min left"
+const stripSub = (t) => txt(t.$(".face.cad .s-sub, .face.cad .t-sub"));
 const holdScene = [
+  (t) => {
+    const want = t.scene === "hold-open" ? "Paused · 47 min left" : "Paused · 32 min left";
+    t.ok(`the strip or tile Cadence face reads "${want}", not Holding`, stripSub(t) === want && !/holding|on hold/i.test(txt(t.$(".face.cad"))), stripSub(t));
+  },
   (t) => {
     const b = holdBox(t), w = HOLD_WANT[t.scene];
     t.ok("the kicker says Auto mode · paused, in the hold's amber, and the hero no longer says holding or changed by hand",
@@ -1517,6 +1523,19 @@ BY_SCENE["hold-reason"] = [...holdScene,
     const { since, timed, ...old } = a.hold;
     await t.withAttrs({ hold: old });
     t.ok("an old hold object (no since, no timed keys at all) draws the box and Resume", !!t.$(".h-hold .hb-what") && !!t.$(".h-top .h-resume") && /paused/i.test(holdBox(t).kick), holdBox(t));
+    await t.push();
+  },
+  async (t) => {
+    const a = t.attrs, n = a.next, sub = [];
+    const cases = [["until in 65 min", { hold: { until: at(t, 65) } }, "Paused · 1 h 5 min left"], ["until in 2 h", { hold: { until: at(t, 120) } }, "Paused · 2 h left"],
+      ["until in 30 s", { hold: { until: wall(a.date, "17:43:30") } }, "Paused · under a minute left"], ["until already past", { hold: { until: at(t, -5) } }, "Paused · under a minute left"],
+      ["no end: counted to the next chapter", { hold: { until: null } }, "Paused · 47 min left"],
+      ["no end, the next chapter waits", { hold: { until: null }, next: { ...n, pending: true } }, "Paused"], ["timed, no end", { hold: { until: null, timed: true } }, "Paused"],
+      ["no end, no next chapter", { hold: { until: null }, next: null }, "Paused"]];
+    for (const [name, over, want] of cases) {
+      await t.withAttrs({ ...over, hold: { ...a.hold, ...over.hold } });
+      t.ok(`strip: ${name}: ${want}`, stripSub(t) === want, stripSub(t));
+    }
     await t.push();
   },
   async (t) => {
