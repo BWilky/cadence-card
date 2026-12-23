@@ -7,7 +7,8 @@
  *     Cadence panel fills the space: current chapter + variant (the round
  *     icon a ring that fills while a fade runs), how far it has run, why auto
  *     is on, a "Turn off auto" button (asks first; during a hold a pill of
- *     Resume and power, and one amber line saying why), and today as a
+ *     Resume and power, and an amber box saying what was changed, since when,
+ *     until when and what comes next), and today as a
  *     vertical timeline that scrolls: the chapters with the day's activity
  *     under each (Cadence 0.10.0+), sunrise / sunset, a band for the
  *     building's state, a brace round the running chapter, Now as a pill and
@@ -310,14 +311,22 @@
     }
     return whyText(hass, r);
   }
-  /* The hold box (Cadence 0.10.0+ sends hold.since and hold.timed; an older one leaves them out, and a missing timed reads as false) */
-  const HOLD_TAIL = /\s*[:;,.\u2014\u2013-]+\s*holding until\b.*$/i;   // ": holding until 13:15": the box's own line says when
+  /* The hold box (newer versions of Cadence send hold.since and hold.timed; an older one leaves them out, and a missing timed reads as false) */
+  // ": holding until 13:15", " — holding until …", a bare "holding until 13:15" or one on a line of its own: the box's own line says when
+  const HOLD_TAIL = /(?:^|\s*[:;,.\u2014\u2013-]+|\s*\n)\s*holding until\b[\s\S]*$/i;
   const holdWhat = (hold) => cap((typeof hold?.reason === "string" ? hold.reason.replace(HOLD_TAIL, "").trim() : "") || "The lights were changed by hand");
-  /* ms until the hold lets go (its end, or the next chapter's time when it holds until then), null with nothing to count to */
-  function holdLeft(m, now = Date.now()) {
+  /* When the hold lets go, in ms (null with nothing to count to): its end; the next chapter's time when it holds until then;
+     and for a timed hold with a next chapter (not waiting) at or before its end, that chapter's time. Kept identical in
+     station-cadence-tablet.js and cadence-card.js. */
+  function holdEnd(m) {
     const h = m.hold || {}, nx = m.next;
-    const at = h.until ? Date.parse(h.until) : !h.timed && nx && !nx.pending && nx.at ? Date.parse(nx.at) : NaN;
-    return isNaN(at) ? null : at - now;
+    const until = h.until ? Date.parse(h.until) : NaN, nxAt = nx && !nx.pending && nx.at ? Date.parse(nx.at) : NaN;
+    if (!isNaN(until)) return h.timed && !isNaN(nxAt) && nxAt <= until ? nxAt : until;
+    return !h.timed && !isNaN(nxAt) ? nxAt : null;
+  }
+  function holdLeft(m, now = Date.now()) {
+    const at = holdEnd(m);
+    return at == null ? null : at - now;
   }
   const holdSpan = (left) => (left < 60000 ? "under a minute" : dur(Math.floor(left / 60000)));   // the words for a time left, wherever it shows
   const holdIn = (left) => (left <= 0 ? "any moment" : `in ${holdSpan(left)}`);
@@ -331,11 +340,17 @@
     return since ? `Paused since ${since}${go ? ` · ${go}` : ""}` : go ? cap(go) : "Paused";
   }
   function holdThen(hass, m) {
-    const nx = m.next;
-    if (m.hold?.timed) return m.chapter?.name ? `Then fades back to ${m.chapter.name}` : "";
-    if (!nx) return "";
-    const at = fmtT(hass, nx.at);
-    return nx.pending ? `Then ${nx.name} starts when it is ready${at ? `, ${at} at the earliest` : ""}` : `Then ${nx.name} starts${at ? ` at ${at}` : ""}`;
+    const h = m.hold || {}, nx = m.next;
+    if (nx && !nx.name) return "";
+    const until = h.until ? Date.parse(h.until) : NaN, nxAt = nx?.at ? Date.parse(nx.at) : NaN;
+    const starts = () => {
+      const at = fmtT(hass, nx.at);
+      return nx.pending ? `Then ${nx.name} starts when it is ready${at ? `, ${at} at the earliest` : ""}` : `Then ${nx.name} starts${at ? ` at ${at}` : ""}`;
+    };
+    if (h.timed) return nx && !nx.pending && !isNaN(nxAt) && !isNaN(until) && nxAt <= until ? starts() : m.chapter?.name ? `Then fades back to ${m.chapter.name}` : "";
+    // not timed: it ends at the next chapter or at this chapter's own end, whichever comes first
+    if (!isNaN(until) && (!nx || (!isNaN(nxAt) && until < nxAt - 60000))) return m.chapter?.name ? `Then ${m.chapter.name} ends at ${fmtT(hass, h.until)}` : "";
+    return nx ? starts() : "";
   }
   const nextShort = (hass, m) => (m.next ? `next ${m.next.name}${m.next.at && !m.next.pending ? ` ${fmtT(hass, m.next.at)}` : ""}` : "");
 

@@ -45,13 +45,15 @@
            change         6:29:30 PM here: Evening's chapter event (6:30:04, Cadence's clock) is in, the planned start not yet reached
                           (&late=1: 6:30:40 PM here, and Evening's chapter event not in yet;
                            &missing=1: 6:35 PM here, Evening runs and its chapter event never comes)
-         The hold box (Cadence 0.10.0+ `hold.since`, `hold.timed`): 5:43 PM, Evening at 6:30 PM, Daytime running, a hold since 5:10 PM.
-           hold-reason    a hold with a reason and an end in 32 minutes (6:15 PM)
+         The hold box (newer Cadence: `hold.since`, `hold.timed`): 5:58 PM, Evening at 6:30 PM, Daytime running, a hold since 5:10 PM.
+         As Cadence ends a hold that is not timed: at the next chapter or at the running chapter's own end, whichever is first.
+           hold-reason    a hold with a reason, ending when Evening starts (6:30 PM, in 32 minutes)
            hold-long      ... six lights in the reason (it wraps, in the box and in the timeline), an em dash before "holding until"
-           hold-timed     ... a timed hold: it fades back to the chapter
+           hold-timed     ... a timed hold, ending at 6:20 PM: it fades back to the chapter
            hold-none      ... Cadence gives no reason
-           hold-pending   ... the next chapter waits on a condition (6:30 PM at the earliest)
+           hold-pending   ... the next chapter waits on a condition (6:30 PM at the earliest), a reason with no "holding until" clause
            hold-open      ... no end: it holds until the next chapter
+           hold-ends      ... ends at 6:15 PM, before the next chapter: "Then Daytime ends at 6:15 PM"
   &auto=off     auto mode turned off for today (strip layout, or the tile row with &tiles)
   &tiles=3      the tile row (config `actions`) with that many action tiles, 1 to 3, instead of the strip / switch card.
   &dark         dark theme
@@ -195,18 +197,19 @@ const Q = new URLSearchParams(location.search);
 const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active", "visit-quiet", "visit-down", "returning",
   "occ-here", "occ-quiet", "occ-fading", "occ-empty", "occ-down", "wait", "wait-early", "wait-open", "wait-tomorrow",
   "activity", "fading", "quiet", "old", "swap", "midnight", "odd", "change", "broken",
-  "hold-reason", "hold-long", "hold-timed", "hold-none", "hold-pending", "hold-open"];
+  "hold-reason", "hold-long", "hold-timed", "hold-none", "hold-pending", "hold-open", "hold-ends"];
 /* the hold scenes: [the reason as Cadence sends it, when it ends ("HH:MM" or null), timed] */
 const HOLDS = {
-  "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control: holding until 18:15", "18:15", false],
-  "hold-long": ["Lamp A, Lamp B, Lamp C, Lamp D, Lamp E and Lamp F changed at a wall control \u2014 holding until 18:15", "18:15", false],
-  "hold-timed": ["Lamp A and Lamp B changed at a wall control: holding until 18:15", "18:15", true],
-  "hold-none": ["", "18:15", false],
-  "hold-pending": ["Lamp A changed at a wall control: holding until 18:15", "18:15", false],
+  "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control: holding until 18:30", "18:30", false],
+  "hold-long": ["Lamp A, Lamp B, Lamp C, Lamp D, Lamp E and Lamp F changed at a wall control \u2014 holding until 18:30", "18:30", false],
+  "hold-timed": ["Lamp A and Lamp B changed at a wall control: holding until 18:20", "18:20", true],
+  "hold-none": ["", "18:30", false],
+  "hold-pending": ["Lamp A switched off at a wall control", "18:30", false],   // as a real Cadence sends it: the end is the waiting chapter's earliest time, and no clause in the reason
   "hold-open": ["Lamp A changed at a wall control: holding until the next chapter", null, false],
+  "hold-ends": ["Lamp A and Lamp B changed at a wall control: holding until 18:15", "18:15", false],
 };
 // the activity scenes and the wall-clock time each one starts at, today
-const PINNED = { ...Object.fromEntries(Object.keys(HOLDS).map((k) => [k, "17:43"])), activity: "17:00", broken: "17:00", fading: "18:38", quiet: "17:00", old: "17:00", swap: "17:00", midnight: Q.has("early") ? "23:59:40" : "00:20", odd: "17:00",
+const PINNED = { ...Object.fromEntries(Object.keys(HOLDS).map((k) => [k, "17:58"])), activity: "17:00", broken: "17:00", fading: "18:38", quiet: "17:00", old: "17:00", swap: "17:00", midnight: Q.has("early") ? "23:59:40" : "00:20", odd: "17:00",
   change: Q.has("late") ? "18:30:40" : Q.has("missing") ? "18:35" : "18:29:30" };
 // and every scene whose clock is pinned (wait-tomorrow keeps the mock's own day)
 const CLOCK = { ...PINNED, "wait-tomorrow": "20:00" };
@@ -1427,14 +1430,15 @@ const BY_SCENE = {
     },
   ],
 };
-/* ---------- the hold scenes: the exact words, on a clock that stands still at 5:43 PM ---------- */
+/* ---------- the hold scenes: the exact words, on a clock that stands still at 5:58 PM ---------- */
 const HOLD_WANT = {
   "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
   "hold-long": ["Lamp A, Lamp B, Lamp C, Lamp D, Lamp E and Lamp F changed at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
-  "hold-timed": ["Lamp A and Lamp B changed at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then fades back to Daytime"],
+  "hold-timed": ["Lamp A and Lamp B changed at a wall control", "Paused since 5:10 PM · carries on in 22 min", "Then fades back to Daytime"],
   "hold-none": ["The lights were changed by hand", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
-  "hold-pending": ["Lamp A changed at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts when it is ready, 6:30 PM at the earliest"],
-  "hold-open": ["Lamp A changed at a wall control", "Paused since 5:10 PM · carries on in 47 min", "Then Evening starts at 6:30 PM"],
+  "hold-pending": ["Lamp A switched off at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts when it is ready, 6:30 PM at the earliest"],
+  "hold-open": ["Lamp A changed at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
+  "hold-ends": ["Lamp A and Lamp B changed at a wall control", "Paused since 5:10 PM · carries on in 17 min", "Then Daytime ends at 6:15 PM"],
 };
 // one case: the hold (and next) the card is shown, and the box it must draw: [what, line, then]
 const holdCase = async (t, name, over, want) => {
@@ -1443,12 +1447,12 @@ const holdCase = async (t, name, over, want) => {
   const b = holdBox(t);
   t.ok(`hold box: ${name}`, same([b.what, b.line, b.then], want), b);
 };
-const at = (t, min) => wall(t.attrs.date, `${String(17 + Math.floor((43 + min) / 60)).padStart(2, "0")}:${String((43 + min) % 60).padStart(2, "0")}`);
+const at = (t, min) => wall(t.attrs.date, `${String(Math.floor((1078 + min) / 60)).padStart(2, "0")}:${String((1078 + min) % 60).padStart(2, "0")}`);   // minutes from 5:58 PM
 // the strip's (or tile's) Cadence face: "Paused · 32 min left"
 const stripSub = (t) => txt(t.$(".face.cad .s-sub, .face.cad .t-sub"));
 const holdScene = [
   (t) => {
-    const want = t.scene === "hold-open" ? "Paused · 47 min left" : "Paused · 32 min left";
+    const want = { "hold-timed": "Paused · 22 min left", "hold-ends": "Paused · 17 min left" }[t.scene] || "Paused · 32 min left";
     t.ok(`the strip or tile Cadence face reads "${want}", not Holding`, stripSub(t) === want && !/holding|on hold/i.test(txt(t.$(".face.cad"))), stripSub(t));
   },
   (t) => {
@@ -1493,49 +1497,71 @@ const holdScene = [
 ];
 Object.assign(BY_SCENE, Object.fromEntries(Object.keys(HOLDS).map((k) => [k, holdScene])));
 BY_SCENE["hold-reason"] = [...holdScene,
-  // the rulings, from the fixed clock (5:43 PM; the hold since 5:10 PM; Evening next, at 6:30 PM)
+  // the rulings, from the fixed clock (5:58 PM; the hold since 5:10 PM; Daytime running, Evening next at 6:30 PM)
   async (t) => {
-    const a = t.attrs, n = a.next, ho = { until: at(t, 32) };
-    await holdCase(t, "60 minutes or more reads 1 h 5 min", { hold: { until: at(t, 65) } }, ["Lamp A, Lamp B and Lamp C changed at a wall control", "Paused since 5:10 PM · carries on in 1 h 5 min", "Then Evening starts at 6:30 PM"]);
-    await holdCase(t, "whole hours read 2 h", { hold: { until: at(t, 120) } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM · carries on in 2 h", HOLD_WANT[t.scene][2]]);
-    await holdCase(t, "exactly 60 minutes reads 1 h", { hold: { until: at(t, 60) } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM · carries on in 1 h", HOLD_WANT[t.scene][2]]);
-    await holdCase(t, "59 minutes", { hold: { until: at(t, 59) } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM · carries on in 59 min", HOLD_WANT[t.scene][2]]);
-    await holdCase(t, "under a minute", { hold: { until: wall(a.date, "17:43:30") } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM · carries on in under a minute", HOLD_WANT[t.scene][2]]);
-    await holdCase(t, "an end already past", { hold: { until: at(t, -5) } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM · carries on any moment", HOLD_WANT[t.scene][2]]);
-    await holdCase(t, "no end, a next chapter with a time: counted to it", { hold: { until: null } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM · carries on in 47 min", HOLD_WANT[t.scene][2]]);
-    await holdCase(t, "no end, the next chapter waits: nothing to count to", { hold: { until: null }, next: { ...n, pending: true } },
-      [HOLD_WANT[t.scene][0], "Paused since 5:10 PM", "Then Evening starts when it is ready, 6:30 PM at the earliest"]);
-    await holdCase(t, "no end, no next chapter: no Then line", { hold: { until: null }, next: null }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM", ""]);
-    await holdCase(t, "timed, no end: nothing to count to, fades back", { hold: { until: null, timed: true } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM", "Then fades back to Daytime"]);
-    await holdCase(t, "no since: the line starts with a capital", { hold: { since: null } }, [HOLD_WANT[t.scene][0], "Carries on in 32 min", HOLD_WANT[t.scene][2]]);
-    await holdCase(t, "no since and nothing to count to", { hold: { since: null, until: null }, next: { ...n, pending: true } }, [HOLD_WANT[t.scene][0], "Paused", "Then Evening starts when it is ready, 6:30 PM at the earliest"]);
-    await holdCase(t, "no since, an end past", { hold: { since: null, until: at(t, -1) } }, [HOLD_WANT[t.scene][0], "Carries on any moment", HOLD_WANT[t.scene][2]]);
+    const a = t.attrs, n = a.next, W = HOLD_WANT[t.scene];
+    const L = (line, then = W[2]) => [W[0], line, then];
+    await holdCase(t, "60 minutes or more reads 1 h 5 min", { hold: { until: at(t, 65) } }, L("Paused since 5:10 PM · carries on in 1 h 5 min"));
+    await holdCase(t, "whole hours read 2 h", { hold: { until: at(t, 120) } }, L("Paused since 5:10 PM · carries on in 2 h"));
+    await holdCase(t, "exactly 60 minutes reads 1 h", { hold: { until: at(t, 60) } }, L("Paused since 5:10 PM · carries on in 1 h"));
+    await holdCase(t, "59 minutes", { hold: { until: at(t, 59) } }, L("Paused since 5:10 PM · carries on in 59 min"));
+    await holdCase(t, "59 min 59 s reads 59 min", { hold: { until: wall(a.date, "18:57:59") } }, L("Paused since 5:10 PM · carries on in 59 min"));
+    await holdCase(t, "30 seconds: under a minute (and the chapter's own end comes first)", { hold: { until: wall(a.date, "17:58:30") } }, L("Paused since 5:10 PM · carries on in under a minute", "Then Daytime ends at 5:58 PM"));
+    await holdCase(t, "59 seconds still reads under a minute", { hold: { until: wall(a.date, "17:58:59") } }, L("Paused since 5:10 PM · carries on in under a minute", "Then Daytime ends at 5:58 PM"));
+    await holdCase(t, "exactly 0 ms left: any moment", { hold: { until: at(t, 0) } }, L("Paused since 5:10 PM · carries on any moment", "Then Daytime ends at 5:58 PM"));
+    await holdCase(t, "an end already past", { hold: { until: at(t, -5) } }, L("Paused since 5:10 PM · carries on any moment", "Then Daytime ends at 5:53 PM"));
+    await holdCase(t, "no end, a next chapter with a time: counted to it", { hold: { until: null } }, L("Paused since 5:10 PM · carries on in 32 min"));
+    await holdCase(t, "no end, the next chapter's time already past: any moment", { hold: { until: null }, next: { ...n, at: at(t, -5) } }, L("Paused since 5:10 PM · carries on any moment", "Then Evening starts at 5:53 PM"));
+    await holdCase(t, "no end, the next chapter waits: nothing to count to", { hold: { until: null }, next: { ...n, pending: true } }, L("Paused since 5:10 PM", "Then Evening starts when it is ready, 6:30 PM at the earliest"));
+    await holdCase(t, "no end, no next chapter: no Then line", { hold: { until: null }, next: null }, L("Paused since 5:10 PM", ""));
+    await holdCase(t, "timed, no end: nothing to count to, fades back", { hold: { until: null, timed: true } }, L("Paused since 5:10 PM", "Then fades back to Daytime"));
+    await holdCase(t, "no since: the line starts with a capital", { hold: { since: null } }, L("Carries on in 32 min"));
+    await holdCase(t, "no since and nothing to count to", { hold: { since: null, until: null }, next: { ...n, pending: true } }, L("Paused", "Then Evening starts when it is ready, 6:30 PM at the earliest"));
+    await holdCase(t, "no since, an end past", { hold: { since: null, until: at(t, -1) } }, L("Carries on any moment", "Then Daytime ends at 5:57 PM"));
+    await t.push();
+  },
+  // the "Then" line: a hold that is not timed ends at the next chapter or at the running chapter's own end, whichever is first
+  async (t) => {
+    const a = t.attrs, n = a.next, W = HOLD_WANT[t.scene];
+    const L = (line, then) => [W[0], line, then];
+    await holdCase(t, "ends at the chapter's own end, more than a minute before the next chapter", { hold: { until: wall(a.date, "18:15") } }, L("Paused since 5:10 PM · carries on in 17 min", "Then Daytime ends at 6:15 PM"));
+    await holdCase(t, "1 min 1 s before the next chapter: the chapter's end", { hold: { until: wall(a.date, "18:28:59") } }, L("Paused since 5:10 PM · carries on in 30 min", "Then Daytime ends at 6:28 PM"));
+    await holdCase(t, "exactly a minute before the next chapter: it starts", { hold: { until: wall(a.date, "18:29") } }, L("Paused since 5:10 PM · carries on in 31 min", "Then Evening starts at 6:30 PM"));
+    await holdCase(t, "within a minute of the next chapter: it starts", { hold: { until: wall(a.date, "18:29:30") } }, L("Paused since 5:10 PM · carries on in 31 min", "Then Evening starts at 6:30 PM"));
+    await holdCase(t, "after the next chapter's time: it starts", { hold: { until: wall(a.date, "18:45") } }, L("Paused since 5:10 PM · carries on in 47 min", "Then Evening starts at 6:30 PM"));
+    await holdCase(t, "no next chapter, an end: the chapter's end", { hold: { until: wall(a.date, "18:15") }, next: null }, L("Paused since 5:10 PM · carries on in 17 min", "Then Daytime ends at 6:15 PM"));
+    await holdCase(t, "the next chapter waits, the end well before its earliest time", { hold: { until: wall(a.date, "18:15") }, next: { ...n, pending: true } }, L("Paused since 5:10 PM · carries on in 17 min", "Then Daytime ends at 6:15 PM"));
+    await holdCase(t, "the next chapter waits, the end at its earliest time", { hold: { until: wall(a.date, "18:30") }, next: { ...n, pending: true } }, L("Paused since 5:10 PM · carries on in 32 min", "Then Evening starts when it is ready, 6:30 PM at the earliest"));
+    await holdCase(t, "a next chapter with no name: no Then line, never undefined", { next: { ...n, name: undefined } }, L("Paused since 5:10 PM · carries on in 32 min", ""));
+    await holdCase(t, "a next chapter with no name, and an early end: no Then line either", { hold: { until: wall(a.date, "18:15") }, next: { ...n, name: "" } }, L("Paused since 5:10 PM · carries on in 17 min", ""));
+    // a timed hold
+    await holdCase(t, "timed, ending before the next chapter: it fades back", { hold: { timed: true, until: wall(a.date, "18:20") } }, L("Paused since 5:10 PM · carries on in 22 min", "Then fades back to Daytime"));
+    await holdCase(t, "timed, cut short: the next chapter at or before its end: counted to the chapter, it starts", { hold: { timed: true, until: wall(a.date, "19:30") } }, L("Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"));
+    await holdCase(t, "timed, ending exactly when the next chapter starts: it starts", { hold: { timed: true, until: wall(a.date, "18:30") } }, L("Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"));
+    await holdCase(t, "timed, the next chapter waits: counted to its end, fades back", { hold: { timed: true, until: wall(a.date, "19:30") }, next: { ...n, pending: true } }, L("Paused since 5:10 PM · carries on in 1 h 32 min", "Then fades back to Daytime"));
+    await holdCase(t, "timed, no next chapter: counted to its end, fades back", { hold: { timed: true, until: wall(a.date, "19:30") }, next: null }, L("Paused since 5:10 PM · carries on in 1 h 32 min", "Then fades back to Daytime"));
     await t.push();
   },
   async (t) => {
-    const a = t.attrs, W = "Lamp A, Lamp B and Lamp C changed at a wall control";
-    await holdCase(t, "the reason's clause cut at an em dash", { hold: { reason: `${W} — holding until 6:15 PM` } }, [W, HOLD_WANT[t.scene][1], HOLD_WANT[t.scene][2]]);
-    await holdCase(t, "the reason's clause cut at a colon, any case", { hold: { reason: `${W}: Holding until 13:15` } }, [W, HOLD_WANT[t.scene][1], HOLD_WANT[t.scene][2]]);
-    await holdCase(t, "a reason with no clause is shown whole", { hold: { reason: W } }, [W, HOLD_WANT[t.scene][1], HOLD_WANT[t.scene][2]]);
-    await holdCase(t, "no reason (null)", { hold: { reason: null } }, ["The lights were changed by hand", HOLD_WANT[t.scene][1], HOLD_WANT[t.scene][2]]);
-    await holdCase(t, "only the clause is left: the default words", { hold: { reason: ": holding until 13:15" } }, ["The lights were changed by hand", HOLD_WANT[t.scene][1], HOLD_WANT[t.scene][2]]);
-    await holdCase(t, "a Cadence too old to send since or timed: a sensible box", { hold: { since: undefined, timed: undefined, reason: undefined } }, ["The lights were changed by hand", "Carries on in 32 min", HOLD_WANT[t.scene][2]]);
+    const a = t.attrs, W = "Lamp A, Lamp B and Lamp C changed at a wall control", H = HOLD_WANT[t.scene];
+    const L = (what) => [what, H[1], H[2]];
+    await holdCase(t, "the reason's clause cut at an em dash", { hold: { reason: `${W} — holding until 6:15 PM` } }, L(W));
+    await holdCase(t, "the reason's clause cut at a colon, any case", { hold: { reason: `${W}: Holding until 13:15` } }, L(W));
+    await holdCase(t, "a reason with no clause is shown whole", { hold: { reason: W } }, L(W));
+    await holdCase(t, "a bare clause is cut too: the default words", { hold: { reason: "holding until 13:15" } }, L("The lights were changed by hand"));
+    await holdCase(t, "a clause on a line of its own, with no separator, is cut", { hold: { reason: `${W}\nholding until 13:15` } }, L(W));
+    await holdCase(t, "a newline, then a dash, then the clause, is cut", { hold: { reason: `${W}\n— holding until 13:15` } }, L(W));
+    await holdCase(t, "a clause with a second line after it is cut whole", { hold: { reason: `${W}: holding until 13:15\nand more` } }, L(W));
+    await holdCase(t, "no reason (null)", { hold: { reason: null } }, L("The lights were changed by hand"));
+    await holdCase(t, "only the separator and the clause is left: the default words", { hold: { reason: ": holding until 13:15" } }, L("The lights were changed by hand"));
+    await holdCase(t, "a Cadence too old to send since or timed: a sensible box", { hold: { since: undefined, timed: undefined, reason: undefined } }, ["The lights were changed by hand", "Carries on in 32 min", H[2]]);
     const { since, timed, ...old } = a.hold;
     await t.withAttrs({ hold: old });
     t.ok("an old hold object (no since, no timed keys at all) draws the box and Resume", !!t.$(".h-hold .hb-what") && !!t.$(".h-top .h-resume") && /paused/i.test(holdBox(t).kick), holdBox(t));
-    await t.push();
-  },
-  async (t) => {
-    const a = t.attrs, n = a.next, sub = [];
-    const cases = [["until in 65 min", { hold: { until: at(t, 65) } }, "Paused · 1 h 5 min left"], ["until in 2 h", { hold: { until: at(t, 120) } }, "Paused · 2 h left"],
-      ["until in 30 s", { hold: { until: wall(a.date, "17:43:30") } }, "Paused · under a minute left"], ["until already past", { hold: { until: at(t, -5) } }, "Paused · under a minute left"],
-      ["no end: counted to the next chapter", { hold: { until: null } }, "Paused · 47 min left"],
-      ["no end, the next chapter waits", { hold: { until: null }, next: { ...n, pending: true } }, "Paused"], ["timed, no end", { hold: { until: null, timed: true } }, "Paused"],
-      ["no end, no next chapter", { hold: { until: null }, next: null }, "Paused"]];
-    for (const [name, over, want] of cases) {
-      await t.withAttrs({ ...over, hold: { ...a.hold, ...over.hold } });
-      t.ok(`strip: ${name}: ${want}`, stripSub(t) === want, stripSub(t));
-    }
+    // the event row of the timeline cuts the clause the same way
+    const d = a.date, e = { t: wall(d, "17:20:00"), type: "hold", band: "hold", reason: "holding until 13:15", until: wall(d, "18:30") };
+    await t.withAttrs({ events: [...a.events, e] });
+    t.ok("the timeline row for a bare clause reads Changed by hand · paused until …", txt(rowAt(t, e.t, ".k-ev")?.querySelector(".blk")) === "Changed by hand · paused until 6:30 PM", txt(rowAt(t, e.t, ".k-ev")?.querySelector(".blk")));
     await t.push();
   },
   async (t) => {
@@ -1548,11 +1574,32 @@ BY_SCENE["hold-reason"] = [...holdScene,
     t.advance(-60000);
     await t.push();
   },
+  // the strip's and tile's short form, the same maths
+  async (t) => {
+    const a = t.attrs, n = a.next, sub = [];
+    const cases = [["until in 65 min", { hold: { until: at(t, 65) } }, "Paused · 1 h 5 min left"], ["until in 2 h", { hold: { until: at(t, 120) } }, "Paused · 2 h left"],
+      ["59 min 59 s", { hold: { until: wall(a.date, "18:57:59") } }, "Paused · 59 min left"],
+      ["until in 30 s", { hold: { until: wall(a.date, "17:58:30") } }, "Paused · under a minute left"], ["until already past", { hold: { until: at(t, -5) } }, "Paused · under a minute left"],
+      ["exactly 0 ms left", { hold: { until: at(t, 0) } }, "Paused · under a minute left"],
+      ["no end: counted to the next chapter", { hold: { until: null } }, "Paused · 32 min left"],
+      ["no end, the next chapter's time already past", { hold: { until: null }, next: { ...n, at: at(t, -5) } }, "Paused · under a minute left"],
+      ["no end, the next chapter waits", { hold: { until: null }, next: { ...n, pending: true } }, "Paused"], ["timed, no end", { hold: { until: null, timed: true } }, "Paused"],
+      ["timed, cut short by the next chapter", { hold: { timed: true, until: wall(a.date, "19:30") } }, "Paused · 32 min left"],
+      ["timed, the next chapter waits", { hold: { timed: true, until: wall(a.date, "19:30") }, next: { ...n, pending: true } }, "Paused · 1 h 32 min left"],
+      ["no end, no next chapter", { hold: { until: null }, next: null }, "Paused"]];
+    for (const [name, over, want] of cases) {
+      await t.withAttrs({ ...over, hold: { ...a.hold, ...over.hold } });
+      t.ok(`strip: ${name}: ${want}`, stripSub(t) === want, stripSub(t));
+    }
+    await t.push();
+  },
   async (t) => {
     await t.withAttrs({ hold: { active: false, since: null, until: null, reason: null, timed: false } });
     t.ok("no hold: no box, no Resume, the kicker as before, Turn off auto", !t.$(".h-hold") && !t.$(".h-resume") && txt(t.$(".h-kicker")) === "Auto mode" && txt(t.$(".h-top .offbtn")) === "Turn off auto", [txt(t.$(".h-kicker")), !!t.$(".h-hold")]);
     await t.withAttrs({ auto_active: false });
-    t.ok("auto mode off: no hold box, nothing paused (drawn as before)", !t.$(".h-hold") && !/paused/i.test(txt(t.$(".panel") || t.panel)), txt(t.$(".h-kicker")));
+    // with auto mode off the card draws no Cadence panel (the strip stands in): there must be a card, and no hold anywhere in it
+    const drawn = t.$(".strip-slot, .tiles, .switch");
+    t.ok("auto mode off: the card is drawn without its panel, no hold box, nothing paused", !!drawn && !t.$(".panel") && !t.$(".h-hold") && !/paused/i.test(txt(t.panel)), [!!drawn, !!t.$(".panel"), txt(drawn)]);
     await t.push();
   },
 ];

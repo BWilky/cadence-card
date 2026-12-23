@@ -108,9 +108,11 @@
   }
   /* what the toggle needs of a hold: when it lets go (its end, or the next chapter's time when it holds until then), as a time or null */
   function holdOf(a) {
+    // the same maths as station-cadence-view.js (holdEnd) and cadence-card.js: keep the three identical
     const h = a.hold || {}, nx = a.next;
-    const at = h.until ? Date.parse(h.until) : !h.timed && nx && !nx.pending && nx.at ? Date.parse(nx.at) : NaN;
-    return { at: isNaN(at) ? null : at };
+    const until = h.until ? Date.parse(h.until) : NaN, nxAt = nx && !nx.pending && nx.at ? Date.parse(nx.at) : NaN;
+    const at = !isNaN(until) ? (h.timed && !isNaN(nxAt) && nxAt <= until ? nxAt : until) : !h.timed && !isNaN(nxAt) ? nxAt : null;
+    return { at };
   }
   /* "Paused · 32 min left", "Paused · 1 h 5 min left", "Paused · under a minute left", "Paused" with nothing to count to */
   function pausedText(c, now = Date.now()) {

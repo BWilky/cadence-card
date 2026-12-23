@@ -20,6 +20,9 @@
     &script=      new (default) | old (script without the away fields) | none (no script: cadence_command event)
     &theme=       dark (default) | light
     &open=0       mount the tile only
+    &check=1      run the self-checks for what a hold says (chip, tile, hero, Settings line): the tab title says PASS n/n or FAIL, and
+                  the list is under the card. The clock stands still at 5:58 PM today. Run it with &hold=1 on scene idle (chip, tile, hero)
+                  and on scene away (the line under Away, the Away tile).
 
   Width decides the layout, as in Home Assistant: 768 px and wider is the dialog, narrower the sheet.
   The mock answers 300 ms after a command by updating last_command and the away object.
@@ -83,6 +86,16 @@ customElements.define("ha-icon", class extends HTMLElement {
 
 /* ---------- parameters ---------- */
 const q = new URLSearchParams(location.search);
+const CHECK = q.has("check");
+if (CHECK) { // the clock stands still at 5:58 PM today (this zone), before anything reads it
+  const Real = Date, zone = q.get("tz") || "America/Vancouver";
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", timeZoneName: "longOffset" }).formatToParts(new Real()).map((x) => [x.type, x.value]));
+  const at = Real.parse(`${p.year}-${p.month}-${p.day}T17:58:00${p.timeZoneName.replace("GMT", "") || "+00:00"}`);
+  globalThis.Date = class PinnedDate extends Real {
+    constructor(...a) { if (a.length) super(...a); else super(at); }
+    static now() { return at; }
+  };
+}
 const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active", "visit-quiet", "visit-down", "returning", "waiting"];
 const scene = SCENES.includes(q.get("scene")) ? q.get("scene") : "idle";
 const autoOff = q.get("auto") === "off" || scene === "waiting";
@@ -353,6 +366,79 @@ card.hass = ha.hass;
 ha.appendChild(card);
 setInterval(push, 20000); // the status moves on, as Cadence's ticks would make it
 if (q.get("open") !== "0") window.openCadenceSheet({ tab: q.get("tab") || "now" });
+if (CHECK) {
+  const results = [];
+  const out = document.createElement("pre");
+  out.style.cssText = "margin:12px 16px;padding:10px;border-radius:8px;background:#1c1c1c;color:#e1e1e1;font:11.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap";
+  document.body.appendChild(out);
+  const ok = (name, pass, got) => {
+    results.push({ name, pass: !!pass });
+    const l = document.createElement("div");
+    l.textContent = `${pass ? "ok  " : "FAIL"}  ${name}${pass ? "" : `   (got: ${typeof got === "string" ? got : JSON.stringify(got)})`}`;
+    if (!pass) l.style.color = "#ff8a80";
+    out.appendChild(l);
+  };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const txt = (el) => (el?.textContent || "").replace(/\s+/g, " ").trim();
+  const sheet = () => document.body.querySelector("cadence-sheet");
+  const settle = async () => { await wait(80); await card.updateComplete; await sheet()?.updateComplete; await wait(80); };
+  const show = async (h) => {
+    world.hold = h === null ? { active: false } : { active: true, since: inMin(-48), until: null, reason: "keypad scene changed", timed: false, ...h };
+    push();
+    if (sheet()) sheet().hass = ha.hass;
+    await settle();
+  };
+  const read = () => ({ chip: txt(sheet()?.shadowRoot.querySelector(".chip.st")), hero: txt(sheet()?.shadowRoot.querySelector(".hero-title")), tile: txt(card.shadowRoot.querySelector(".t-state")),
+    line: txt([...(sheet()?.shadowRoot.querySelectorAll(".muted.small") || [])].find((e) => /Cadence is paused/.test(txt(e)))) });
+  try {
+    await wait(600);
+    ok("the sheet is open", !!sheet(), "no cadence-sheet");
+    // Evening runs (since 4:14 PM, Cloudy); Close is next, at 9:30 PM: 3 h 32 min from now
+    const NX = scene === "away" ? "5 h 2 min" : "3 h 32 min";   // to the next chapter: Close at 9:30 PM, or Away late at 11 PM on the away template
+    const CASES = [
+      ["an end in 32 min", { until: inMin(32) }, "Paused · 32 min left", "Carries on in 32 min"],
+      ["an end in 65 min", { until: inMin(65) }, "Paused · 1 h 5 min left", "Carries on in 1 h 5 min"],
+      ["an end in 120 min", { until: inMin(120) }, "Paused · 2 h left", "Carries on in 2 h"],
+      ["an end in 59 min 59 s", { until: inMin(59 + 59 / 60) }, "Paused · 59 min left", "Carries on in 59 min"],
+      ["an end in 30 s", { until: inMin(0.5) }, "Paused · under a minute left", "Carries on in under a minute"],
+      ["an end exactly now (0 ms left)", { until: inMin(0) }, "Paused · under a minute left", "Carries on any moment"],
+      ["an end already past", { until: inMin(-5) }, "Paused · under a minute left", "Carries on any moment"],
+      ["no end: counted to the next chapter", { until: null }, `Paused · ${NX} left`, `Carries on in ${NX}`],
+      ["a timed hold with no end: nothing to count to", { until: null, timed: true }, "Paused", null],
+      ["a timed hold ending after the next chapter: counted to the chapter", { until: inMin(400), timed: true }, `Paused · ${NX} left`, `Carries on in ${NX}`],
+      ["a timed hold ending before the next chapter", { until: inMin(20), timed: true }, "Paused · 20 min left", "Carries on in 20 min"],
+    ];
+    if (scene === "idle") {
+      await show(null);
+      let r = read();
+      ok("no hold: the chip says Auto, the hero Running the building, no Paused anywhere", r.chip === "Auto" && r.hero === "Running the building" && !/paused/i.test(r.tile), r);
+      for (const [name, h, want] of CASES) {
+        await show(h);
+        r = read();
+        ok(`${name}: chip Paused, hero and tile "${want}"`, r.chip === "Paused" && r.hero === want && r.tile === `${want} · Cloudy`, r);
+      }
+      await show({ until: inMin(32) });
+      ok("no word holding or hold left on the tile, the chip or the hero", !/hold/i.test(`${read().chip} ${read().hero} ${read().tile}`), read());
+    } else if (scene === "away") {
+      await show(null);
+      ok("away, no hold: no paused line", !read().line && !/paused/i.test(read().tile), read());
+      for (const [name, h, want, line] of CASES) {
+        await show(h);
+        const r = read();
+        ok(`${name}: the Away tile says "${want} · Away until …", the Settings line says ${line ? `"Carries on …"` : "Resumes …"}`,
+          r.chip === "Paused" && r.hero === want && r.tile.startsWith(`${want} · Away until `)
+          && (line ? r.line === `Cadence is paused after a change by hand. ${line}.` : /^Cadence is paused after a change by hand\. Resumes /.test(r.line)), r);
+      }
+    } else {
+      ok("run this with scene=idle or scene=away and hold=1", false, scene);
+    }
+  } catch (e) {
+    ok("the checks ran to the end", false, String(e?.message ?? e));
+  }
+  const fail = results.filter((r) => !r.pass).length;
+  window.checkResults = { pass: results.length - fail, fail, results };
+  document.title = `${fail || !results.length ? "FAIL" : "PASS"} ${results.length - fail}/${results.length}`;
+}
 log(`scene ${scene}${autoOff ? " · auto off" : ""}${hold ? " · hold" : ""} · ${TZ} · today ${TODAY}`);
 </script>
 </body>

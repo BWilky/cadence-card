@@ -10,12 +10,13 @@
 
   ?scene=  auto      auto mode on, a chapter running (default)
            hold      ... lights changed by hand: the Resume banner
-           hold-reason   ... a hold with a reason, ending in 32 min (5:30 PM on the checks' clock)
+           hold-reason   ... a hold with a reason, ending when the next chapter starts (10:00 PM; 5:30 PM on the checks' clock)
            hold-long     ... six lights in the reason, an em dash before "holding until" (it wraps)
-           hold-timed    ... a timed hold: it fades back to the chapter
+           hold-timed    ... a timed hold ending in 32 min: it fades back to the chapter
            hold-none     ... no reason
-           hold-pending  ... the next chapter waits on a condition
+           hold-pending  ... the next chapter waits on a condition, a reason with no "holding until" clause
            hold-open     ... no end: the hold lasts until the next chapter
+           hold-ends     ... ends in 32 min, before the next chapter: "Then Evening ends at 6:02 PM"
            (the toggle tile reads "Paused · 32 min left" while the zone tiles show; tap it to see)
            occ       ... a day that runs only when occupied, nobody on the sensors
            away      ... an away period running
@@ -202,13 +203,14 @@ window.openCadenceSheet = (o) => { sheetCalls.push(o?.tab); say(`openCadenceShee
 
 /* ---------- parameters ---------- */
 const Q = new URLSearchParams(location.search);
-const HOLDS = {   // [the reason as Cadence sends it, the end in minutes from the start (null: none), timed, the next chapter waits]
-  "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control: holding until 18:02", 32, false, false],
-  "hold-long": ["Lamp A, Lamp B, Lamp C, Lamp D, Lamp E and Lamp F changed at a wall control \u2014 holding until 18:02", 32, false, false],
+const HOLDS = {   // [the reason as Cadence sends it, the end ("next": when the next chapter starts; minutes from the start; null: none), timed, the next chapter waits]
+  "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control: holding until 22:00", "next", false, false],
+  "hold-long": ["Lamp A, Lamp B, Lamp C, Lamp D, Lamp E and Lamp F changed at a wall control \u2014 holding until 22:00", "next", false, false],
   "hold-timed": ["Lamp A and Lamp B changed at a wall control: holding until 18:02", 32, true, false],
-  "hold-none": ["", 32, false, false],
-  "hold-pending": ["Lamp A changed at a wall control: holding until 18:02", 32, false, true],
+  "hold-none": ["", "next", false, false],
+  "hold-pending": ["Lamp A switched off at a wall control", "next", false, true],   // as a real Cadence sends it: the end is the waiting chapter's earliest time, no clause in the reason
   "hold-open": ["Lamp A changed at a wall control: holding until the next chapter", null, false, false],
+  "hold-ends": ["Lamp A and Lamp B changed at a wall control: holding until 18:02", 32, false, false],
 };
 const SCENES = ["auto", "hold", "occ", "away", "off", "missing", ...Object.keys(HOLDS)];
 const scene = SCENES.includes(Q.get("scene")) ? Q.get("scene") : "auto";
@@ -294,8 +296,8 @@ function attributes() {
     templates: [{ id: "open_day", name: "Open Day", color: "#f2b24a", description: "", default: true }, { id: "quiet", name: "Quiet Day", color: "#6fa8dc", description: "", default: false }],
     chapter: ch ? { id: ch.id, name: ch.name, color: ch.color, start: ch.start, kind: ch.kind } : null,
     variant: ch?.variants.length ? ch.variants[0] : null, scenes: [],
-    next: nx ? { id: nx.id, name: nx.name, at: nx.start, pending: !!(S.np || (S.hk && HOLDS[S.hk][3])) } : null,
-    hold: S.hold && S.hk ? { active: true, since: isoAt(START - 33 * 60000), until: HOLDS[S.hk][1] == null ? null : isoAt(START + HOLDS[S.hk][1] * 60000), reason: HOLDS[S.hk][0], timed: HOLDS[S.hk][2], ...(S.ho || {}) }
+    next: nx ? { id: nx.id, name: nx.name, at: nx.start, pending: !!(S.np || (S.hk && HOLDS[S.hk][3])), ...(S.nx || {}) } : null,
+    hold: S.hold && S.hk ? { active: true, since: isoAt(START - 33 * 60000), until: HOLDS[S.hk][1] == null ? null : HOLDS[S.hk][1] === "next" ? nx?.start || null : isoAt(START + HOLDS[S.hk][1] * 60000), reason: HOLDS[S.hk][0], timed: HOLDS[S.hk][2], ...(S.ho || {}) }
       : S.hold ? { active: true, since: inMin(-6), until: nx?.start || null, reason: "lights changed by hand" } : { active: false, since: null, until: null, reason: null },
     chapter_hold: null, carry_over: null,
     presence: S.auto && S.pres ? { state: "in_use", since: inMin(-40), active: false, off_at: inMin(22), timeout_minutes: 30, fade_ends_at: null, by_hand: false, sensor: "Building in use (group)", sensor_down: false, cause: "Lobby Occupancy", ...S.pres } : null,
@@ -486,7 +488,7 @@ if (CHECK) {
     const vh = view()?.shadowRoot, res = vh?.querySelector(".h-top > .h-resume");
     ok("on hold: the Resume button shows, alone at the hero's top right", shown(res) && !res.nextElementSibling, "no .h-top > .h-resume");
     ok("on hold, view-only: no pill, no power button; the amber line shows", !!vh && !vh.querySelector(".h-pill, .h-power") && shown(vh.querySelector(".hero .h-hold"))
-      && /^Lights changed by hand Paused since .* · carries on in .* Then Closing starts at 10:00 PM$/.test((vh.querySelector(".h-hold")?.textContent || "").replace(/\s+/g, " ").trim()), vh?.querySelector(".h-hold")?.textContent);
+      && /^.+ Paused since .* · carries on in .* Then (Closing starts (at|when it is ready,) 10:00 PM( at the earliest)?|Evening ends at 6:02 PM|fades back to Evening)$/.test((vh.querySelector(".h-hold")?.textContent || "").replace(/\s+/g, " ").trim()), vh?.querySelector(".h-hold")?.textContent);
     if (res) {
       const cs = getComputedStyle(res), r = res.getBoundingClientRect();
       ok("the lone Resume is rounded on both ends, 40 px tall at least", [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomLeftRadius, cs.borderBottomRightRadius]
@@ -500,12 +502,13 @@ if (CHECK) {
     {
       const box = () => { const q = (c) => (pv()?.querySelector(c)?.textContent || "").replace(/\s+/g, " ").trim(); return [q(".h-kicker"), q(".h-hold .hb-what"), q(".h-hold .hb-line"), q(".h-hold .hb-then")]; };
       const WANT = {
-        "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control", "Paused since 4:57 PM · carries on in 32 min", "Then Closing starts at 10:00 PM", "Paused · 32 min left"],
-        "hold-long": ["Lamp A, Lamp B, Lamp C, Lamp D, Lamp E and Lamp F changed at a wall control", "Paused since 4:57 PM · carries on in 32 min", "Then Closing starts at 10:00 PM", "Paused · 32 min left"],
+        "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control", "Paused since 4:57 PM · carries on in 4 h 30 min", "Then Closing starts at 10:00 PM", "Paused · 4 h 30 min left"],
+        "hold-long": ["Lamp A, Lamp B, Lamp C, Lamp D, Lamp E and Lamp F changed at a wall control", "Paused since 4:57 PM · carries on in 4 h 30 min", "Then Closing starts at 10:00 PM", "Paused · 4 h 30 min left"],
         "hold-timed": ["Lamp A and Lamp B changed at a wall control", "Paused since 4:57 PM · carries on in 32 min", "Then fades back to Evening", "Paused · 32 min left"],
-        "hold-none": ["The lights were changed by hand", "Paused since 4:57 PM · carries on in 32 min", "Then Closing starts at 10:00 PM", "Paused · 32 min left"],
-        "hold-pending": ["Lamp A changed at a wall control", "Paused since 4:57 PM · carries on in 32 min", "Then Closing starts when it is ready, 10:00 PM at the earliest", "Paused · 32 min left"],
+        "hold-none": ["The lights were changed by hand", "Paused since 4:57 PM · carries on in 4 h 30 min", "Then Closing starts at 10:00 PM", "Paused · 4 h 30 min left"],
+        "hold-pending": ["Lamp A switched off at a wall control", "Paused since 4:57 PM · carries on in 4 h 30 min", "Then Closing starts when it is ready, 10:00 PM at the earliest", "Paused · 4 h 30 min left"],
         "hold-open": ["Lamp A changed at a wall control", "Paused since 4:57 PM · carries on in 4 h 30 min", "Then Closing starts at 10:00 PM", "Paused · 4 h 30 min left"],
+        "hold-ends": ["Lamp A and Lamp B changed at a wall control", "Paused since 4:57 PM · carries on in 32 min", "Then Evening ends at 6:02 PM", "Paused · 32 min left"],
       };
       const pv = () => view()?.shadowRoot;
       window.clock.freeze();
@@ -531,22 +534,28 @@ if (CHECK) {
         ["under a minute", { ho: { until: isoAt(START + 30000) } }, "Paused · under a minute left"],
         ["an end already past", { ho: { until: isoAt(START - 5 * 60000) } }, "Paused · under a minute left"],
         ["no end: counted to the next chapter", { ho: { until: null } }, "Paused · 4 h 30 min left"],
+        ["59 min 59 s", { ho: { until: isoAt(START + 3599000) } }, "Paused · 59 min left"],
+        ["exactly 0 ms left", { ho: { until: isoAt(START) } }, "Paused · under a minute left"],
+        ["no end, the next chapter's time already past", { ho: { until: null }, nx: { at: isoAt(START - 5 * 60000) } }, "Paused · under a minute left"],
+        ["timed, ending after the next chapter: counted to the chapter", { ho: { until: isoAt(START + 300 * 60000), timed: true } }, "Paused · 4 h 30 min left"],
+        ["timed, ending before the next chapter", { ho: { until: isoAt(START + 20 * 60000), timed: true } }, "Paused · 20 min left"],
+        ["timed, the next chapter waits: counted to its end", { ho: { until: isoAt(START + 300 * 60000), timed: true }, np: true }, "Paused · 5 h left"],
         ["no end, the next chapter waits: nothing to count to", { ho: { until: null }, np: true }, "Paused"],
         ["timed with no end: nothing to count to", { ho: { until: null, timed: true } }, "Paused"],
       ];
       for (const [name, o, want] of TILE) {
-        await setScene({ ho: null, np: false, ...o });
+        await setScene({ ho: null, np: false, nx: null, ...o });
         ok(`the tile, ${name}: ${want}`, txt(".sub") === want, txt(".sub"));
       }
-      await setScene({ ho: null, np: false });
+      await setScene({ ho: null, np: false, nx: null });
       if (card.getAttribute("mode") !== "zones") { tap(btn.shadowRoot.querySelector("ha-card")); await settle(); }   // the page may have gone back to Cadence on its own
       window.clock.skip(60000); btn.requestUpdate(); await btn.updateComplete;   // no wait: a minute on would send the page back to Cadence (the idle timer)
       const later = txt(".sub");
       window.clock.skip(-60000);
-      ok("a minute on, the tile reads 31 min left", later === "Paused · 31 min left", later);
+      ok("a minute on, the tile reads a minute less (4 h 29 min left)", later === "Paused · 4 h 29 min left", later);
       await setScene({ hold: false, hk: null });
       if (card.getAttribute("mode") !== "zones") { tap(btn.shadowRoot.querySelector("ha-card")); await settle(); }
-      ok("the hold over: the tile reads the chapter's name again, and its timer is stopped", txt(".sub") === "Evening" && !btn._iv, [txt(".sub"), btn._iv]);
+      ok("the hold over: the tile reads the chapter's name again, and its timer is stopped", /^Evening/.test(txt(".sub")) && !btn._iv, [txt(".sub"), btn._iv]);
       tap(btn.shadowRoot.querySelector("ha-card")); await settle();
       await setScene({ hold: true, hk: "hold-reason" });
       btn.remove();

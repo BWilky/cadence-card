@@ -443,16 +443,18 @@
   }
   /* "Paused · 32 min left", "Paused" with nothing to count to: the same words as station-cadence-view and the tablet toggle */
   function holdLeft(m, now = Date.now()) {
+    // the same maths as station-cadence-view.js (holdEnd) and station-cadence-tablet.js: keep the three identical
     const h = m.hold || {}, nx = m.next;
-    const at = h.until ? Date.parse(h.until) : !h.timed && nx && !nx.pending && nx.at ? Date.parse(nx.at) : NaN;
-    return isNaN(at) ? null : at - now;
+    const until = h.until ? Date.parse(h.until) : NaN, nxAt = nx && !nx.pending && nx.at ? Date.parse(nx.at) : NaN;
+    const at = !isNaN(until) ? (h.timed && !isNaN(nxAt) && nxAt <= until ? nxAt : until) : !h.timed && !isNaN(nxAt) ? nxAt : null;
+    return at == null ? null : at - now;
   }
   const holdSpan = (left) => {
     const min = Math.floor(left / 60000), h = Math.floor(min / 60), r = min % 60;
     return left < 60000 ? "under a minute" : min < 60 ? `${min} min` : r ? `${h} h ${r} min` : `${h} h`;
   };
-  function holdPaused(m) {
-    const left = holdLeft(m);
+  function holdPaused(m, now = Date.now()) {
+    const left = holdLeft(m, now);
     return left == null ? "Paused" : `Paused · ${holdSpan(left)} left`;
   }
   function nextText(hass, m) {
@@ -1901,16 +1903,15 @@
         secondary = via === "loading" ? "Loading…" : via === "offline" ? "Not running" : "Status not found";
       } else {
         primary = c.name || (m.chapter ? m.chapter.name : "Cadence");
-        const bits = [SHORT[st]];
+        const bits = [st === "hold" ? holdPaused(m) : SHORT[st]];
         if (m.variant && st !== "off") bits.push(m.variant.label);
-        if (st === "hold") bits.push("changed by hand");
-        else if (m.next && st !== "off") bits.push(`next ${m.next.name}${m.next.at && !m.next.pending ? ` ${fmtT(this.hass, m.next.at)}` : ""}`);
+        if (m.next && st !== "off" && st !== "hold") bits.push(`next ${m.next.name}${m.next.at && !m.next.pending ? ` ${fmtT(this.hass, m.next.at)}` : ""}`);
         else if (st === "off") bits.push(reasonText(this.hass, m));
         if (c.name && m.chapter) bits.splice(1, 0, m.chapter.name);
         secondary = bits.join(" · ");
         if (st === "auto" && m.presence && m.presence.state !== "in_use") secondary = `${SHORT[st]} · ${presLine(this.hass, m, true)}`;   // nobody there: that, not what is next
         if (aw) { // away says more than the chapter clock does
-          secondary = [st === "off" || st === "hold" ? SHORT[st] : "", `Away until ${fmtDay(this.hass, awayEnd(this.hass, aw), "bare")}`, awayLine(this.hass, aw, true)]
+          secondary = [st === "hold" ? holdPaused(m) : st === "off" ? SHORT[st] : "", `Away until ${fmtDay(this.hass, awayEnd(this.hass, aw), "bare")}`, awayLine(this.hass, aw, true)]
             .filter(Boolean).join(" · ");
         }
       }

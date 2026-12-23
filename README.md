@@ -166,8 +166,7 @@ type: custom:station-cadence-tablet-button   # the toggle, anywhere on the same 
 - The swap is instant and only the set that shows is kept up to date, so it stays light on slow
   tablets.
 - Each screen flips on its own, and a reload starts on Cadence.
-- While a hold is on, the toggle tile (with the zone tiles showing) reads "Paused · 32 min left", updated each
-  minute (version 1.1.0; the panel's hold box comes with `station-cadence-view.js` 1.13.0).
+- While a hold is on, the toggle tile (with the zone tiles showing) reads "Paused · 32 min left", kept up to date (version 1.1.0; the panel's hold box comes with `station-cadence-view.js` 1.13.0).
 - It needs `station-cadence-view.js` 1.10.0 or later loaded as a resource too: the panel is that
   card's own. Without it the zone tiles simply stay.
 
@@ -311,8 +310,7 @@ mock data. Serve the folder (`python3 -m http.server`) and open one with `?scene
 `test/harness-tablet.html` lays the tablet card out like a wall tablet's page (`?scene=auto`,
 `hold`, `occ`, `away`, `off`, `missing`), with a day of activity in its mock.
 
-Both harnesses have hold scenes: `hold-reason`, `hold-long`, `hold-timed`, `hold-none`, `hold-pending` and
-`hold-open`.
+The view and tablet harnesses have hold scenes: `hold-reason`, `hold-long`, `hold-timed`, `hold-none`, `hold-pending`, `hold-open` and `hold-ends`.
 
-Add `&check=1` to either page to run its self-checks: the tab title says `PASS n/n` or `FAIL`, and
-the failures are listed under the card.
+Add `&check=1` to any of the three pages to run its self-checks: the tab title says `PASS n/n` or `FAIL`, and
+the failures are listed under the card. (`harness-card.html` checks only what a hold says: open it with `&hold=1`, on `?scene=idle` and on `?scene=away`.)
