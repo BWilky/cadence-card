@@ -45,6 +45,13 @@
            change         6:29:30 PM here: Evening's chapter event (6:30:04, Cadence's clock) is in, the planned start not yet reached
                           (&late=1: 6:30:40 PM here, and Evening's chapter event not in yet;
                            &missing=1: 6:35 PM here, Evening runs and its chapter event never comes)
+         The hold box (Cadence 0.10.0+ `hold.since`, `hold.timed`): 5:43 PM, Evening at 6:30 PM, Daytime running, a hold since 5:10 PM.
+           hold-reason    a hold with a reason and an end in 32 minutes (6:15 PM)
+           hold-long      ... six lights in the reason (it wraps, in the box and in the timeline), an em dash before "holding until"
+           hold-timed     ... a timed hold: it fades back to the chapter
+           hold-none      ... Cadence gives no reason
+           hold-pending   ... the next chapter waits on a condition (6:30 PM at the earliest)
+           hold-open      ... no end: it holds until the next chapter
   &auto=off     auto mode turned off for today (strip layout, or the tile row with &tiles)
   &tiles=3      the tile row (config `actions`) with that many action tiles, 1 to 3, instead of the strip / switch card.
   &dark         dark theme
@@ -187,9 +194,19 @@ window.openCadenceSheet = (o) => say(`openCadenceSheet({ tab: "${o?.tab}" })   (
 const Q = new URLSearchParams(location.search);
 const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active", "visit-quiet", "visit-down", "returning",
   "occ-here", "occ-quiet", "occ-fading", "occ-empty", "occ-down", "wait", "wait-early", "wait-open", "wait-tomorrow",
-  "activity", "fading", "quiet", "old", "swap", "midnight", "odd", "change", "broken"];
+  "activity", "fading", "quiet", "old", "swap", "midnight", "odd", "change", "broken",
+  "hold-reason", "hold-long", "hold-timed", "hold-none", "hold-pending", "hold-open"];
+/* the hold scenes: [the reason as Cadence sends it, when it ends ("HH:MM" or null), timed] */
+const HOLDS = {
+  "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control: holding until 18:15", "18:15", false],
+  "hold-long": ["Lamp A, Lamp B, Lamp C, Lamp D, Lamp E and Lamp F changed at a wall control \u2014 holding until 18:15", "18:15", false],
+  "hold-timed": ["Lamp A and Lamp B changed at a wall control: holding until 18:15", "18:15", true],
+  "hold-none": ["", "18:15", false],
+  "hold-pending": ["Lamp A changed at a wall control: holding until 18:15", "18:15", false],
+  "hold-open": ["Lamp A changed at a wall control: holding until the next chapter", null, false],
+};
 // the activity scenes and the wall-clock time each one starts at, today
-const PINNED = { activity: "17:00", broken: "17:00", fading: "18:38", quiet: "17:00", old: "17:00", swap: "17:00", midnight: Q.has("early") ? "23:59:40" : "00:20", odd: "17:00",
+const PINNED = { ...Object.fromEntries(Object.keys(HOLDS).map((k) => [k, "17:43"])), activity: "17:00", broken: "17:00", fading: "18:38", quiet: "17:00", old: "17:00", swap: "17:00", midnight: Q.has("early") ? "23:59:40" : "00:20", odd: "17:00",
   change: Q.has("late") ? "18:30:40" : Q.has("missing") ? "18:35" : "18:29:30" };
 // and every scene whose clock is pinned (wait-tomorrow keeps the mock's own day)
 const CLOCK = { ...PINNED, "wait-tomorrow": "20:00" };
@@ -403,6 +420,7 @@ function activityDay(a, today, now, autoOn) {
   const tid = scene === "swap" ? "open_house" : "weekday";
   const tl = dayTimeline(tid, today);
   if (scene === "fading" && Q.has("moved")) Object.assign(tl.find((r) => r.id === "evening"), { start: wall(today, "18:34"), nominal: wall(today, "18:34") });
+  if (scene === "hold-pending") Object.assign(tl.find((r) => r.id === "evening"), { kind: "sensor", start: null, pending: true, latest: wall(today, "19:30") });
   const idx = tl.reduce((best, r, i) => (r.start && Date.parse(r.start) <= now ? i : best), -1);
   const ch = tl[idx] || null, nx = tl[idx + 1] || null;
   const tpl = tid === "weekday" ? WEEKDAY : OPEN_HOUSE;
@@ -421,7 +439,8 @@ function activityDay(a, today, now, autoOn) {
         ev(today, "07:35:53", "lights_on", "lit", { cause: "Lobby Occupancy" }),
         chapterEv(today, "08:30:00", "lit", "daytime"),
         ev(today, "09:04:31", "variant", "lit", { from: "Dark", to: "Light" }),
-        ...(scene === "quiet" ? [] : [ev(today, "13:39:12", "hold", "hold", { reason: "lights changed by hand", until: wall(today, "18:30") })]),
+        ...(scene === "quiet" || HOLDS[scene] ? [] : [ev(today, "13:39:12", "hold", "hold", { reason: "lights changed by hand", until: wall(today, "18:30") })]),
+        ...(HOLDS[scene] ? [ev(today, "17:10:08", "hold", "hold", { reason: HOLDS[scene][0] || undefined, ...(HOLDS[scene][1] ? { until: wall(today, HOLDS[scene][1]) } : {}) })] : []),
       ];
   if (scene === "change" && !Q.has("late") && !Q.has("missing")) events.push(ev(today, "18:30:04", "hold_released", "lit", { why: "chapter" }), chapterEv(today, "18:30:04", "lit", "evening"));
   if (scene === "fading") events.push(ev(today, "18:30:00", "hold_released", "lit", { why: "chapter" }), chapterEv(today, "18:30:00", "lit", "evening"));
@@ -447,7 +466,8 @@ function activityDay(a, today, now, autoOn) {
   events.sort((x, y) => Date.parse(x.t) - Date.parse(y.t));   // stable: same-second events keep their order
   if (scene === "odd") events.push({ t: "soon", type: "lights_on", band: "lit", cause: "Hall Occupancy" });   // a time that is not a date
 
-  const held = ["activity", "old", "swap", "odd", "broken"].includes(scene);
+  const held = ["activity", "old", "swap", "odd", "broken", ...Object.keys(HOLDS)].includes(scene);
+  const hd = HOLDS[scene];
   const pres = scene === "midnight" ? { state: "empty", since: wall(today, "00:00"), active: false, off_at: null }
     : scene === "quiet" ? { state: "in_use", since: wall(today, "07:35:53"), active: false, off_at: wall(today, "17:12"), cause: "Lobby Occupancy" }
     : { state: "in_use", since: wall(today, "07:35:53"), active: true, off_at: null, cause: "Lobby Occupancy" };
@@ -462,7 +482,8 @@ function activityDay(a, today, now, autoOn) {
     chapter: ch ? { id: ch.id, name: ch.name, color: ch.color, start: ch.start, kind: ch.kind } : null,
     variant: ch?.id === "daytime" ? DARK_LIGHT[1] : null,
     next: nx ? { id: nx.id, name: nx.name, at: nx.start || nx.nominal, pending: !!nx.pending } : null,
-    hold: held ? { active: true, since: wall(today, "13:39:12"), until: wall(today, "18:30"), reason: "lights changed by hand" } : { active: false, since: null, until: null, reason: null },
+    hold: hd ? { active: true, since: wall(today, "17:10:08"), until: hd[1] ? wall(today, hd[1]) : null, reason: hd[0], timed: hd[2] }
+      : held ? { active: true, since: wall(today, "13:39:12"), until: wall(today, "18:30"), reason: "lights changed by hand" } : { active: false, since: null, until: null, reason: null },
     presence: autoOn ? { timeout_minutes: 15, fade_ends_at: null, by_hand: false, sensor: "Building in use (group)", sensor_down: false, cause: null, ...pres } : null,
     timeline: tl,
     events: scene === "odd" && flags.empty ? [] : events,
@@ -651,6 +672,8 @@ const over = (fg, bg) => { const [f, b] = [rgba(fg), rgba(bg)]; return `rgb(${[0
 // tomorrow's date as the card writes it ("Wed, Dec 16"), in the mock Home Assistant's language
 const tmrLabel = (t) => `Tomorrow · ${new Date(`${t.attrs.tomorrow.date}T12:00:00Z`).toLocaleDateString("en", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}`;
 const dayPill = (t) => txt(t.$(".tl .row.k-day .d-tpl"));
+// the hold box's three lines and the kicker, as read
+const holdBox = (t) => ({ kick: txt(t.$(".h-kicker")), what: txt(t.$(".h-hold .hb-what")), line: txt(t.$(".h-hold .hb-line")), then: txt(t.$(".h-hold .hb-then")) });
 const RESUME_CALL = { domain: "script", service: "cadence_command", data: { command: "resume" } };
 const AUTO_OFF_CALL = { domain: "script", service: "cadence_command", data: { command: "auto", mode: "off" } };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -695,12 +718,12 @@ const pillChecks = [
   },
   (t) => {
     const l = t.$(".hero .h-hold"), amber = paint(t.$(".hero"), "var(--cad-hold-text)");
-    t.ok("one amber line: Changed by hand (bold), then when it resumes", txt(l) === "Changed by hand · resumes at 6:30 PM" && txt(l.querySelector("b")) === "Changed by hand"
-      && look(l).color === amber, [txt(l), l && look(l).color]);
+    t.ok("one amber box: what was changed (bold), since when and until when, what comes next", !!l && holdBox(t).what === "Lights changed by hand" && holdBox(t).line === "Paused since 1:39 PM · carries on in 1 h 30 min"
+      && holdBox(t).then === "Then Evening starts at 6:30 PM" && look(l).color === amber && look(l.querySelector(".hb-what")).fontWeight >= 600, [holdBox(t), l && look(l).color]);
   },
   (t) => {
-    const l = t.$(".hero .h-hold"), ratio = l ? contrast(look(l).color, look(t.$(".panel")).backgroundColor) : 0;
-    t.ok("the amber line reads: 4.5:1 or more against the panel", ratio >= 4.5, ratio.toFixed(2));
+    const l = t.$(".hero .h-hold"), ratio = l ? contrast(look(l).color, over(look(l).backgroundColor, look(t.$(".panel")).backgroundColor)) : 0;
+    t.ok("the box's text reads: 4.5:1 or more against the box on the panel", ratio >= 4.5, ratio.toFixed(2));
   },
   (t) => {
     const p = t.$(".h-pill"), w = t.$(".h-pill .h-power"), r = t.$(".h-pill .h-resume");
@@ -1149,14 +1172,16 @@ const BY_SCENE = {
     async (t) => {
       const a = t.attrs, got = [];
       await t.withAttrs({ hold: { ...a.hold, until: null } });
-      got.push(txt(t.$(".h-hold")));
+      got.push(Object.values(holdBox(t)).slice(1).join(" | "));
       await t.withAttrs({ hold: { ...a.hold, until: null }, next: { ...a.next, pending: true } });
-      got.push(txt(t.$(".h-hold")));
+      got.push(Object.values(holdBox(t)).slice(1).join(" | "));
       await t.withAttrs({ hold: { ...a.hold, until: null }, next: null });
-      got.push(txt(t.$(".h-hold")));
+      got.push(Object.values(holdBox(t)).slice(1).join(" | "));
       await t.push();
-      t.ok("a hold with no end keeps today's words", same(got, ["Changed by hand · resumes when Evening starts · 6:30 PM", "Changed by hand · resumes when Evening starts",
-        "Changed by hand · resumes at the next chapter"]), got);
+      t.ok("a hold with no end: counted to the next chapter's time; nothing to count to when it waits or there is none (no Then line with no next)", same(got, [
+        "Lights changed by hand | Paused since 1:39 PM · carries on in 1 h 30 min | Then Evening starts at 6:30 PM",
+        "Lights changed by hand | Paused since 1:39 PM | Then Evening starts when it is ready, 6:30 PM at the earliest",
+        "Lights changed by hand | Paused since 1:39 PM | "]), got);
     },
     async (t) => {
       const n = t.calls.length;
@@ -1242,7 +1267,7 @@ const BY_SCENE = {
       await t.withAttrs({ hold: { active: true, since: a.chapter?.start || null, until, reason: "lights changed by hand" } });
       const pill = !!t.$(".h-pill .h-resume + .h-power"), line = txt(t.$(".h-hold")), box = !!t.$(".awaybox"), kick = txt(t.$(".h-kicker"));
       await t.push();
-      t.ok("a hold during Away: the pill and the amber line, the away box stays", pill && /^Changed by hand · resumes /.test(line) && box && /holding/i.test(kick) && !t.$(".h-pill"), [pill, line, box, kick]);
+      t.ok("a hold during Away: the pill and the amber line, the away box stays", pill && /^Lights changed by hand Paused since .* · carries on in /.test(line) && box && /paused/i.test(kick) && !t.$(".h-pill"), [pill, line, box, kick]);
     },
     (t) => t.ok("Away, no hold: Turn off auto with its label, as before", txt(t.$(".h-top .offbtn")) === "Turn off auto" && !t.$(".h-pill, .h-hold"), txt(t.$(".h-top"))),
     (t) => {
@@ -1272,7 +1297,7 @@ const BY_SCENE = {
     (t) => t.ok("no dropped line", !t.$(".tl .dropped"), txt(t.$(".tl .dropped"))),
     (t) => t.ok("no tomorrow attribute: no divider, no tomorrow rows, the brace still drawn", !rows(t, ".k-day").length && !rows(t, ".k-tch").length && t.$$(".tl .chap.cur > .brace").length === 1,
       [rows(t, ".k-day").length, rows(t, ".k-tch").length, t.$$(".tl .brace").length]),
-    (t) => t.ok("on hold: the pill and the amber line, as with a newer Cadence", !!t.$(".h-pill .h-resume + .h-power") && txt(t.$(".h-hold")) === "Changed by hand · resumes at 6:30 PM", txt(t.$(".h-hold"))),
+    (t) => t.ok("on hold: the pill and the amber line, as with a newer Cadence", !!t.$(".h-pill .h-resume + .h-power") && holdBox(t).line === "Paused since 1:39 PM · carries on in 1 h 30 min" && holdBox(t).then === "Then Evening starts at 6:30 PM", holdBox(t)),
   ],
   swap: [
     (t) => {
@@ -1371,7 +1396,7 @@ const BY_SCENE = {
     },
   ],
   broken: [
-    (t) => t.ok("the hero draws: the running chapter's name, the kicker and Resume", txt(t.$(".hero .h-name")) === "Daytime" && /holding/i.test(txt(t.$(".h-kicker"))) && !!t.$(".h-pill .h-resume"),
+    (t) => t.ok("the hero draws: the running chapter's name, the kicker and Resume", txt(t.$(".hero .h-name")) === "Daytime" && /paused/i.test(txt(t.$(".h-kicker"))) && !!t.$(".h-pill .h-resume"),
       [txt(t.$(".hero .h-name")), txt(t.$(".h-kicker"))]),
     (t) => {
       const mode = Q.get("throw"), h = heads(t), ev = rows(t, ".k-ev").length;
@@ -1402,6 +1427,116 @@ const BY_SCENE = {
     },
   ],
 };
+/* ---------- the hold scenes: the exact words, on a clock that stands still at 5:43 PM ---------- */
+const HOLD_WANT = {
+  "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
+  "hold-long": ["Lamp A, Lamp B, Lamp C, Lamp D, Lamp E and Lamp F changed at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
+  "hold-timed": ["Lamp A and Lamp B changed at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then fades back to Daytime"],
+  "hold-none": ["The lights were changed by hand", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
+  "hold-pending": ["Lamp A changed at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts when it is ready, 6:30 PM at the earliest"],
+  "hold-open": ["Lamp A changed at a wall control", "Paused since 5:10 PM · carries on in 47 min", "Then Evening starts at 6:30 PM"],
+};
+// one case: the hold (and next) the card is shown, and the box it must draw: [what, line, then]
+const holdCase = async (t, name, over, want) => {
+  const a = t.attrs;
+  await t.withAttrs({ ...over, hold: { ...a.hold, ...(over.hold || {}) } });
+  const b = holdBox(t);
+  t.ok(`hold box: ${name}`, same([b.what, b.line, b.then], want), b);
+};
+const at = (t, min) => wall(t.attrs.date, `${String(17 + Math.floor((43 + min) / 60)).padStart(2, "0")}:${String((43 + min) % 60).padStart(2, "0")}`);
+const holdScene = [
+  (t) => {
+    const b = holdBox(t), w = HOLD_WANT[t.scene];
+    t.ok("the kicker says Auto mode · paused, in the hold's amber, and the hero no longer says holding or changed by hand",
+      b.kick === "Auto mode · paused" && look(t.$(".h-kicker")).color === paint(t.$(".hero"), "var(--cad-hold)") && !/holding|changed by hand ·/i.test(txt(t.$(".hero"))) && /^Auto mode · paused$/.test(b.kick), [b.kick, txt(t.$(".hero"))]);
+    t.ok("the box says what was changed, since when and until when, and what comes next", same([b.what, b.line, b.then], w), b);
+  },
+  (t) => {
+    const r = t.$(".h-top .h-resume");
+    t.ok("Resume stays beside the chapter name, with its label", !!r && txt(r) === "Resume" && !!t.$(".h-top .h-name") && r.closest(".h-top") === t.$(".h-name").closest(".h-top"), txt(t.$(".h-top")));
+  },
+  (t) => {
+    const w = t.$(".h-hold .hb-what"), box = t.$(".h-hold"), hero = t.$(".hero"), lh = parseFloat(look(w).lineHeight);
+    const lines = Math.round(w.getBoundingClientRect().height / lh);
+    t.ok("the reason shows in full: nothing cut, nothing ellipsised, the box inside the hero", w.scrollHeight <= w.clientHeight + 1 && w.scrollWidth <= w.clientWidth + 1 && look(w).textOverflow !== "ellipsis"
+      && inside(box, hero) && (t.scene !== "hold-long" || lines >= 2), [lines, w.scrollHeight, w.clientHeight, w.scrollWidth, w.clientWidth]);
+  },
+  (t) => {
+    const r = t.$(`.tl .row.e-hold[data-t="${evOf(t, "hold", 1)?.t}"] .blk`), want = HOLD_WANT[t.scene][0];
+    if (!r) return t.ok("the hold's row is in the timeline", false, "no .e-hold row");
+    const line = look(r), h = r.getBoundingClientRect().height;
+    t.ok("the hold's row in the timeline wraps: the whole reason, nothing cut off", (t.scene === "hold-none" ? /^Changed by hand/.test(txt(r)) : txt(r).startsWith(want)) && !/holding until/.test(txt(r))
+      && line.whiteSpace === "normal" && line.textOverflow !== "ellipsis" && r.scrollWidth <= r.clientWidth + 1 && r.scrollHeight <= r.clientHeight + 1 && (t.scene !== "hold-long" || h >= 56), [txt(r), h, line.whiteSpace]);
+  },
+  async (t) => {
+    // 360 px (a phone) and 320 px: the box and the reason stay inside the card
+    const ha = document.getElementById("ha"), got = {};
+    let pass = true;
+    for (const w of [360, 320]) {
+      Object.assign(ha.style, { width: `${w}px`, maxWidth: "none" });
+      await t.settle();
+      const box = t.$(".h-hold"), hero = t.$(".hero"), r = t.$(".tl .row.e-hold .blk");
+      const fine = !!box && inside(box, hero) && box.scrollWidth <= box.clientWidth + 1 && (!r || r.scrollWidth <= r.clientWidth + 1);
+      got[w] = fine || [box?.scrollWidth, box?.clientWidth, r?.scrollWidth, r?.clientWidth];
+      pass &&= fine;
+    }
+    Object.assign(ha.style, { width: "", maxWidth: "" });
+    await t.push();
+    t.ok("at 360 and 320 px the box and the timeline row stay inside the card", pass, got);
+  },
+];
+Object.assign(BY_SCENE, Object.fromEntries(Object.keys(HOLDS).map((k) => [k, holdScene])));
+BY_SCENE["hold-reason"] = [...holdScene,
+  // the rulings, from the fixed clock (5:43 PM; the hold since 5:10 PM; Evening next, at 6:30 PM)
+  async (t) => {
+    const a = t.attrs, n = a.next, ho = { until: at(t, 32) };
+    await holdCase(t, "60 minutes or more reads 1 h 5 min", { hold: { until: at(t, 65) } }, ["Lamp A, Lamp B and Lamp C changed at a wall control", "Paused since 5:10 PM · carries on in 1 h 5 min", "Then Evening starts at 6:30 PM"]);
+    await holdCase(t, "whole hours read 2 h", { hold: { until: at(t, 120) } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM · carries on in 2 h", HOLD_WANT[t.scene][2]]);
+    await holdCase(t, "exactly 60 minutes reads 1 h", { hold: { until: at(t, 60) } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM · carries on in 1 h", HOLD_WANT[t.scene][2]]);
+    await holdCase(t, "59 minutes", { hold: { until: at(t, 59) } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM · carries on in 59 min", HOLD_WANT[t.scene][2]]);
+    await holdCase(t, "under a minute", { hold: { until: wall(a.date, "17:43:30") } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM · carries on in under a minute", HOLD_WANT[t.scene][2]]);
+    await holdCase(t, "an end already past", { hold: { until: at(t, -5) } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM · carries on any moment", HOLD_WANT[t.scene][2]]);
+    await holdCase(t, "no end, a next chapter with a time: counted to it", { hold: { until: null } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM · carries on in 47 min", HOLD_WANT[t.scene][2]]);
+    await holdCase(t, "no end, the next chapter waits: nothing to count to", { hold: { until: null }, next: { ...n, pending: true } },
+      [HOLD_WANT[t.scene][0], "Paused since 5:10 PM", "Then Evening starts when it is ready, 6:30 PM at the earliest"]);
+    await holdCase(t, "no end, no next chapter: no Then line", { hold: { until: null }, next: null }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM", ""]);
+    await holdCase(t, "timed, no end: nothing to count to, fades back", { hold: { until: null, timed: true } }, [HOLD_WANT[t.scene][0], "Paused since 5:10 PM", "Then fades back to Daytime"]);
+    await holdCase(t, "no since: the line starts with a capital", { hold: { since: null } }, [HOLD_WANT[t.scene][0], "Carries on in 32 min", HOLD_WANT[t.scene][2]]);
+    await holdCase(t, "no since and nothing to count to", { hold: { since: null, until: null }, next: { ...n, pending: true } }, [HOLD_WANT[t.scene][0], "Paused", "Then Evening starts when it is ready, 6:30 PM at the earliest"]);
+    await holdCase(t, "no since, an end past", { hold: { since: null, until: at(t, -1) } }, [HOLD_WANT[t.scene][0], "Carries on any moment", HOLD_WANT[t.scene][2]]);
+    await t.push();
+  },
+  async (t) => {
+    const a = t.attrs, W = "Lamp A, Lamp B and Lamp C changed at a wall control";
+    await holdCase(t, "the reason's clause cut at an em dash", { hold: { reason: `${W} — holding until 6:15 PM` } }, [W, HOLD_WANT[t.scene][1], HOLD_WANT[t.scene][2]]);
+    await holdCase(t, "the reason's clause cut at a colon, any case", { hold: { reason: `${W}: Holding until 13:15` } }, [W, HOLD_WANT[t.scene][1], HOLD_WANT[t.scene][2]]);
+    await holdCase(t, "a reason with no clause is shown whole", { hold: { reason: W } }, [W, HOLD_WANT[t.scene][1], HOLD_WANT[t.scene][2]]);
+    await holdCase(t, "no reason (null)", { hold: { reason: null } }, ["The lights were changed by hand", HOLD_WANT[t.scene][1], HOLD_WANT[t.scene][2]]);
+    await holdCase(t, "only the clause is left: the default words", { hold: { reason: ": holding until 13:15" } }, ["The lights were changed by hand", HOLD_WANT[t.scene][1], HOLD_WANT[t.scene][2]]);
+    await holdCase(t, "a Cadence too old to send since or timed: a sensible box", { hold: { since: undefined, timed: undefined, reason: undefined } }, ["The lights were changed by hand", "Carries on in 32 min", HOLD_WANT[t.scene][2]]);
+    const { since, timed, ...old } = a.hold;
+    await t.withAttrs({ hold: old });
+    t.ok("an old hold object (no since, no timed keys at all) draws the box and Resume", !!t.$(".h-hold .hb-what") && !!t.$(".h-top .h-resume") && /paused/i.test(holdBox(t).kick), holdBox(t));
+    await t.push();
+  },
+  async (t) => {
+    const before = holdBox(t).line;
+    t.advance(60000);
+    t.card._onTick();
+    await t.settle();
+    const after = holdBox(t).line;
+    t.ok("a minute on, the box counts down by itself (the card's own timer tick, no new sensor state)", before.endsWith("in 32 min") && after === "Paused since 5:10 PM · carries on in 31 min" && !!t.card._t, [before, after]);
+    t.advance(-60000);
+    await t.push();
+  },
+  async (t) => {
+    await t.withAttrs({ hold: { active: false, since: null, until: null, reason: null, timed: false } });
+    t.ok("no hold: no box, no Resume, the kicker as before, Turn off auto", !t.$(".h-hold") && !t.$(".h-resume") && txt(t.$(".h-kicker")) === "Auto mode" && txt(t.$(".h-top .offbtn")) === "Turn off auto", [txt(t.$(".h-kicker")), !!t.$(".h-hold")]);
+    await t.withAttrs({ auto_active: false });
+    t.ok("auto mode off: no hold box, nothing paused (drawn as before)", !t.$(".h-hold") && !/paused/i.test(txt(t.$(".panel") || t.panel)), txt(t.$(".h-kicker")));
+    await t.push();
+  },
+];
 if (CHECK) {
   const results = [];
   const out = document.getElementById("checks");

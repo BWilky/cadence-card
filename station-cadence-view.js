@@ -100,6 +100,9 @@
  *   one pill during a hold; a brace marks the running chapter; tomorrow's chapters follow today's; Now is a pill
  *   and a line kept in the middle of the timeline, not the top of the chapter. The quiet margin is gone: the hero
  *   says where the building stands.
+ * 1.13.0: a hold reads "paused", not "holding": the kicker says so, and one box under the chapter says what was changed
+ *   (the hold's own reason, in full), since when and how long until it carries on (counted down at least once a minute),
+ *   and what comes next. The hold's row in the timeline wraps instead of being cut off.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -115,7 +118,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.12.0";
+  const VERSION = "1.13.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -306,9 +309,26 @@
     }
     return whyText(hass, r);
   }
-  function holdText(hass, m) {
-    if (m.hold?.until) return `resumes at ${fmtT(hass, m.hold.until)}`;
-    return m.next ? `resumes when ${m.next.name} starts${m.next.at && !m.next.pending ? ` · ${fmtT(hass, m.next.at)}` : ""}` : "resumes at the next chapter";
+  /* The hold box (Cadence 0.10.0+ sends hold.since and hold.timed; an older one leaves them out, and a missing timed reads as false) */
+  const HOLD_TAIL = /\s*[:;,.\u2014\u2013-]+\s*holding until\b.*$/i;   // ": holding until 13:15": the box's own line says when
+  const holdWhat = (hold) => cap((typeof hold?.reason === "string" ? hold.reason.replace(HOLD_TAIL, "").trim() : "") || "The lights were changed by hand");
+  /* ms until the hold lets go (its end, or the next chapter's time when it holds until then), null with nothing to count to */
+  function holdLeft(m, now = Date.now()) {
+    const h = m.hold || {}, nx = m.next;
+    const at = h.until ? Date.parse(h.until) : !h.timed && nx && !nx.pending && nx.at ? Date.parse(nx.at) : NaN;
+    return isNaN(at) ? null : at - now;
+  }
+  const holdIn = (left) => (left <= 0 ? "any moment" : left < 60000 ? "in under a minute" : `in ${dur(Math.floor(left / 60000))}`);
+  function holdLine(hass, m) {
+    const since = fmtT(hass, m.hold?.since), left = holdLeft(m), go = left == null ? "" : `carries on ${holdIn(left)}`;
+    return since ? `Paused since ${since}${go ? ` · ${go}` : ""}` : go ? cap(go) : "Paused";
+  }
+  function holdThen(hass, m) {
+    const nx = m.next;
+    if (m.hold?.timed) return m.chapter?.name ? `Then fades back to ${m.chapter.name}` : "";
+    if (!nx) return "";
+    const at = fmtT(hass, nx.at);
+    return nx.pending ? `Then ${nx.name} starts when it is ready${at ? `, ${at} at the earliest` : ""}` : `Then ${nx.name} starts${at ? ` at ${at}` : ""}`;
   }
   const nextShort = (hass, m) => (m.next ? `next ${m.next.name}${m.next.at && !m.next.pending ? ` ${fmtT(hass, m.next.at)}` : ""}` : "");
 
@@ -356,7 +376,7 @@
     lights_on: ["mdi:motion-sensor", (h, e) => (e.by_hand ? ["By hand", "lights on", "mdi:hand-back-left-outline"] : e.cause ? ["Motion", `${e.cause}, lights on`] : ["Lights on"])],
     fading_off: ["mdi:transition", (h, e) => [e.quiet != null ? `Quiet ${e.quiet} min` : "Nobody here", "fading off"]],
     empty: ["mdi:lightbulb-off-outline", (h, e) => (e.by_hand ? ["Off by hand", "lights off"] : ["Empty", e.quiet != null ? `lights off after ${e.quiet} quiet min` : "lights off"])],
-    hold: ["mdi:hand-back-left-outline", (h, e) => { const u = fmtT(h, e.until); return [!e.reason || /by hand/i.test(e.reason) ? "Changed by hand" : cap(e.reason), u ? `on hold until ${u}` : "on hold"]; }],
+    hold: ["mdi:hand-back-left-outline", (h, e) => { const u = fmtT(h, e.until); return [!e.reason || /by hand/i.test(e.reason) ? "Changed by hand" : cap(String(e.reason).replace(HOLD_TAIL, "").trim()) || "Changed by hand", u ? `on hold until ${u}` : "on hold"]; }],
     hold_released: ["mdi:play-circle-outline", (h, e) => ["Hold released", RELEASED[e.why]]],
     variant: ["mdi:swap-horizontal", (h, e) => [e.to ? (e.from ? `${e.from} to ${e.to}` : e.to) : "Variant changed"]],
     chapter_hold_released: ["mdi:lock-open-outline", (h, e) => [`${e.name || "Chapter"} released`, { sensor_cleared: "sensor cleared", hard_end: "reached its end" }[e.why]]],
@@ -1586,7 +1606,7 @@
       const frac = endMin != null && nowMin != null ? Math.max(0, Math.min(1, (nowMin - cur.a) / Math.max(1, endMin - cur.a))) : null;
       const pres = presOf(h, m);
       const tr = transOf(m), trTo = tr && (m.transition.label || m.chapter?.name);
-      const kick = st === "hold" ? "holding" : aw ? "away" : tr ? "transitioning" : "";
+      const kick = st === "hold" ? "paused" : aw ? "away" : tr ? "transitioning" : "";
       const inp = (this._inp ||= { handleEvent: () => { this._prog = false; this._mark = null; }, passive: true });
       const resume = html`<button class="h-resume" ?disabled=${this._busy} @click=${(e) => this._resume(e)}><ha-icon icon="mdi:play"></ha-icon>Resume</button>`;
       return html`
@@ -1621,7 +1641,12 @@
                 <span class="p-t">${cur.end ? fmtT(h, cur.end.by) : minLabel(h, cur.b % 1440)}</span>
               </div>` : ""}
             ${pres ? html`<div class="pres pr-${m.presence.state}"><ha-icon .icon=${pres[0]}></ha-icon><span>${pres[1]}</span></div>` : ""}
-            ${st === "hold" ? html`<div class="h-hold"><ha-icon icon="mdi:hand-back-left-outline"></ha-icon><span><b>Changed by hand</b> · ${holdText(h, m)}</span></div>` : ""}
+            ${st === "hold" ? html`
+              <div class="h-hold" role="group" aria-label="Paused">
+                <span class="hb-what">${holdWhat(m.hold)}</span>
+                <span class="hb-line">${holdLine(h, m)}</span>
+                ${holdThen(h, m) ? html`<span class="hb-then">${holdThen(h, m)}</span>` : ""}
+              </div>` : ""}
             ${this._awayNote(m)}
           </div>
           <div class="tl-head">
@@ -2061,9 +2086,9 @@
         .pres ha-icon { --mdc-icon-size: 16px; flex-shrink: 0; }
         .pres span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .pres.pr-empty, .pres.pr-fading_off { color: var(--primary-text-color); font-weight: 500; }
-        .h-hold { display: flex; align-items: flex-start; gap: 6px; font-size: 13px; line-height: 18px; color: var(--cad-hold-text); }
-        .h-hold ha-icon { --mdc-icon-size: 16px; flex-shrink: 0; margin-top: 1px; }
-        .h-hold b { font-weight: 600; }
+        .h-hold { display: flex; flex-direction: column; gap: 2px; padding: 9px 12px 10px; border-radius: 14px; font-size: 13px; line-height: 18px; color: var(--cad-hold-text);
+          background: color-mix(in srgb, var(--cad-hold) 12%, transparent); }
+        .hb-what { font-weight: 600; overflow-wrap: anywhere; }
         /* a queued away time: one line that opens the Away sheet */
         .awayq { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 6px 8px 12px; border: none; border-radius: 12px; background: var(--soft);
           font-size: 12.5px; line-height: 18px; text-align: left; cursor: pointer; }
@@ -2143,6 +2168,7 @@
         .k-ev .blk, .k-sun .blk { display: block; margin: 0 0 0 4px; padding: 10px 10px 0; font-size: 12.5px; line-height: 16px;
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .e-hold .blk, .e-hold .ev-rest { color: var(--cad-hold-text); }
+        .k-ev.e-hold .blk { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; padding-bottom: 4px; }
         .ev-lead { font-weight: 600; }
         .ev-rest { color: var(--secondary-text-color); }
         .b-top { display: flex; align-items: center; gap: 8px; min-width: 0; }

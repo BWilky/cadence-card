@@ -121,6 +121,12 @@ chapter, Now is a pill and a line kept in the middle (the timeline comes back to
 your last scroll), and tomorrow's chapters follow today's. While a chapter fades in, the round icon
 at the top fills as a ring. With an older Cadence the timeline shows the plan alone.
 
+While a hold is on (someone changed the lights by hand) the kicker reads "Auto mode · paused" and an amber box
+under the chapter says what was changed (the hold's own reason, in full), "Paused since 12:10 PM · carries on in
+32 min" (counted down at least once a minute) and what comes next ("Then Daytime starts at 1:15 PM", or "Then fades
+back to Daytime" for a timed hold). Resume stays beside the chapter name. It reads `hold.since`, `hold.until`,
+`hold.reason` and `hold.timed`; an older Cadence without `since` or `timed` still draws a box. Version 1.13.0.
+
 On a day that [runs only when occupied](https://github.com/bwilky/cadence/blob/main/cadence/DOCS.md),
 a line under the progress bar says where the building stands: in use, quiet and when the lights fade
 off, fading off, or empty.
@@ -160,6 +166,8 @@ type: custom:station-cadence-tablet-button   # the toggle, anywhere on the same 
 - The swap is instant and only the set that shows is kept up to date, so it stays light on slow
   tablets.
 - Each screen flips on its own, and a reload starts on Cadence.
+- While a hold is on, the toggle tile (with the zone tiles showing) reads "Paused · 32 min left", updated each
+  minute (version 1.1.0; the panel's hold box comes with `station-cadence-view.js` 1.13.0).
 - It needs `station-cadence-view.js` 1.10.0 or later loaded as a resource too: the panel is that
   card's own. Without it the zone tiles simply stay.
 
@@ -302,6 +310,9 @@ mock data. Serve the folder (`python3 -m http.server`) and open one with `?scene
 
 `test/harness-tablet.html` lays the tablet card out like a wall tablet's page (`?scene=auto`,
 `hold`, `occ`, `away`, `off`, `missing`), with a day of activity in its mock.
+
+Both harnesses have hold scenes: `hold-reason`, `hold-long`, `hold-timed`, `hold-none`, `hold-pending` and
+`hold-open`.
 
 Add `&check=1` to either page to run its self-checks: the tab title says `PASS n/n` or `FAIL`, and
 the failures are listed under the card.

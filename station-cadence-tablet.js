@@ -42,8 +42,15 @@
  *   tiles show it reads "Cadence · <chapter>" and brings Cadence back. With auto mode off it
  *   reads "Cadence · Auto off" and does nothing.
  *
+ * While a hold is on, the toggle (with the zone tiles showing) reads "Paused · 32 min left" and
+ * follows the clock each minute.
+ *
  * No outside downloads: built on Home Assistant's own Lit, like the other cards here.
  * Added 14 Dec 2026.
+ *
+ * 1.0.0: the card and its toggle.
+ * 1.1.0: the toggle says "Paused · 32 min left" during a hold, in place of "<chapter> · on hold" (the panel,
+ *   from station-cadence-view 1.13.0, says what was changed; this version needs no new view).
  */
 (async () => {
   if (window.__stationCadenceTablet) return;
@@ -59,7 +66,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
   const DEF = { entity: "sensor.cadence_status", script: "script.cadence_command", zonesTitle: "Light Zones", idle: 5 };
   const DEAD = ["unavailable", "unknown"];
   const GAP_VAR = "--ha-view-sections-column-gap";
@@ -97,7 +104,19 @@
     if (DEAD.includes(st.state)) return { state: "none" };
     const a = st.attributes || {};
     const state = !a.auto_active ? "off" : a.hold?.active ? "hold" : !a.chapter ? "idle" : "auto";
-    return { state, chapter: a.chapter?.name || "", away: !!a.away?.active };
+    return { state, chapter: a.chapter?.name || "", away: !!a.away?.active, hold: state === "hold" ? holdOf(a) : null };
+  }
+  /* what the toggle needs of a hold: when it lets go (its end, or the next chapter's time when it holds until then), as a time or null */
+  function holdOf(a) {
+    const h = a.hold || {}, nx = a.next;
+    const at = h.until ? Date.parse(h.until) : !h.timed && nx && !nx.pending && nx.at ? Date.parse(nx.at) : NaN;
+    return { at: isNaN(at) ? null : at };
+  }
+  /* "Paused · 32 min left", "Paused · 1 h 5 min left", "Paused · under a minute left", "Paused" with nothing to count to */
+  function pausedText(c, now = Date.now()) {
+    if (c.hold?.at == null) return "Paused";
+    const min = Math.floor((c.hold.at - now) / 60000);
+    return min < 1 ? "Paused · under a minute left" : `Paused · ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`} left`;
   }
   const isAuto = (state) => state === "auto" || state === "hold" || state === "idle";
   const STATE_COLOR = { auto: "var(--success-color, #43a047)", hold: "var(--orange-color, #ff9800)", idle: "#7d8ea3", off: "var(--disabled-color, #8a8a8a)", none: "var(--disabled-color, #8a8a8a)" };
@@ -284,7 +303,13 @@
     }
     disconnectedCallback() {
       store.subs.delete(this._sub);
+      this._ticker(false);
       super.disconnectedCallback();
+    }
+    /* the minutes left count down on their own clock while a hold is on, and only then */
+    _ticker(on) {
+      if (on && !this._iv) this._iv = setInterval(() => this.requestUpdate(), 20000);
+      else if (!on && this._iv) { clearInterval(this._iv); this._iv = null; }
     }
 
     _tap() {
@@ -297,6 +322,7 @@
       const h = this._hass;
       const c = cadence(h, this._eid());
       const auto = isAuto(c.state);
+      this._ticker(c.state === "hold" && this.isConnected);
       let icon, name, sub, color;
       if (auto && store.mode === "cadence") {
         const ids = store.lightIds;
@@ -312,7 +338,8 @@
         sub = c.state === "none" ? (c.missing ? "Status sensor not found" : "Not running")
           : c.state === "off" ? "Auto off"
           : c.state === "idle" ? "Nothing scheduled"
-          : `${c.chapter}${c.state === "hold" ? " · on hold" : c.away ? " · away" : ""}`;
+          : c.state === "hold" ? pausedText(c)
+          : `${c.chapter}${c.away ? " · away" : ""}`;
       }
       const label = auto ? `Show ${store.mode === "cadence" ? name : "Cadence"}: ${sub}` : `${name}: ${sub}`;
       return html`
