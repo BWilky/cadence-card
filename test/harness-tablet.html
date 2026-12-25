@@ -26,6 +26,8 @@
          5:21 PM; Dark, Late and, after midnight, Small hours are to come; by day the default beneath, "Daytime: all off".
            both-lane     its day as a lane beside Station's
            both-lines    its chapters' starts as thin rows
+           both-track    ... as a thin track on the right, each start in a row of its own
+           both-track-two   ... and Garden, eight minutes behind Exterior, with a track too
            ext-hold      a lane, and Exterior on hold: a line in the panel with a Resume of its own
                          (&script=old: script.cadence_command has no `storyline` field)
   &dark         dark theme
@@ -218,9 +220,9 @@ const HOLDS = {   // [the reason as Cadence sends it, the end ("next": when the 
   "hold-open": ["Lamp A changed at a wall control: holding until the next chapter", null, false, false],
   "hold-ends": ["Lamp A and Lamp B changed at a wall control: holding until 18:02", 32, false, false],
 };
-const SCENES = ["auto", "hold", "occ", "away", "off", "missing", ...Object.keys(HOLDS), "both-lane", "both-lines", "ext-hold"];
+const SCENES = ["auto", "hold", "occ", "away", "off", "missing", ...Object.keys(HOLDS), "both-lane", "both-lines", "both-track", "both-track-two", "ext-hold"];
 const scene = SCENES.includes(Q.get("scene")) ? Q.get("scene") : "auto";
-const BOTH = /^(both-|ext-)/.test(scene), OTHER = "sensor.cadence_exterior_status";
+const BOTH = /^(both-|ext-)/.test(scene), TRACK = scene.startsWith("both-track"), TWO = scene === "both-track-two", OTHER = "sensor.cadence_exterior_status", THIRD = "sensor.cadence_garden_status";
 const TZ = Q.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;
 const dark = Q.has("dark"), CHECK = Q.has("check");
 const IDLE = Q.has("idle") ? +Q.get("idle") : CHECK ? 0.03 : 5;
@@ -337,6 +339,11 @@ function exterior() {
     ...X.over,
   };
 }
+// a third one: Exterior's day eight minutes later
+function garden() {
+  const later = (v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) ? isoAt(Date.parse(v) + 8 * 60000) : Array.isArray(v) ? v.map(later) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, later(x)])) : v);
+  return { ...later(exterior()), friendly_name: "Cadence (Garden)" };
+}
 // eight zones in the two-column grid (six lit), two more as small buttons under it
 const ZONES = [["Lobby", "3 Lights On"], ["Hall", "4 Lights On"], ["Dining", "7 Lights On"], ["Bar", "3 Lights On"], ["Shop", "Lights Off"], ["Study", "2 Lights On"], ["Loft", "Lights Off"], ["Cellar", "6 Lights On"]];
 const SMALL = [["Kitchen", "2 Lights On"], ["Porch", "Lights Off"]];
@@ -349,6 +356,7 @@ function push() {
   const states = { "script.cadence_command": { entity_id: "script.cadence_command", state: "off", attributes: {}, last_changed: at } };
   if (!S.missing) states["sensor.cadence_status"] = { entity_id: "sensor.cadence_status", state: S.dead ? "unavailable" : S.auto ? "auto" : "off", attributes: S.dead ? {} : attributes(), last_changed: at };
   if (BOTH && !X.gone) states[OTHER] = { entity_id: OTHER, state: "auto", attributes: exterior(), last_changed: at };
+  if (TWO) states[THIRD] = { entity_id: THIRD, state: "auto", attributes: garden(), last_changed: at };
   [...ZONES, ...SMALL].forEach(([t, n]) => { states[zid(t)] = hass?.states[zid(t)] || { state: n, attributes: {}, last_changed: at }; });
   hass = {
     services: { script: { cadence_command: { fields: { command: {}, mode: {}, ...(Q.get("script") === "old" || X.old ? {} : { storyline: {} }) } } } },
@@ -376,7 +384,7 @@ function push() {
 const CONFIG = {
   type: "custom:station-cadence-tablet", idle_minutes: IDLE, section_gap: 8,
   zones: { type: "grid", columns: 2, square: false, cards: ZONES.map(([t]) => zone(t, "tile")) },
-  ...(BOTH ? { name: "Station", storylines: [{ id: "exterior", show: scene === "both-lines" ? "lines" : "lane" }] } : {}),
+  ...(BOTH ? { name: "Station", storylines: [{ id: "exterior", show: TRACK ? "track" : scene === "both-lines" ? "lines" : "lane" }, ...(TWO ? [{ id: "garden", show: "track" }] : [])] } : {}),
 };
 let smallEls = [];
 push();
@@ -511,6 +519,62 @@ if (CHECK) {
     await settle();
   }
 
+  /* another storyline in the panel, with a track of its own on the right */
+  async function trackChecks() {
+    const V = () => view().shadowRoot, $$ = (q) => [...V().querySelectorAll(q)], t = (e) => (e?.textContent || "").replace(/\s+/g, " ").trim(), at = (hhmm, d = todayStr()) => wall(d, hhmm), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const css = (e) => getComputedStyle(e), box = (e) => e.getBoundingClientRect(), head = () => (V().querySelector(".tk-head") ? $$(".tk-head > *").map(t) : null), n = TWO ? 2 : 1;
+    window.clock.freeze();
+    X.hold = false; await setScene({ hold: false });
+    const mine = $$(".tl .on-track").map((r) => `${t(r.querySelector(".tk-n"))} | ${t(r.querySelector(".tk-t"))}${+css(r.querySelector(".tk-n")).fontWeight >= 600 ? " *" : ""}`);
+    const ext = ["Small hours | 1:00 AM", "Daytime: all off | 7:42 AM", "Dusk | 5:21 PM *", "Dark | 6:13 PM", "Late | 10:30 PM", "Small hours | 1:00 AM"], late = ["Small hours | 1:08 AM", "Daytime: all off | 7:50 AM", "Dusk | 5:29 PM *", "Dark | 6:21 PM", "Late | 10:38 PM", "Small hours | 1:08 AM"];
+    ok("each start has a row of its own on the right, what runs now bold", same(mine, TWO ? ext.flatMap((x, i) => [x, late[i]]) : ext), mine);
+    ok("the heading above the timeline says whose the track is", same(head(), TWO ? ["Exterior", "Garden"] : ["Exterior"]), head());
+    ok("no brace, no switch, and nothing of it to press", !$$(".brace, .segs, .on-track button").length && $$(".on-track .mk").every((e) => e.getAttribute("role") === "img" && /^(Exterior|Garden): .+, \d+:\d\d [AP]M$/.test(e.getAttribute("aria-label"))), $$(".on-track .mk").map((e) => e.getAttribute("aria-label")));
+    ok("nothing of it moves", $$(".tl *, .tk-head *").every((e) => css(e).animationName === "none" && parseFloat(css(e).transitionDuration) === 0), "a transition or an animation");
+    const words = (r) => [...r.querySelectorAll(".gutter, .blk")].flatMap((e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), out = []; for (let x; (x = w.nextNode());) if (x.data.trim()) { const g = document.createRange(); g.selectNodeContents(x); out.push(...[...g.getClientRects()].map((b) => ({ left: b.left, right: b.right, top: b.top, bottom: b.bottom, what: x.data.trim() }))); } return out; });
+    const geometry = () => {   // the panel at the tablet's width: names whole here, so the words' own boxes will do
+      const tl = V().querySelector(".tl"), all = $$(".tl .row"), T = box(tl), bad = [], X0 = $$(".tl .row")[0].querySelectorAll(".track"), xs = [...X0].map((c) => box(c).left + box(c).width / 2), node = (r) => box(r.querySelector(".band")).top;
+      if (tl.scrollWidth > tl.clientWidth || xs.length !== n || T.right - xs[n - 1] > 30) bad.push(["the track is not at the right edge", xs, T.right]);
+      all.forEach((r, i) => [...r.querySelectorAll(".track")].forEach((c, j) => {
+        const l = c.querySelector("i"), d = c.querySelector("b"), nx = all[i + 1];
+        if (l && (Math.abs(box(l).left + box(l).width / 2 - xs[j]) > 0.6 || Math.abs(box(l).top - node(r)) > 1.1 || (nx && !l.matches(".ends") && Math.abs(box(l).bottom - node(nx)) > 0.6))) bad.push(["a line that is not one", t(r)]);
+        if (d && (Math.abs(box(d).left + box(d).width / 2 - xs[j]) > 0.6 || Math.abs(box(d).top + box(d).height / 2 - node(r)) > 0.6)) bad.push(["a dot off its line", t(r)]);
+      }));
+      const theirs = all.filter((r) => r.matches(".on-track")), ours = all.filter((r) => !r.matches(".on-track")).flatMap(words);
+      theirs.forEach((r) => words(r).forEach((w) => {
+        if (w.right > xs[0] - 6 || w.left < box(r.querySelector(".band")).right + 12 || Math.abs((w.top + w.bottom) / 2 - node(r)) > 1.6) bad.push(["its words out of their place", w.what]);
+        ours.forEach((o) => { if (Math.min(w.bottom, o.bottom) - Math.max(w.top, o.top) > 0.5) bad.push(["words of both on one line", w.what, o.what]); });
+      }));
+      ours.forEach((o) => { if (o.right > xs[0] - 6) bad.push(["under the track", o.what]); });
+      $$(".tk-n, .tk-t").forEach((e) => { if (e.scrollWidth > e.clientWidth + 1) bad.push(["cut", t(e)]); });
+      return bad;
+    };
+    ok("at the tablet's width: a line from node to node, dots on it, its words beside it, none on a line with Station's, nothing under it", !geometry().length, geometry());
+    const px = (q) => parseFloat(css(V().querySelector(q)).fontSize);
+    ok("its words are larger than on a phone, as a lane's are", px(".tk-n") >= 13 && px(".tk-t") >= 12 && px(".tk-w") >= 13, [px(".tk-n"), px(".tk-t"), px(".tk-w")]);
+
+    // drawn again for what it shows of Exterior, and for nothing else there
+    let draws = 0;
+    const v = view(), up = v.requestUpdate;
+    v.requestUpdate = function (...a) { draws += 1; return up.apply(this, a); };
+    const give = async (over) => { const st = hass.states[OTHER]; draws = 0; hass = { ...hass, states: { ...hass.states, [OTHER]: { ...st, attributes: { ...st.attributes, ...over } } } }; card.hass = hass; await settle(); return draws; };
+    const quiet = [await give({ sky: "dark", weather: "rainy", scenes: ["a"] }), await give({ last_command: { command: "auto", ok: true, at: at("17:29") } }), await give({ variant: { key: "b", label: "B" }, template: "Other" })];
+    const seen = [await give({ dry_run: true }), head()[0], await give({ auto_active: false }), head()[0]];
+    delete v.requestUpdate;
+    ok("the panel is not drawn again for what it does not show of Exterior", quiet.every((k) => k === 0), quiet);
+    ok("it is for a dry run and for auto mode, which the heading says", seen[0] > 0 && seen[2] > 0 && seen[1] === "Exterior · dry run" && seen[3] === "Exterior · dry run · auto off", seen);
+    push(); await settle();
+
+    // on hold, not there, and a view from before it
+    X.hold = true; await setScene({});
+    const held = [$$(".o-hold span").map(t), head(), geometry()]; X.hold = false; await setScene({});
+    ok("Exterior on hold: the line with its Resume as before, and the heading says paused", same(held[0], ["Exterior is paused · 43 min left", ...(TWO ? ["Garden is paused · 51 min left"] : [])]) && held[1].every((x) => / · paused$/.test(x)) && !held[2].length, held);
+    X.gone = true; await setScene({});
+    const gone = [head(), $$(".on-track").length, $$(".brace").length, $$(".tl .k-ch").length]; X.gone = false; await setScene({});
+    ok("Exterior not running: no track of its own and no name; with no other track the brace is back", same(gone, TWO ? [["Garden"], 6, 0, CHAPTERS.length] : [null, 0, 1, CHAPTERS.length]), gone);
+    window.clock.thaw(); await wait(300);
+  }
+
   try {
     ok("the tablet card is defined", !!card, "station-cadence-tablet is not a custom element");
     ok("the toggle button is defined", !!btn, "station-cadence-tablet-button is not a custom element");
@@ -553,8 +617,8 @@ if (CHECK) {
       ok("no row's text is cut off", ev.length && !cut.length, cut.map((e) => e.textContent.replace(/\s+/g, " ").trim()));
       const br = tl.querySelector(".chap.cur > .brace")?.getBoundingClientRect(), range = document.createRange();
       const ink = (e) => { range.selectNodeContents(e); return range.getBoundingClientRect(); };
-      const hit = [...tl.querySelectorAll(".chap.cur .row")].flatMap((r) => [...r.querySelectorAll(".ev-lead, .ev-rest, .b-name, .b-meta, .tag, .var, .gutter .t")]).filter((e) => ink(e).width && ink(e).right > br.left);
-      ok("the running chapter's rows keep clear of its brace", !!br && tl.querySelectorAll(".chap.cur .row.k-ev").length === 2 && !hit.length, br ? hit.map((e) => [e.textContent.trim(), ink(e).right, br.left]) : "no brace");
+      const hit = [...tl.querySelectorAll(".chap.cur .row")].flatMap((r) => [...r.querySelectorAll(".ev-lead, .ev-rest, .b-name, .b-meta, .tag, .var, .gutter .t")]).filter((e) => ink(e).width && ink(e).right > (TRACK ? tl.querySelector(".track").getBoundingClientRect().left : br.left));
+      ok(TRACK ? "the running chapter's rows keep clear of the track, and have no brace" : "the running chapter's rows keep clear of its brace", !!br !== TRACK && tl.querySelectorAll(".chap.cur .row.k-ev").length === 2 && !hit.length, br ? hit.map((e) => [e.textContent.trim(), ink(e).right, br.left]) : ["no brace", hit.map((e) => e.textContent.trim())]);
       const tb = tl.getBoundingClientRect(), pb = vr.querySelector(".panel").getBoundingClientRect(), cb = card.getBoundingClientRect();
       ok("the timeline box stays inside the panel and the tablet card, with no sideways scroll", tb.bottom <= pb.bottom + 1 && tb.right <= pb.right + 1 && pb.bottom <= cb.bottom + 1
         && pb.right <= cb.right + 1 && tl.scrollWidth <= tl.clientWidth && tl.scrollHeight > tl.clientHeight, [tb.bottom, pb.bottom, cb.bottom, tb.right, pb.right, cb.right, tl.scrollWidth, tl.clientWidth]);
@@ -747,7 +811,7 @@ if (CHECK) {
     await setScene({ trans: false, hold: false });
     ok("the fade over: no ring, the kicker as before", !vs()?.querySelector(".h-ring") && kick() === (away ? "Auto mode · away" : "Auto mode"), kick());
 
-    if (BOTH) await storylineChecks();
+    if (BOTH) await (TRACK ? trackChecks() : storylineChecks());
 
     // the page's own column gap
     ok("section_gap sets the page's column gap", document.getElementById("view").style.getPropertyValue("--ha-view-sections-column-gap") === "8px", document.getElementById("view").style.cssText);

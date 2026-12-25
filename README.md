@@ -16,7 +16,7 @@ first: see [More than one storyline](#more-than-one-storyline).
 
 ### Versions
 
-These are `cadence-card` 1.4.0, `station-cadence-view` 1.15.0 and `station-cadence-tablet` 1.3.0. They need
+These are `cadence-card` 1.4.0, `station-cadence-view` 1.16.0 and `station-cadence-tablet` 1.3.1. They need
 Cadence **0.5.0** or later (`sensor.cadence_status`). Newer features appear when the app has them, and are
 simply left out before:
 
@@ -42,7 +42,7 @@ simply left out before:
 With HACS: add this repository as a custom repository of type *Dashboard*. HACS installs
 `cadence-card.js`; add the other two by hand as above.
 
-Coming from an older version? Your dashboards need no change, but for one thing: `station-cadence-view` 1.15.0
+Coming from an older version? Your dashboards need no change, but for one thing: since 1.15.0 `station-cadence-view`
 shows the audio zones' names in full, where older versions left one speaker brand's name off the front by themselves. If
 your zones' names all start with the same words, add `zone_prefix` with those words to the phone view and the wall
 tablet card. You can do so before you update: older files ignore it.
@@ -54,9 +54,14 @@ To show a second storyline, go in this order:
    tablets and the phone apps too: a page that is already open goes on with the file it has. A screen is done when
    *This screen* in the pop-up says `Cadence card 1.4.0` (the gear on phones; `#cadence-screen` at the end of the
    address opens it as well). A browser's console names all three: `CADENCE-CARD 1.4.0`,
-   `STATION-CADENCE-VIEW 1.15.0` and `station-cadence-tablet 1.3.0`.
+   `STATION-CADENCE-VIEW 1.16.0` and `station-cadence-tablet 1.3.1`.
 3. Only when every screen shows the new version, name the storyline on a dashboard. An older card file ignores
    `storyline: exterior`: it shows the first storyline there, and its buttons command the first storyline.
+
+`show: track` came later, with `station-cadence-view` 1.16.0. An older file refuses it and shows an error in the card's
+place, on the phone view and on a wall tablet alike. So name it on a dashboard only once every screen that shows the
+dashboard has the new file. *This screen* does not tell, for it names `cadence-card` alone: reload every screen after you
+changed the `?v=`, or look for `STATION-CADENCE-VIEW 1.16.0` on its console.
 
 ## More than one storyline
 
@@ -84,7 +89,38 @@ zones:                      # your light zones, as you have them
   cards: []
 ```
 
-**A wall tablet, with a lane.** The same lines, larger, and beside Station's day a column in the colours of
+**The other one on a track of its own.** Its day is a thin line down the right side, in its chapters' colours, with a
+dot, the chapter's name and the time at each start. Every start has a row to itself, so the two never share a line: Station
+on the left, Exterior on the right. What runs outside now is in bold. The name "Exterior" stands once, above the line, and
+beside it whatever is so of it: "dry run", "paused" or "auto off". On a phone, press an entry to open Exterior's own page.
+
+```yaml
+type: custom:station-cadence-view
+name: Station
+storylines:
+  - id: exterior
+    show: track             # needs station-cadence-view 1.16.0 on every screen
+zones:                      # your light zones, as you have them
+  type: vertical-stack
+  cards: []
+```
+
+The same on a wall tablet, in larger words:
+
+```yaml
+type: custom:station-cadence-tablet
+name: Station
+storylines:
+  - id: exterior
+    show: track
+zones:                      # your zone tiles, as you have them
+  type: grid
+  columns: 2
+  square: false
+  cards: []
+```
+
+**A wall tablet, with a lane.** The same lines as on the phone, larger, and beside Station's day a column in the colours of
 Exterior's chapters, so that you see at a glance what is on outside. While Exterior is on hold the
 panel says "Exterior is paused · 32 min left", with a Resume for it.
 
@@ -115,7 +151,7 @@ What each entry of `storylines` takes:
 | --- | --- | --- |
 | `id` | required | The storyline's id in Cadence |
 | `name` | as Cadence calls it | What it is called on this card |
-| `show` | `lines` | In the first one's timeline: `lines`, its chapters' starts as thin rows; `lane`, the same rows and its day as a column; `none`, neither |
+| `show` | `lines` | In the first one's timeline: `lines`, its chapters' starts as thin rows; `lane`, the same rows and its day as a column; `track`, a thin line of its own on the right, each start in a row to itself (needs `station-cadence-view.js` 1.16.0); `none`, nothing |
 | `controls` | `full` | What the card may do to it (below). A wall tablet offers Resume and nothing else, whatever this says |
 
 And what `controls` allows:
@@ -128,12 +164,16 @@ And what `controls` allows:
 
 - A line stands also where the other storyline goes back to its default: "Exterior · Daytime: all off" tells when
   its lights go off.
-- A chapter that starts within ten minutes of another shares its line.
+- A chapter that starts within ten minutes of another shares its line. On a track each has a row of its own.
+- Beside a track there is no brace round the running chapter. The track goes on under *Tomorrow* when it is known until
+  when its last chapter runs. With auto mode off there it stops at Now, and what would still have started is faint.
+- Two storylines can have a track each, side by side, and one card can mix `lines`, `lane` and `track`.
 - A dot on the switch says that the storyline not shown is on hold.
 - A storyline whose auto mode is off keeps its panel, with *Turn on auto*. One that Cadence is not running reads
-  "Exterior is not running", and draws no lines and no lane.
+  "Exterior is not running", and draws no lines, no lane and no track.
 - While the other storyline is in a dry run, each of its lines ends in "dry run", and so does the line that says it is
-  paused. Cadence only logs what it would do there, so the lights need not be as the line says.
+  paused. A track says it once, beside its name. Cadence only logs what it would do there, so the lights need not be
+  as the line says.
 - The light zones, the strip and the tiles above the panel are always the first storyline's.
 - Away times are the whole site's: ending Away from one storyline ends it for all. The other storyline's Away page
   is offered with `controls: full`, once Away is set up for that storyline.
@@ -301,7 +341,7 @@ type: custom:station-cadence-tablet-button   # the toggle, anywhere on the same 
   tablets.
 - Each screen flips on its own, and a reload starts on Cadence.
 - While a hold is on, the toggle tile (with the zone tiles showing) reads "Paused · 32 min left", kept up to date (version 1.1.0; the panel's hold box comes with `station-cadence-view.js` 1.13.0).
-- It needs `station-cadence-view.js` 1.10.0 or later loaded as a resource too (1.14.0 for `storylines`, 1.15.0 for `zone_prefix`; an
+- It needs `station-cadence-view.js` 1.10.0 or later loaded as a resource too (1.14.0 for `storylines`, 1.15.0 for `zone_prefix`, 1.16.0 for `track`; an
   older one ignores it): the
   panel is that card's own. Without it the zone tiles simply stay.
 - What changes in another storyline and is not shown here (its sky, music, motion, looks) does not make the

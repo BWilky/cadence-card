@@ -52,7 +52,9 @@
  *     - id: exterior                                   top of the panel; not with `storyline`)
  *       name: Exterior                                (default: as its entity is)
  *       show: lines                                   (in the first one's timeline: lines = its chapters' starts as thin rows, a press
- *                                                      opens its pop-up; lane = the same rows and its day as a column; none)
+ *                                                      opens its pop-up; lane = the same rows and its day as a column; track = a thin
+ *                                                      line of its own on the right with their names beside it, each in a row of its
+ *                                                      own; none)
  *       controls: full                                (as above)
  *   script: script.cadence_command                    (default)
  *   height: calc(100dvh - 262px)                      (area it fills; default)
@@ -129,6 +131,8 @@
  *   quiet row where it takes over), a chapter that starts after midnight (before "Tomorrow", and from its own time once it runs),
  *   and a start by the sun that may come sooner by light.
  * 1.15.0: `zone_prefix`: what to leave off the front of the audio zones' names. Until now one brand's name was left off by itself.
+ * 1.16.0: `show: track` for an entry of `storylines`: a thin line down the right of the first one's timeline, in the colours of what that
+ *   storyline runs, a dot and a row for each start (never on a line with the first one's words), its name once above. No brace beside it.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -144,7 +148,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.15.0";
+  const VERSION = "1.16.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -244,7 +248,7 @@
     if (!sid) throw new Error(`"${key}" does not say which storyline: give it as Cadence has it, such as "exterior"`);
     if (!/^[a-z0-9_]{1,32}$/.test(sid)) throw new Error(`"${key}" is small letters, digits and _, at most 32 of them, not "${sid}"`);
     if (sid === "main") throw new Error(`"${key}" is for the others: the first storyline is shown without being named`);
-    return { id: sid, name: name ? String(name) : null, show: oneOf("show", show, ["lines", "lane", "none"]), controls: oneOf("controls", controls, ["full", "basic", "none"]) };
+    return { id: sid, name: name ? String(name) : null, show: oneOf("show", show, ["lines", "lane", "track", "none"]), controls: oneOf("controls", controls, ["full", "basic", "none"]) };
   }
   /* The storylines beside the first that a config names: [{id, name, show, controls}]. With `storyline` that one alone, with the
      card's own `name` and `controls`; or the list in `storylines`. Throws, in words, on one that cannot be. */
@@ -689,32 +693,55 @@
     const from = ch && !list.some((h) => h.cur) && String(ch.start) < String(m.date) ? { k: isDefault(ch.id) ? "dfl" : "ch", x: 0, stop: ends, r: ch } : null;
     return { list, from };
   }
+  /* Where a row stands, in minutes since today's midnight: tomorrow's rows as well */
+  const rowMin = (x) => (x.k === "day" ? 1440 : x.k === "tch" || x.tmr ? x.a : x.x);
+  /* until when a heading runs that nothing follows, when that is known: its own end, or tomorrow's first start after a chapter of the
+     night; null where nobody can say, and for one that the day's own end cuts off */
+  const knownEnd = (h) => (h.stop != null ? h.stop : h.open || h.x < 1440 ? null : h.b);
   /* The other storylines' starts among the first one's rows: thin rows {k: "mk", t, x, band, parts: [{sid, who, off, hs}]}, those
      within 10 minutes on one, but never one that has been with one still to come. A storyline with a lane has its day in every row
      up to Tomorrow (up to Now while its auto mode is off): `ln`, one for each lane: null, or {c: colour, top: it begins here, low:
      the default, part: how much of the way to the next row, when it ends before that}.
-     others: [{sid, who, lane, off, dry, heads}] (headsOf). The first one's rows are not changed, but for `ln`. */
+     A storyline with a track has a row for each start, whatever stands near it (`on`: which track; `left`: the state of the band, which is
+     none of its own and goes on as it was, null above the first one's first row), and its day in every row as `tk`,
+     one for each track: null, or as in a lane, with `dot`: it starts here, `ahead`: what the line stands for has not started, or is
+     tomorrow's part, and `line`: false where only the dot is left, for a start that will not come. A track goes on under Tomorrow as far as
+     the end of what runs then is known.
+     others: [{sid, who, lane, track, off, dry, heads}] (headsOf). The first one's rows are not changed, but for `ln` and `tk`. */
   function weave(rows, others) {
-    const nowAt = rows.find((x) => x.k === "now")?.x ?? null, marks = [];
-    const one = (o, h) => marks.push({ k: "mk", t: h.t, x: h.x, parts: [{ ...o, hs: [h] }] });
-    others.flatMap((o) => o.heads.list.map((h) => ({ o, h }))).sort((p, q) => p.h.x - q.h.x).forEach(({ o, h }) => {
-      const last = marks[marks.length - 1];
+    const nowAt = rows.find((x) => x.k === "now")?.x ?? null, lined = [], lanes = others.filter((o) => o.lane), tracks = others.filter((o) => o.track);
+    const one = (o, h) => lined.push({ k: "mk", t: h.t, x: h.x, parts: [{ ...o, hs: [h] }] });
+    others.filter((o) => !o.track).flatMap((o) => o.heads.list.map((h) => ({ o, h }))).sort((p, q) => p.h.x - q.h.x).forEach(({ o, h }) => {
+      const last = lined[lined.length - 1];
       if (!last || h.x - last.x > 10 || (nowAt != null && last.x <= nowAt && h.x > nowAt)) return one(o, h);
       const p = last.parts.find((q) => q.sid === o.sid);
       if (p) p.hs.push(h); else last.parts.push({ ...o, hs: [h] });
     });
-    const tops = others.filter((o) => o.lane && o.heads.from);   // with a lane, what runs from yesterday has its name at the top
-    if (tops.length) marks.unshift({ k: "mk", top: true, t: rows[0]?.t, x: 0, parts: tops.map((o) => ({ ...o, hs: [o.heads.from] })) });
-    const out = [], lanes = others.filter((o) => o.lane), run = lanes.map(() => null);
-    let band = rows[0]?.band || "lit", tmr = false;
+    const tops = lanes.filter((o) => o.heads.from);   // with a lane or a track, what runs from yesterday has its name at the top
+    if (tops.length) lined.unshift({ k: "mk", top: true, t: rows[0]?.t, x: 0, parts: tops.map((o) => ({ ...o, hs: [o.heads.from] })) });
+    const tracked = tracks.flatMap((o, on) => [o.heads.from, ...o.heads.list].filter(Boolean)
+      .map((h) => ({ k: "mk", on, top: h === o.heads.from, t: h.t || rows[0]?.t, x: h.x, parts: [{ ...o, hs: [h] }] })));
+    const marks = tracked.length ? [...lined, ...tracked].sort((p, q) => !!q.top - !!p.top || p.x - q.x) : lined;
+    const out = [], run = lanes.map(() => null), runs = tracks.map(() => null);
+    let band = rows[0]?.band || "lit", tmr = false, drawn = null;
     const add = (x) => {
       if (x.k === "mk") x.band = band;
+      if (x.on == null) drawn = x.band; else x.left = drawn;
       tmr ||= x.k === "day";
+      const quiet = (o) => o.off && (x.k === "now" || x.band === "ahead");   // its auto mode is off: nothing of what follows will come
       if (lanes.length) x.ln = lanes.map((o, i) => {
         const h = x.k === "mk" ? x.parts.find((p) => p.sid === o.sid)?.hs.slice(-1)[0] : null;
         if (h) run[i] = h;
         else if (tmr || (run[i]?.stop != null && x.x >= run[i].stop)) run[i] = null;
-        return run[i] && !(o.off && (x.k === "now" || x.band === "ahead")) ? { c: run[i].r.color, top: !!h, low: run[i].k === "dfl", stop: run[i].stop } : null;
+        return run[i] && !quiet(o) ? { c: run[i].r.color, top: !!h, low: run[i].k === "dfl", stop: run[i].stop } : null;
+      });
+      if (tracks.length) x.tk = tracks.map((o, i) => {
+        const starts = x.on === i;
+        if (starts) runs[i] = { h: x.parts[0].hs[0], ahead: x.band === "ahead" };
+        const { h, ahead } = runs[i] || {}, stop = h && knownEnd(h);
+        if (h && !starts && (stop != null ? rowMin(x) >= stop : tmr)) runs[i] = null;
+        const line = !!runs[i] && !quiet(o);
+        return line || (starts && !x.top) ? { c: h.r.color, low: h.k === "dfl", dot: starts && !x.top, ahead: ahead || tmr, line, stop } : null;
       });
       out.push(x);
       band = x.k === "now" ? "ahead" : x.band;
@@ -725,9 +752,9 @@
     }
     marks.forEach(add);
     // an end that no row stands at: the rows are not to scale, so the stretch goes its share of the way, short of the next one
-    out.forEach((x, i) => x.ln?.forEach((l) => {
-      const n = out[i + 1], to = n?.k === "day" ? 1440 : n?.x;
-      if (l?.stop != null && l.stop < to) l.part = Math.max(0.15, Math.min(0.8, (l.stop - x.x) / (to - x.x)));
+    out.forEach((x, i) => [...(x.ln || []), ...(x.tk || [])].forEach((l) => {
+      const n = out[i + 1], from = rowMin(x), to = n && rowMin(n);
+      if (l?.stop != null && l.stop < to) l.part = Math.max(0.15, Math.min(0.8, (l.stop - from) / (to - from)));
     }));
     return out;
   }
@@ -1613,8 +1640,9 @@
       if (had?.st !== st) this._seen.set(sid, (had = { st, m: norm(st.state, st.attributes || {}) }));
       return { m: had.m };
     }
-    /* the storylines beside the card's own whose starts its timeline shows: [{sid, who, lane, off, dry, heads}]. Their rows are worked
-       out once a minute, or when their entity changes; one whose day cannot be read is left out, and the timeline stands */
+    /* the storylines beside the card's own whose starts its timeline shows: [{sid, who, lane, track, off, dry, held, heads}]. Their rows are
+       worked out once a minute, or when their entity changes; one whose day cannot be read is left out, and the timeline stands; so is one
+       with a track and nothing to draw on it */
     _beside(m) {
       const min = Math.floor(Date.now() / 60000);
       return this._others.filter((s) => s.show !== "none").map((s) => {
@@ -1625,7 +1653,9 @@
           try { had.heads = headsOf(this._hass, o); }
           catch (err) { had.heads = null; if (!tlFailed) { tlFailed = true; console.error("[station-cadence-view] timeline", err); } }
         }
-        return had.heads && { sid: s.id, who: this._who(s.id), lane: s.show === "lane", off: !o.auto_active, dry: o.dry_run, heads: had.heads };
+        const track = s.show === "track";
+        if (!had.heads || (track && !had.heads.from && !had.heads.list.length)) return null;
+        return { sid: s.id, who: this._who(s.id), lane: s.show === "lane", track, off: !o.auto_active, dry: o.dry_run, held: stateOf(o) === "hold", heads: had.heads };
       }).filter(Boolean);
     }
 
@@ -1961,10 +1991,10 @@
         </ha-card>`;
     }
 
-    /* the timeline's rows: {heads, body} */
+    /* the timeline's rows: {heads, lanes: how many, tracks: the storylines that have one, body} */
     _timeline(m, nowMin, beside) {
       const h = this._hass, own = rowsOf(h, m), heads = own.filter(isHead), groups = [];
-      const rows = beside.length ? weave(own, beside) : own, lanes = beside.filter((o) => o.lane).length;
+      const rows = beside.length ? weave(own, beside) : own, lanes = beside.filter((o) => o.lane).length, tracks = beside.filter((o) => o.track);
       musicPlan(heads, h, nowMin).forEach((mi, i) => { heads[i].mi = mi; });
       const lead = new Set(heads);
       rows.forEach((x) => { if (lead.has(x) || x.k === "day" || !groups.length) groups.push([]); groups[groups.length - 1].push(x); });
@@ -1977,13 +2007,13 @@
       const carry = on && !until ? `← ${co.name} from yesterday`
         : co?.until && nowMin != null && minOf(co.until) > nowMin ? `← ${co.name} from yesterday runs until ${isDefault(nx?.id) && nx.pending ? `${nx.name} starts` : until}`
         : !pre ? "" : co?.name ? `← ${co.name} from yesterday${until ? `, until ${until}` : ""}` : "← From yesterday";
-      return { heads, lanes, body: html`
+      return { heads, lanes, tracks, body: html`
         ${m.events && m.events_dropped > 0 ? html`<div class="dropped" role="listitem">${m.events_dropped} earlier event${m.events_dropped === 1 ? "" : "s"} not shown</div>` : ""}
         ${carry ? html`<div class="carry" role="listitem">${carry}</div>` : ""}
         ${heads.length ? "" : html`<div class="empty" role="listitem">No chapters today${m.template ? "" : ": no template runs"}.</div>`}
         ${groups.map((g) => html`
           <div class="chap ${g[0].k === "day" ? "tmr" : !lead.has(g[0]) ? "pre" : g[0].cur ? "cur" : ""}" role="none" style=${lead.has(g[0]) ? `--c:${g[0].r.color || "var(--rail-done)"}` : ""}>
-            ${g[0].cur ? html`<i class="brace" aria-hidden="true"><i></i><i></i></i>` : ""}
+            ${g[0].cur && !tracks.length ? html`<i class="brace" aria-hidden="true"><i></i><i></i></i>` : ""}
             ${g.map((x) => this._row(m, x, nowMin))}
           </div>`)}` };
     }
@@ -1997,7 +2027,7 @@
       // a timeline that cannot be built falls back to one without the other storylines, then to an older Cadence's rows, then to none:
       // the hero still draws
       const beside = this._sid === this._own ? this._beside(m) : [];
-      let tl = { heads: [], lanes: 0, body: "" };
+      let tl = { heads: [], lanes: 0, tracks: [], body: "" };
       for (const build of [beside.length && (() => this._timeline(m, nowMin, beside)), () => this._timeline(m, nowMin, []), () => this._timeline(older(m), nowMin, [])]) {
         if (!build) continue;
         try { tl = build(); break; }
@@ -2014,7 +2044,7 @@
       const dry = m.dry_run ? html`<span class="dry" title="Cadence logs what it would do and leaves the building alone">Dry run</span>` : "";
       const resume = html`<button class="h-resume" ?disabled=${this._busy} @click=${(e) => this._resume(e)}><ha-icon icon="mdi:play"></ha-icon>Resume</button>`;
       return html`
-        <ha-card class="panel ${this._ro ? "ro" : ""}" style="--sc:${color}${tl.lanes ? `;--lw:${tl.lanes * 22}px` : ""}">
+        <ha-card class="panel ${this._ro ? "ro" : ""}" style="--sc:${color}${tl.lanes ? `;--lw:${tl.lanes * 22}px` : ""}${tl.tracks.length ? `;--tw:${tl.tracks.length * 22}px` : ""}">
           ${segs}
           <div class="hero">
             <div class="h-top">
@@ -2069,7 +2099,8 @@
             </div>
             ${this._ro || this._may("all") ? html`<button class="skip" @click=${(e) => this._openSheet("today", e)}>Skip ahead<ha-icon icon="mdi:chevron-right"></ha-icon></button>` : ""}
           </div>
-          <div class="tl${tl.lanes ? " laned" : ""}" @scroll=${(e) => this._onTlScroll(e.currentTarget)} @wheel=${inp} @pointerdown=${inp} @keydown=${inp} role="list" aria-label="Today's chapters">${tl.body}</div>
+          ${tl.tracks.length ? this._trackHead(tl.tracks) : ""}
+          <div class="tl${tl.lanes ? " laned" : ""}${tl.tracks.length ? " tracked" : ""}" @scroll=${(e) => this._onTlScroll(e.currentTarget)} @wheel=${inp} @pointerdown=${inp} @keydown=${inp} role="list" aria-label="Today's chapters">${tl.body}</div>
         </ha-card>`;
     }
 
@@ -2108,6 +2139,31 @@
     _lanes(x) {
       return !x.ln ? "" : html`<div class="lanes">${x.ln.map((l) => html`<div class="lane">${l ? html`<i class="${l.top ? "top" : ""} ${l.low ? "low" : ""} ${l.part ? "ends" : ""}" style="--l:${l.c || "var(--rail-done)"}${l.part ? `;--part:${l.part}` : ""}"></i>` : ""}</div>`)}</div>`;
     }
+    /* above the timeline, once: whose the tracks are, in their order, and what is so of each: its rows do not say it */
+    _trackHead(tracks) {
+      return html`<div class="tk-head">${tracks.map((o) => {
+        const so = [o.dry && "dry run", o.off ? "auto off" : o.held && "paused"].filter(Boolean).map((w) => ` · ${w}`).join("");
+        return html`<span class="tk-o"><span class="tk-w">${o.who}</span>${so ? html`<span class="tk-s">${so}</span>` : ""}</span>`;
+      })}</div>`;
+    }
+    /* the tracks at a row's right edge: what each runs from this row's time to the next one's, and a dot where it starts */
+    _tracks(x) {
+      return !x.tk ? "" : html`<div class="tracks">${x.tk.map((l) => html`<div class="track ${l?.ahead ? "ahead" : ""}" style=${l && !l.low && l.c ? `--l:${l.c}` : ""}>${l?.line ? html`<i class="${l.low ? "low" : ""} ${l.part ? "ends" : ""}" style=${l.part ? `--part:${l.part}` : ""}></i>` : ""}${l?.dot ? html`<b></b>` : ""}</div>`)}</div>`;
+    }
+    /* a start on a track: its name and its time, beside the line and nothing at the left. The heading says whose it is; a screen reader is
+       told here, as on a line */
+    _trackRow(x) {
+      const p = x.parts[0], s = p.hs[0], ahead = x.band === "ahead", when = x.top ? "" : startOf(this._hass, s), gone = p.off && ahead;
+      const says = `${p.who}: ${[s.r.name, when].filter(Boolean).join(", ")}${gone ? " · auto off" : ""}${p.dry ? " · dry run" : ""}`, cls = `mk ${s.cur || x.top ? "on" : ""}`;
+      const body = html`<span class="tk-n">${s.r.name}</span>${when ? html`<span class="tk-t">${when}</span>` : ""}`;
+      return html`
+        <div class="row k-mk on-track ${ahead ? "b-ahead" : ""} b-${x.left || x.band} ${x.left ? "" : "first"} ${x.top ? "top" : ""} ${gone ? "gone" : ""}" role="listitem" data-t=${x.t}>
+          <div class="gutter"></div>
+          <div class="band"><span class="node"></span></div>${this._lanes(x)}
+          <div class="blk">${this._ro ? html`<span class=${cls} role="img" aria-label=${says}>${body}</span>`
+            : html`<button class=${cls} @click=${(e) => this._openMark(p.sid, e)} aria-label=${`${says}. Open ${p.who}`}>${body}</button>`}</div>${this._tracks(x)}
+        </div>`;
+    }
     /* other storylines' starts at one time: a dot for each, whose they are and their names; a press opens that storyline. In a dry
        run each says so: Cadence changes nothing there, and these must not say that lights are on */
     _markRow(x) {
@@ -2122,18 +2178,18 @@
             const cls = `mk ${p.hs.some((s) => s.cur) ? "on" : ""}`;   // what it runs now
             return this._ro ? html`<span class=${cls}>${body}</span>`
               : html`<button class=${cls} @click=${(e) => this._openMark(p.sid, e)} aria-label=${`${p.who}: ${p.hs.map((s) => [s.r.name, when(s)].filter(Boolean).join(", ")).join("; ")}${off}${dry}. Open ${p.who}`}>${body}</button>`;
-          })}</div>
+          })}</div>${this._tracks(x)}
         </div>`;
     }
 
     _row(m, x, nowMin) {
       const h = this._hass;
-      if (x.k === "mk") return this._markRow(x);
+      if (x.k === "mk") return x.on == null ? this._markRow(x) : this._trackRow(x);
       const cls = `row k-${x.k} b-${x.band}${x.e?.type === "hold" ? " e-hold" : ""}`;
       if (x.k === "now") return html`
         <div class=${cls} role="listitem" data-t=${x.t}>
           <div class="gutter" role="img" aria-label=${`Now, ${fmtT(h, x.t)}`}><span class="now-pill" aria-hidden="true">Now</span></div>
-          <div class="band"><span class="node"></span></div>${this._lanes(x)}<div class="blk"></div>
+          <div class="band"><span class="node"></span></div>${this._lanes(x)}<div class="blk"></div>${this._tracks(x)}
         </div>`;
       if (x.k === "day") {
         const d = fmtDay(h, x.date), tpl = x.template && `${x.template}${x.pending ? " · may change" : ""}`;
@@ -2141,7 +2197,7 @@
           <div class=${cls} role="listitem" data-t=${x.t}>
             <div class="gutter"></div>
             <div class="band"><span class="node"></span></div>${this._lanes(x)}
-            <div class="blk"><span class="d-lbl">Tomorrow${d ? ` · ${d}` : ""}</span>${tpl ? html`<span class="d-tpl">${tpl}</span>` : ""}<i class="d-rule"></i></div>
+            <div class="blk"><span class="d-lbl">Tomorrow${d ? ` · ${d}` : ""}</span>${tpl ? html`<span class="d-tpl">${tpl}</span>` : ""}<i class="d-rule"></i></div>${this._tracks(x)}
           </div>`;
       }
       if (x.k === "dfl") {   // the default beneath, where it takes over: its name, and nothing else
@@ -2150,7 +2206,7 @@
           <div class="${cls} ${r.pending ? "wait" : ""}" role="listitem" data-t=${x.t} style=${x.tmr ? `--c:${r.color || "var(--rail-done)"}` : ""}>
             <div class="gutter"><span class="t">${startOf(h, x)}</span></div>
             <div class="band"><span class="node"></span></div>${this._lanes(x)}
-            <div class="blk"><span class="ev-rest">${r.name}</span></div>
+            <div class="blk"><span class="ev-rest">${r.name}</span></div>${this._tracks(x)}
           </div>`;
       }
       if (x.k !== "ch" && x.k !== "tch") {
@@ -2159,7 +2215,7 @@
           <div class=${cls} role="listitem" data-t=${x.t}>
             <div class="gutter"><span class="t">${fmtT(h, x.t)}</span></div>
             <div class="band"><span class="node"><ha-icon .icon=${icon}></ha-icon></span></div>${this._lanes(x)}
-            <div class="blk">${lead ? html`<b class="ev-lead">${lead}</b><span class="ev-rest">${rest ? ` · ${rest}` : ""}</span>` : html`<span class="ev-rest">${rest}</span>`}</div>
+            <div class="blk">${lead ? html`<b class="ev-lead">${lead}</b><span class="ev-rest">${rest ? ` · ${rest}` : ""}</span>` : html`<span class="ev-rest">${rest}</span>`}</div>${this._tracks(x)}
           </div>`;
       }
       const { r, a, b, cur, past, from, end, open, next, mi } = x;
@@ -2194,7 +2250,7 @@
                 const on = (cur && m.variant?.key === v.key) || forced === v.label;
                 return html`<span class="var ${on ? "on" : ""}">${v.label}</span>`;
               })}</div>` : ""}
-          </div>
+          </div>${this._tracks(x)}
         </div>`;
     }
 
@@ -2595,6 +2651,8 @@
         .pre { --c: var(--rail-done); }
         .row { position: relative; display: grid; grid-template-columns: 62px 22px 1fr; }
         .laned .row { grid-template-columns: 62px 22px var(--lw) 1fr; }
+        .tracked .row { grid-template-columns: 62px 22px 1fr var(--tw); }
+        .laned.tracked .row { grid-template-columns: 62px 22px var(--lw) 1fr var(--tw); }
         .k-ch, .k-tch { min-height: 52px; }
         .k-day { min-height: 44px; }
         .k-ev, .k-sun, .k-dfl { min-height: 40px; }
@@ -2632,8 +2690,37 @@
         .laned .mk { font-size: 13.5px; color: var(--primary-text-color); }
         .laned .mk.on { font-weight: 600; }
         .laned .k-mk .dots { display: none; }
+        /* a track: another storyline's day as a thin line at the right edge, a dot at each start and its name and time beside it, in a row of
+           its own. The dot and the line have odd widths both, so that a screen's pixels keep one in the middle of the other */
+        .tracks { display: flex; }
+        .track { --l: color-mix(in srgb, var(--primary-text-color, #e1e1e1) 34%, var(--bg)); position: relative; flex: 1; }
+        .track i { position: absolute; top: 17px; bottom: calc(-18px - var(--air, 0px)); left: 9.5px; width: 3px; background: var(--l); }   /* (from 1 px over the row above, as a lane) */
+        .track i.low { top: 18px; left: 10.5px; width: 1px; }
+        .track i.ends { bottom: auto; height: calc((100% + var(--air, 0px)) * var(--part)); border-radius: 0 0 2px 2px; }
+        .on-track.top .track i { top: 0; border-radius: 2px 2px 0 0; }
+        .track.ahead i { background: color-mix(in srgb, var(--l) 45%, var(--bg)); }
+        .tl > .chap:last-child > .row:last-child .track i:not(.ends) { bottom: 0; }
+        .track b { position: absolute; top: 13.5px; left: 6.5px; width: 9px; height: 9px; border-radius: 50%; background: var(--l); box-shadow: 0 0 0 2px var(--bg); }
+        .track.ahead b { background: var(--bg); box-shadow: 0 0 0 2px var(--bg), inset 0 0 0 2px var(--l); }
+        .on-track.first > .band { visibility: hidden; }
+        .k-mk.on-track .blk { flex-flow: row; justify-content: flex-end; }
+        .on-track .mk { min-width: 0; gap: 7px; align-items: baseline; font-size: 12.5px; color: var(--secondary-text-color); }
+        .on-track button.mk::after { right: calc(-4px - var(--tw)); }   /* the dot too */
+        .tk-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+        .tk-t { flex: none; font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .on-track .mk.on .tk-n { font-weight: 600; color: var(--primary-text-color); }
+        .gone .mk, .gone .track b { opacity: .55; }   /* what will not start: its auto mode is off */
+        .tk-head { display: flex; flex-shrink: 0; justify-content: flex-end; gap: 14px; height: 16px; padding: 0 18px 0 14px; font-size: 12px; line-height: 16px; white-space: pre; }
+        .tk-o { display: flex; align-items: baseline; min-width: 0; }
+        .tk-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+        .tk-s { flex: none; font-size: 11px; color: var(--secondary-text-color); }
+        .ro .tk-head { font-size: 13px; }
+        .ro .tk-s, .ro .tk-t { font-size: 12px; }
+        .ro .on-track .mk { font-size: 13.5px; }
         .chap.cur { position: relative; }
         .chap.cur .blk { padding-right: 26px; }
+        .tracked .chap .blk { padding-right: 0; }   /* no brace beside a track, and its own column keeps the words from the line */
+        .tracked .chap .on-track .blk { padding-right: 4px; }
         .brace { position: absolute; top: 2px; bottom: 2px; right: 0; width: 14px; pointer-events: none; color: var(--c); }
         .brace i { position: absolute; inset: 0 0 50%; }
         .brace i + i { inset: 50% 0 0; transform: scaleY(-1); }
@@ -2663,6 +2750,7 @@
         .k-now { --now: color-mix(in srgb, var(--primary-color, #03a9f4) 70%, #000); }
         .k-now::before { content: ""; position: absolute; left: 50px; right: 0; top: 18px; height: 1px; background: var(--primary-color, #03a9f4); pointer-events: none; }
         .cur > .k-now { margin-right: 20px; }
+        .tracked .cur > .k-now { margin-right: 0; }
         .k-now .gutter { display: flex; align-items: flex-start; justify-content: flex-end; padding: 9px 6px 0 0; }
         .k-now .node { visibility: hidden; }
         .now-pill { position: relative; padding: 0 7px; border-radius: 999px; background: var(--now); color: #fff;
@@ -2698,13 +2786,19 @@
         .var { padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 19px; color: var(--secondary-text-color);
           box-shadow: inset 0 0 0 1px var(--divider-color, rgba(120,120,120,.25)); }
         .var.on { color: var(--primary-text-color); font-weight: 500; background: var(--bg); box-shadow: inset 0 0 0 1px var(--divider-color, rgba(120,120,120,.25)), 0 1px 2px rgba(0,0,0,.06); }
-        .dropped, .carry, .empty { padding: 6px 0 8px calc(88px + var(--lw, 0px)); font-size: 12px; color: var(--secondary-text-color); }
+        .dropped, .carry, .empty { padding: 6px var(--tw, 0px) 8px calc(88px + var(--lw, 0px)); font-size: 12px; color: var(--secondary-text-color); }
         .k-day .node { visibility: hidden; }
         .k-day .blk { flex-direction: row; align-items: center; gap: 8px; margin: 0 0 0 4px; padding: 10px 0 0 10px; line-height: 16px; white-space: nowrap; }
         .d-lbl { flex-shrink: 0; font-size: 11.5px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: var(--secondary-text-color); }
         .d-tpl { min-width: 0; padding: 0 9px; border-radius: 999px; font-size: 11.5px; font-weight: 500; line-height: 19px; overflow: hidden; text-overflow: ellipsis;
           box-shadow: inset 0 0 0 1px var(--rail); }
         .d-rule { flex: 1; min-width: 0; height: 1px; background: var(--rail); }
+        /* beside tracks there is less room: a chapter's second line wraps, the template's name goes under the date, neither is cut; no rule */
+        .tracked .b-meta { align-items: flex-start; white-space: normal; text-wrap: pretty; }
+        .tracked .b-meta ha-icon { margin-top: 1.5px; }
+        .tracked .k-day .blk { flex-wrap: wrap; align-content: flex-start; gap: 4px 8px; padding-bottom: 6px; }
+        .tracked .d-tpl { max-width: 100%; }
+        .tracked .d-rule { display: none; }
         .k-tch .b-name { font-weight: 400; color: color-mix(in srgb, var(--primary-text-color) 80%, var(--bg)); }
 
         .toast { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; max-width: calc(100% - 32px);

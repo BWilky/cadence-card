@@ -77,7 +77,19 @@
            both-hold      8:00 PM, Exterior is on hold: the dot on the switch
            both-small     2:00 AM, Exterior's Small hours runs
            both-long      5:50 PM, long names, and a third storyline, Garden, eight minutes behind Exterior
-                          (&show=lines, lane or none; &tablet=1: as on a wall tablet: panel_only and readonly, 415 x 640 px)
+                          (&show=lines, lane, track or none; &tablet=1: as on a wall tablet: panel_only and readonly, 415 x 640 px)
+         Exterior with a track of its own on the right (`show: track`): a row for each of its starts, no words of both on one.
+           both-track            8:30 PM, an ordinary evening: Dark runs outside, Late and Small hours are to come
+           both-track-late       11:10 PM, Late runs, one start still to come
+           both-track-long       8:30 PM, long names, of the storyline and of its chapters
+           both-track-two        8:30 PM, Garden, eight minutes behind Exterior, has a track too
+           both-track-mixed      8:30 PM, Exterior in lines, Garden a track, and a fourth storyline, Yard, nine minutes behind Exterior, a lane
+           both-track-dry        8:30 PM, Exterior is in a dry run
+           both-track-hold       8:00 PM, ... on hold
+           both-track-off        8:30 PM, ... its auto mode is off
+           both-track-yesterday  12:20 AM, last evening's Late runs on until 1:00 AM
+           both-track-small      2:00 AM, Small hours runs; tonight's ends after midnight, at sunrise
+           both-track-missing    8:30 PM, Exterior's entity is not there
   &auto=off     auto mode turned off for today (strip layout, or the tile row with &tiles)
   &tiles=3      the tile row (config `actions`) with that many action tiles, 1 to 3, instead of the strip / switch card.
   &dark         dark theme
@@ -224,7 +236,8 @@ const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active",
   "activity", "fading", "quiet", "old", "swap", "midnight", "odd", "change", "broken",
   "hold-reason", "hold-long", "hold-timed", "hold-none", "hold-pending", "hold-open", "hold-ends", "ends",
   "ext-day", "ext-dusk", "ext-late", "ext-small", "ext-hold", "ext-dry", "ext-missing",
-  "both-lines", "both-lane", "both-switch", "both-off", "both-hold", "both-small", "both-long"];
+  "both-lines", "both-lane", "both-switch", "both-off", "both-hold", "both-small", "both-long",
+  ...["", "-late", "-long", "-two", "-mixed", "-dry", "-hold", "-off", "-yesterday", "-small", "-missing"].map((k) => `both-track${k}`)];
 /* the hold scenes: [the reason as Cadence sends it, when it ends ("HH:MM" or null), timed] */
 const HOLDS = {
   "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control: holding until 18:30", "18:30", false],
@@ -238,13 +251,14 @@ const HOLDS = {
 // the activity scenes and the wall-clock time each one starts at, today
 const PINNED = { ...Object.fromEntries(Object.keys(HOLDS).map((k) => [k, "17:58"])), activity: "17:00", broken: "17:00", fading: "18:38", quiet: "17:00", old: "17:00", swap: "17:00", midnight: Q.has("early") ? "23:59:40" : "00:20", odd: "17:00",
   change: Q.has("late") ? "18:30:40" : Q.has("missing") ? "18:35" : "18:29:30", ends: "08:00",
-  "both-lines": "17:50", "both-lane": "17:50", "both-switch": "17:50", "both-off": "17:50", "both-hold": "20:00", "both-small": "02:00", "both-long": "17:50" };
+  "both-lines": "17:50", "both-lane": "17:50", "both-switch": "17:50", "both-off": "17:50", "both-hold": "20:00", "both-small": "02:00", "both-long": "17:50",
+  ...Object.fromEntries(SCENES.filter((k) => k.startsWith("both-track")).map((k) => [k, { late: "23:10", hold: "20:00", yesterday: "00:20", small: "02:00" }[k.slice(11)] || "20:30"])) };
 // and every scene whose clock is pinned (wait-tomorrow keeps the mock's own day)
 const CLOCK = { ...PINNED, "wait-tomorrow": "20:00",
   "ext-day": "13:00", "ext-dusk": "17:50", "ext-late": "23:10", "ext-small": "02:00", "ext-hold": "20:00", "ext-dry": "17:50", "ext-missing": "13:00" };
 const scene = SCENES.includes(Q.get("scene")) ? Q.get("scene") : "away";
-const EXT = scene.startsWith("ext-"), BOTH = scene.startsWith("both-");
-const FIRST = "sensor.cadence_status", OTHER = "sensor.cadence_exterior_status", THIRD = "sensor.cadence_garden_status";
+const EXT = scene.startsWith("ext-"), BOTH = scene.startsWith("both-"), TRACK = scene.startsWith("both-track") ? scene.slice(11) || "evening" : "";
+const FIRST = "sensor.cadence_status", OTHER = "sensor.cadence_exterior_status", THIRD = "sensor.cadence_garden_status", FOURTH = "sensor.cadence_yard_status";
 const EID = EXT ? OTHER : FIRST;   // the status entity the card of this scene reads
 const TZ = Q.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;
 const CHECK = Q.has("check");
@@ -567,17 +581,18 @@ function endsDay(a, today, now) {
 }
 
 /* ---------- another storyline, Exterior: its own entity, its own day, its own answers ---------- */
-const X = { hold: scene === "ext-hold" || scene === "both-hold", auto_override: flags.auto ? "off" : "none", template_id: "ext_evenings", last_command: null, mute: false };
+const X = { hold: scene === "ext-hold" || scene === "both-hold" || TRACK === "hold", auto_override: flags.auto || TRACK === "off" ? "off" : "none", template_id: "ext_evenings", last_command: null, mute: false };
 const EXT_TEMPLATES = [{ id: "ext_evenings", name: "Evenings", color: "#e06666", description: "On at dusk, down after 10:30 PM", default: true }, { id: "ext_dark", name: "Lights off tonight", color: "#7d8ea3", description: "", default: false }];
 const EXT_AWAY = { configured: false, active: false, state: null, periods: [], problem: "no Away template is chosen" };
+const LONG = { Dusk: "Dusk, unoccupied, with the front steps and the car park lit", Dark: "Dark, unoccupied, with the front steps and the car park lit", Late: "Late, unoccupied", "Small hours": "Small hours, unoccupied, only the lamps at the doors" };
 function exteriorDay() {
   const now = Date.now(), today = todayStr(), yday = addDays(today, -1), tmr = addDays(today, 1), at = (t, d = today) => wall(d, t), gone = (iso) => Date.parse(iso) <= now;
   const lit = gone(at("17:21"));   // Dusk started by light then, before its sun time
-  const ON = { variants: [{ key: "on", label: "On" }] };
-  const dusk = row("dusk", "Dusk", "#f2b24a", "sun", lit ? at("17:21") : at("17:33"), { nominal: at("17:33"), light_from: at("14:33"), fade: 10 });
-  const dark = row("dark", "Dark", "#e06666", "sun", at("18:13"), { fade: 20 });
-  const late = row("late", "Late", "#8e7cc3", "clock", at("22:30"), { fade: 15 });
-  const small = row("small", "Small hours", "#6fa8dc", "clock", at("01:00", tmr), { fade: 10, end: at("07:42", tmr), end_pending: false, day: today });
+  const ON = { variants: [{ key: "on", label: "On" }] }, name = (n) => (TRACK === "long" ? LONG[n] : n);
+  const dusk = row("dusk", name("Dusk"), "#f2b24a", "sun", lit ? at("17:21") : at("17:33"), { nominal: at("17:33"), light_from: at("14:33"), fade: 10 });
+  const dark = row("dark", name("Dark"), "#e06666", "sun", at("18:13"), { fade: 20 });
+  const late = row("late", name("Late"), "#8e7cc3", "clock", at("22:30"), { fade: 15 });
+  const small = row("small", name("Small hours"), "#6fa8dc", "clock", at("01:00", tmr), { fade: 10, end: at("07:42", tmr), end_pending: false, day: today });
   const is = (r, t, d) => ({ id: r.id, name: r.name, at: at(t, d), pending: false });
   // what has run since last evening, newest last: [from, what, next, how]
   const ran = [[wall(yday, "22:30"), late, is(small, "01:00")], [at("01:00"), small, is(DEFAULT, "07:42")], [at("07:42"), DEFAULT, is(dusk, "17:33")],
@@ -586,7 +601,7 @@ function exteriorDay() {
   const autoOn = X.auto_override !== "off", tpl = EXT_TEMPLATES.find((t) => t.id === X.template_id);
   const hold = X.hold ? { active: true, since: at("19:40"), until: at("22:30"), reason: "Lamp A changed at a wall control: holding until 22:30", timed: false } : { active: false, since: null, until: null, reason: null, timed: false };
   return [!autoOn ? "off" : X.hold ? "hold" : "auto", {
-    friendly_name: "Cadence (Exterior)", icon: "mdi:robot-outline", version: "0.27.0", date: today, timezone: TZ, dry_run: scene === "ext-dry" || Q.has("dry"), ha_connected: true,
+    friendly_name: "Cadence (Exterior)", icon: "mdi:robot-outline", version: "0.27.0", date: today, timezone: TZ, dry_run: scene === "ext-dry" || TRACK === "dry" || Q.has("dry"), ha_connected: true,
     auto_active: autoOn, auto_reason: autoOn ? "always on" : "manual override: off", auto_override: X.auto_override, auto_mode: "windows", auto_source: "always", auto_entity: null, auto_windows: [],
     template: tpl.name, template_kind: tpl.default ? "default" : "custom", template_reason: null,
     chapter: chapterOf(cur, start), variant: { key: "on", label: "On" }, scenes: [], next, hold, chapter_hold: null,
@@ -601,12 +616,12 @@ function exteriorDay() {
       chapters: [[dusk, "17:34", { light_from: at("14:34", tmr) }], [dark, "18:14"], [late, "22:30"]].map(([r, t, more]) => ({ id: r.id, name: r.name, color: r.color, kind: r.kind, nominal: at(t, tmr), latest: null, fade: r.fade, ...more })) },
   }];
 }
-/* a third storyline: Exterior's day, each start eight minutes later, under other names */
-function gardenDay() {
-  const later = (v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) ? isoAt(Date.parse(v) + 8 * 60000) : Array.isArray(v) ? v.map(later) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "last_command" ? x : later(x)])) : v);
+/* a third storyline, and a fourth: Exterior's day, each start eight minutes later (nine), under other names */
+function gardenDay(who = "Garden", min = 8, color = "#93c47d") {
+  const later = (v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) ? isoAt(Date.parse(v) + min * 60000) : Array.isArray(v) ? v.map(later) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "last_command" ? x : later(x)])) : v);
   const [state, a] = exteriorDay(), g = later(a);
   g.events = g.events.filter((e) => Date.parse(e.t) <= Date.now());
-  return [state, { ...g, friendly_name: "Cadence (Garden)", timeline: g.timeline.map((r) => ({ ...r, name: `Garden ${r.name.toLowerCase()}`, color: "#93c47d" })), events: g.events.map((e) => (e.type === "chapter" && e.id !== DEFAULT.id ? { ...e, name: `Garden ${e.name.toLowerCase()}`, color: "#93c47d" } : e)) }];
+  return [state, { ...g, friendly_name: `Cadence (${who})`, timeline: g.timeline.map((r) => ({ ...r, name: `${who} ${r.name.toLowerCase()}`, color })), events: g.events.map((e) => (e.type === "chapter" && e.id !== DEFAULT.id ? { ...e, name: `${who} ${e.name.toLowerCase()}`, color } : e)) }];
 }
 function exteriorCommand(data) {
   if (X.mute) return;
@@ -632,10 +647,11 @@ let hass;
 const calls = [];   // what the card sent: { domain, service, data } or { ws }
 function push() {
   const at = new Date(Date.now() - 4 * 60000).toISOString();
-  const [xState, xAttrs] = EXT || BOTH ? exteriorDay() : [], [gState, gAttrs] = scene === "both-long" ? gardenDay() : [];
+  const [xState, xAttrs] = EXT || BOTH ? exteriorDay() : [], [gState, gAttrs] = scene === "both-long" || ["two", "mixed"].includes(TRACK) ? gardenDay() : [], [yState, yAttrs] = TRACK === "mixed" ? gardenDay("Yard", 9, "#c27ba0") : [];
   const states = {
+    ...(yAttrs ? { [FOURTH]: { entity_id: FOURTH, state: yState, attributes: yAttrs, last_changed: at } } : {}),
     ...(gAttrs ? { [THIRD]: { entity_id: THIRD, state: gState, attributes: gAttrs, last_changed: at } } : {}),
-    ...(!(EXT || BOTH) || scene === "ext-missing" && Q.get("gone") !== "unavailable" ? {} : { [OTHER]: scene === "ext-missing"
+    ...(!(EXT || BOTH) || (scene === "ext-missing" || TRACK === "missing") && Q.get("gone") !== "unavailable" ? {} : { [OTHER]: scene === "ext-missing" || TRACK === "missing"
       ? { entity_id: OTHER, state: "unavailable", attributes: { friendly_name: "Cadence (Exterior)" }, last_changed: at } : { entity_id: OTHER, state: xState, attributes: xAttrs, last_changed: at } }),
     "sensor.cadence_status": { entity_id: "sensor.cadence_status", state: S.auto_override === "off" ? "off" : "auto", attributes: attributes(), last_changed: at },
     "script.cadence_command": { entity_id: "script.cadence_command", state: "off", attributes: { friendly_name: "Cadence command" }, last_changed: at },
@@ -743,8 +759,9 @@ const CONFIG = {
   ...(!EXT ? {} : Q.get("by") === "entity" ? { entity: OTHER } : { storyline: "exterior" }),
   ...(EXT && Q.has("controls") ? { controls: Q.get("controls") } : {}),
   ...(BOTH ? { name: scene === "both-long" ? "The station and its workshops" : "Station", storylines: [
-    { id: "exterior", ...(scene === "both-long" ? { name: "Exterior, car park and paths" } : {}), show: Q.get("show") || (scene === "both-lane" ? "lane" : "lines"), ...(Q.has("controls") ? { controls: Q.get("controls") } : {}) },
-    ...(scene === "both-long" ? [{ id: "garden", show: Q.get("show") || "lines" }] : [])] } : {}),
+    { id: "exterior", ...(scene === "both-long" || TRACK === "long" ? { name: "Exterior, car park and paths" } : {}), show: Q.get("show") || (scene === "both-lane" ? "lane" : TRACK && TRACK !== "mixed" ? "track" : "lines"), ...(Q.has("controls") ? { controls: Q.get("controls") } : {}) },
+    ...(scene === "both-long" ? [{ id: "garden", show: Q.get("show") || "lines" }] : []),
+    ...(["two", "mixed"].includes(TRACK) ? [{ id: "garden", show: Q.get("show") || "track" }] : []), ...(TRACK === "mixed" ? [{ id: "yard", show: Q.get("show") || "lane" }] : [])] } : {}),
   ...(Q.has("tablet") ? { panel_only: true, readonly: true } : {}),
   height: flags.tall ? "1900px" : Q.has("tablet") ? "640px" : "600px",
   panel_gap: 16,
@@ -801,7 +818,8 @@ const mid = (el) => { const b = el.getBoundingClientRect(); return [b.left + b.w
 // band state: [width px, border style, colour]
 const BAND = { lit: [5, "solid", "var(--c)"], hold: [5], fading: [3, "dashed", "var(--c)"], empty: [2, "dashed", "var(--rail-done)"],
   off: [2, "dashed", "var(--rail-done)"], away: [5, "solid", "var(--cad-away)"], ahead: [2, "solid", "var(--rail)"] };
-const stateOf = (r) => r.className.match(/(^| )b-(\w+)/)[2];
+// (a start on a track, which has no part in the band, carries two: b-ahead when it is still to come, and last the state the band goes on in)
+const stateOf = (r) => lastOf(r.className.match(/\bb-\w+/g)).slice(2);
 // WCAG contrast ratio of two computed colours: "rgb(r, g, b)" (0 to 255) or "color(srgb r g b)" (0 to 1, from color-mix)
 const contrast = (a, b) => {
   const lum = (c) => {
@@ -903,6 +921,8 @@ const userScroll = (t, y) => { const tl = t.$(".tl"); tl.dispatchEvent(new Wheel
 const moreEvents = (t) => ({ events: [...t.attrs.events, { t: wall(t.attrs.date, "16:50:00"), type: "lights_on", band: "hold", cause: "Hall Occupancy" }] });
 // Home Assistant's date is the plan's (not so in the seconds around midnight: then there is no Now row)
 const dated = (t) => t.attrs.date === todayStr();
+// whether a storyline has a track of its own there: then nothing marks the running chapter's group
+const tracked = (t) => !!t.$(".tl .track");
 // a box fully inside another; an element no ancestor up to stop clips (an ancestor that clips: overflow other than visible)
 const inside = (a, b) => { const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return x.width > 0 && x.left >= y.left - 0.5 && x.right <= y.right + 0.5 && x.top >= y.top - 0.5 && x.bottom <= y.bottom + 0.5; };
 const unclipped = (el, stop) => { for (let p = el.parentElement; p && p !== stop; p = p.parentElement) if (look(p).overflow !== "visible" && !inside(el, p)) return false; return el.getBoundingClientRect().width > 0; };
@@ -1034,11 +1054,11 @@ const EVERY_SCENE = [
   (t) => {
     const br = t.$$(".tl .brace"), cur = t.$$(".tl .chap.cur");
     const bad = br.filter((b) => !b.parentElement.matches(".chap.cur") || b.getAttribute("aria-hidden") !== "true" || look(b).pointerEvents !== "none" || look(b).position !== "absolute");
-    t.ok("a brace for the running chapter's group alone: hidden from screen readers, never in the way", br.length === cur.length && cur.length <= 1 && !bad.length, [br.length, cur.length, bad.map((b) => b.parentElement.className)]);
+    t.ok(tracked(t) ? "no brace beside a track" : "a brace for the running chapter's group alone: hidden from screen readers, never in the way", br.length === (tracked(t) ? 0 : cur.length) && cur.length <= 1 && !bad.length, [br.length, cur.length, bad.map((b) => b.parentElement.className)]);
   },
   (t) => {
     const c = t.$(".tl .chap.cur"), b = c?.querySelector(":scope > .brace");
-    if (!c) return;
+    if (!c || tracked(t)) return;
     const cb = c.getBoundingClientRect(), bb = b?.getBoundingClientRect(), blks = [...c.querySelectorAll(".blk")];
     const hit = blks.filter((x) => x.getBoundingClientRect().right - parseFloat(look(x).paddingRight) > bb.left);
     t.ok("the brace spans its whole group at the right edge, 14 to 16 px wide, clear of the text", !!bb && Math.abs(bb.height - cb.height) <= 4 && bb.width >= 14 && bb.width <= 16
@@ -2296,6 +2316,7 @@ BY_SCENE["ext-hold"] = [...extChecks,
       both: bad({ storyline: "exterior", storylines: [{ id: "garden" }] }), first: bad({ controls: "none" }), firstOfList: bad({ controls: "basic", storylines: [{ id: "exterior" }] }), controls: bad({ storylines: [{ id: "exterior", controls: "some" }] }), ownControls: bad({ storyline: "exterior", controls: "some" }) };
     t.ok("a storyline that cannot be one is refused, in words, and the card keeps what it had", Object.values(got).every((m) => m !== "taken" && m.length > 20 && !/undefined|\[object/.test(m)) && t.card._sid === before[0] && t.card._config === before[1], got);
     eq(t, "a storyline left blank in YAML is refused: it is not the first one's card", [bad({ storyline: null, name: "Exterior" }), bad({ storyline: null, storylines: [{ id: "exterior" }] })], Array(2).fill("storyline is empty: give the id, or take the line out"));
+    t.ok("... and is told what `show` can be", got.show === '"show" is lines, lane, track or none, not "bars"' && bad({ storylines: [{ id: "exterior", show: "track" }] }) === "taken", got.show);
     t.ok("controls for the first storyline are refused, and readonly is named for it", /readonly/.test(got.first) && /readonly/.test(got.firstOfList), [got.first, got.firstOfList]);
     t.card.setConfig({ ...CONFIG, storyline: undefined, storylines: [{ id: "exterior" }, { id: "north_2", name: "North", show: "lane", controls: "basic" }] });
     const list = [...t.card._stories.values()], sid = t.card._sid;
@@ -2330,7 +2351,7 @@ const bothChecks = [
     t.$(".tl").scrollTo({ top: t.$(".tl").scrollTop, behavior: "instant" });
     fakeScroll(t); t.card._userAt = null; t.card._wantScroll = true; await t.push();
     const top = t.$(".tl").scrollTop, max = t.$(".tl").scrollHeight - t.$(".tl").clientHeight;
-    t.ok("Now is in the middle of the timeline, or as near as it can be, and one brace is round the running chapter", (centred(t) || top <= 1 || top >= max - 1) && t.$$(".tl .brace").length === t.$$(".tl .chap.cur").length, [offMid(t), top, max]);
+    t.ok("Now is in the middle of the timeline, or as near as it can be, and one brace is round the running chapter (none beside a track)", (centred(t) || top <= 1 || top >= max - 1) && t.$$(".tl .brace").length === (tracked(t) ? 0 : t.$$(".tl .chap.cur").length), [offMid(t), top, max]);
   },
   async (t) => {   // widths
     const ha = document.getElementById("ha"), was = ha.style.cssText, bad = [];
@@ -2805,6 +2826,361 @@ BY_SCENE["both-long"] = [...bothChecks, reachCheck, reachNarrow,
     const got = [lanes(t, 0).slice(12, 16), lanes(t, 1).slice(12, 16), t.$(".tl").scrollWidth <= t.$(".tl").clientWidth];
     await t.withConfig({});
     eq(t, "two lanes beside each other", got, [["5:21 PM ^Dusk", "Now Dusk", "6:13 PM ^Dark", "6:30 PM Dark"], ["5:21 PM ^Garden", "Now Garden", "6:13 PM ^Garden", "6:30 PM Garden"], true]);
+  },
+];
+/* ---------- a storyline with a track of its own on the right ---------- */
+const own = (t) => rows(t).filter((r) => !r.matches(".k-mk"));
+const trackRows = (t) => rows(t, ".k-mk.on-track");
+const trackCells = (r) => [...r.querySelectorAll(":scope > .tracks > .track")];
+const whenOf = (r) => (r.matches(".k-day") ? "Tomorrow" : r.matches(".k-now") ? "Now" : txt(r.querySelector(".gutter .t")) || txt(r.querySelector(".tk-t")) || "from yesterday");
+// the track beside each row: the colour of what the storyline runs from that row on, "(off)" while it is the default, "-" for no line; a * before it
+// for a dot, an o for a hollow one; "..." after it where the line is fainter
+const tracks = (t, n = 0) => rows(t).map((r) => {
+  const c = trackCells(r)[n], line = c?.querySelector("i"), dot = c?.querySelector("b"), hex = c?.getAttribute("style")?.match(/#[0-9a-f]{6}/)?.[0];
+  return `${whenOf(r)} ${!dot ? "" : look(dot).backgroundColor === look(t.$(".panel")).backgroundColor ? "o" : "*"}${!line ? "-" : `${line.classList.contains("low") ? "(off)" : NAMES[hex]}${look(line).backgroundColor === paint(c, "var(--l)") ? "" : "..."}`}`;
+});
+// a track's rows as read: [the name, the time, * for what it runs now]
+const entries = (t) => trackRows(t).map((r) => `${txt(r.querySelector(".tk-n"))}${txt(r.querySelector(".tk-t")) ? ` | ${txt(r.querySelector(".tk-t"))}` : ""}${+look(r.querySelector(".tk-n")).fontWeight >= 600 ? " *" : ""}`);
+const heading = (t) => (t.$(".tk-head") ? txt(t.$(".tk-head")) : null);
+/* The boxes of what a row shows, as the eye has them: its words (each line of them) and, with `all`, its icons, pills and rules; what an
+   ancestor cuts off is not in them. `full`: as if nothing were cut */
+const ink = (el, { all = false, full = false } = {}) => {
+  const out = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let n; (n = w.nextNode());) {
+    const text = n.nodeType === 3, at = text ? n.parentElement : n;
+    if (text ? !n.data.trim() : !all || !n.matches("ha-icon, img, .dot, .tag, .var, .d-tpl, .d-rule, .now-pill")) continue;
+    if (look(at).visibility === "hidden" || look(at).display === "none") continue;
+    const r = document.createRange();
+    if (text) r.selectNodeContents(n);
+    for (const b of text ? r.getClientRects() : [n.getBoundingClientRect()]) {
+      let { left, right, top, bottom } = b;
+      if (!full) for (let p = text ? at : at.parentElement; p && !p.matches(".tl"); p = p.parentElement) if (look(p).overflowX !== "visible") { const c = p.getBoundingClientRect(); left = Math.max(left, c.left); right = Math.min(right, c.right); top = Math.max(top, c.top); bottom = Math.min(bottom, c.bottom); }
+      if (right - left > 0.5 && bottom - top > 0.5) out.push({ left, right, top, bottom, what: text ? n.data.trim() : n.className || n.localName });
+    }
+  }
+  return out;
+};
+const words = (el, o) => [el.querySelector(".gutter"), el.querySelector(".blk")].flatMap((e) => (e ? ink(e, o) : []));
+const at1 = (n) => Math.round(n * 10) / 10;
+// everything that would be wrong with the picture at the width the card has now, in words
+const trackFaults = (t) => {
+  const bad = [], tl = t.$(".tl"), T = tl.getBoundingClientRect(), all = rows(t), mine = trackRows(t), bg = look(t.$(".panel")).backgroundColor;
+  const n = Math.max(0, ...all.map((r) => trackCells(r).length)), cols = all.map(trackCells);
+  if (!n) return ["no track"];
+  if (tl.scrollWidth > tl.clientWidth) bad.push(["the timeline is too wide", tl.scrollWidth, tl.clientWidth]);
+  // the lines: one down the timeline each, from node to node, near the right edge, 22 px apart
+  const X = Array.from({ length: n }, (_, i) => { const b = cols[0][i].getBoundingClientRect(); return b.left + b.width / 2; });
+  if (T.right - X[n - 1] < 14 || T.right - X[n - 1] > 30) bad.push(["not near the right edge", T.right - X[n - 1]]);
+  X.forEach((x, i) => { if (i && Math.abs(x - X[i - 1] - 22) > 0.6) bad.push(["tracks not 22 px apart", x - X[i - 1]]); });
+  const nodeY = (r) => bandOf(r).getBoundingClientRect().top;
+  let dots = 0;
+  all.forEach((r, k) => {
+    if (cols[k].length !== n) bad.push(["a row without its place for the track", txt(r)]);
+    const next = all[k + 1];
+    cols[k].forEach((c, i) => {
+      const line = c.querySelector("i"), dot = c.querySelector("b"), l = line?.getBoundingClientRect(), d = dot?.getBoundingClientRect();
+      if (l) {
+        if (Math.abs(l.left + l.width / 2 - X[i]) > 0.6) bad.push(["a line off its track", whenOf(r), l.left + l.width / 2, X[i]]);
+        const top = r.matches(".top") ? r.getBoundingClientRect().top : nodeY(r);
+        if (Math.abs(l.top - top) > 1.1) bad.push(["a line that does not begin at its row's node", whenOf(r), l.top, top]);
+        if (next && !line.matches(".ends") && Math.abs(l.bottom - nodeY(next)) > 0.6) bad.push(["a line that does not reach the next node", whenOf(r), l.bottom, nodeY(next)]);
+        if (next && line.matches(".ends") && (l.bottom > nodeY(next) - 3 || l.height < 4)) bad.push(["a line that ends on the way, too near a node", whenOf(r), l.height]);
+        if (!next && l.bottom > r.getBoundingClientRect().bottom + 0.6) bad.push(["a tail under the last row", l.bottom]);
+        if (line.matches(".low") ? l.width >= 3 : l.width !== 3) bad.push(["a line's width", whenOf(r), l.width]);
+      }
+      if (d) {
+        dots += 1;
+        if (!r.matches(".on-track") || r.matches(".top")) bad.push(["a dot where nothing starts", whenOf(r)]);
+        if (Math.abs(d.left + d.width / 2 - X[i]) > 0.6 || Math.abs(d.top + d.height / 2 - nodeY(r)) > 0.6) bad.push(["a dot off its line", whenOf(r), d.left + d.width / 2 - X[i], d.top + d.height / 2 - nodeY(r)]);
+        if (d.width > 10 || d.width < 6) bad.push(["a dot's size", d.width]);
+        if (r.matches(".b-ahead") !== (look(dot).backgroundColor === bg)) bad.push(["a dot that is hollow, or is not, against its time", whenOf(r)]);
+      }
+    });
+    if (r.matches(".on-track:not(.top)") && cols[k].filter((c) => c.querySelector("b")).length !== 1) bad.push(["a start without its one dot", whenOf(r)]);
+  });
+  if (dots !== mine.filter((r) => !r.matches(".top")).length) bad.push(["dots", dots, mine.length]);
+  // the track's rows: its words on the right and nothing on the left, the band running on behind
+  mine.forEach((r) => {
+    const w = words(r), left = bandOf(r).getBoundingClientRect(), i = cols[all.indexOf(r)].findIndex((c) => c.querySelector("b, i")), time = r.querySelector(".tk-t"), name = r.querySelector(".tk-n"), dotL = X[0] - 4.5;
+    if (txt(r.querySelector(".gutter")) || look(r.querySelector(".node")).visibility !== "hidden") bad.push(["something of it stands on the left", txt(r)]);
+    if (!w.length || w.some((b) => b.left < left.right + 12)) bad.push(["its words reach the left band", txt(r), at1(Math.min(...w.map((b) => b.left)) - left.right)]);
+    if (w.some((b) => b.right > dotL - 4)) bad.push(["its words run into the track", txt(r), at1(Math.max(...w.map((b) => b.right))), dotL]);
+    if (w.length && dotL - Math.max(...w.map((b) => b.right)) > 16) bad.push(["its words stand away from the track", txt(r), dotL - Math.max(...w.map((b) => b.right))]);
+    if (w.some((b) => Math.abs((b.top + b.bottom) / 2 - nodeY(r)) > 1.6)) bad.push(["its words are not level with the dot", txt(r), w.map((b) => at1((b.top + b.bottom) / 2 - nodeY(r)))]);
+    if (time) { const f = ink(time, { full: true }), s = ink(time); if (!f.length || f.length !== s.length || Math.abs(f[0].right - s[0].right) > 0.5 || Math.abs(f[0].left - s[0].left) > 0.5) bad.push(["a time that is cut", txt(r)]); }
+    if (name.scrollWidth > name.clientWidth && look(name).textOverflow !== "ellipsis") bad.push(["a name cut without its ...", txt(r)]);
+    const k = all.indexOf(r), before2 = all[k - 1], first = !all.slice(0, k).some((x) => !x.matches(".on-track"));   // (none of the first one's rows above it: its band has not begun)
+    if (all[k + 1] && Math.abs(left.bottom - nodeY(all[k + 1])) > 0.6 || k && Math.abs(bandOf(all[k - 1]).getBoundingClientRect().bottom - left.top) > 0.6) bad.push(["the left band is broken", txt(r)]);
+    if (first !== (look(bandOf(r)).visibility === "hidden")) bad.push(["the left band above the first one's first row, or none under it", txt(r)]);
+    if (!first && stateOf(before2) !== stateOf(r)) bad.push(["the left band changes at it", txt(r), stateOf(before2), stateOf(r)]);
+    if (!first && r.closest(".chap") === before2.closest(".chap") && (look(bandOf(r)).borderLeft !== look(bandOf(before2)).borderLeft || look(bandOf(r)).backgroundImage !== look(bandOf(before2)).backgroundImage)) bad.push(["the left band looks another at it", txt(r)]);
+    if (i < 0 && !r.matches(".b-ahead")) bad.push(["no track beside its start", txt(r)]);
+  });
+  // no line of words is both storylines', whatever row they are in; and none of the first one's stands under the track
+  const theirs = mine.flatMap((r) => words(r)), ours = all.filter((r) => !r.matches(".on-track")).flatMap((r) => words(r, { all: true }));
+  theirs.forEach((a) => ours.forEach((b) => { if (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5 && b.what !== "d-rule") bad.push(["words of both on one line", a.what, b.what]); }));
+  t.$$(".tl .b-meta, .tl .d-lbl, .tl .d-tpl").forEach((e) => { if (e.scrollWidth > e.clientWidth + 1) bad.push(["words of the first one's that are cut", txt(e)]); });
+  const edge = X[0] - 7;
+  ours.concat(t.$$(".tl > .carry, .tl > .dropped, .tl > .empty").flatMap((e) => ink(e))).forEach((b) => { if (b.right > edge) bad.push(["under the track", b.what, at1(b.right - edge)]); });
+  return bad;
+};
+const WIDTHS = [343, 360, 390, 430];
+const atWidths = async (t, fn, list = WIDTHS) => {
+  const ha = document.getElementById("ha"), was = ha.style.cssText, got = {};
+  for (const w of list) { Object.assign(ha.style, { width: `${w}px`, maxWidth: "none" }); await t.settle(); got[w] = await fn(w); }
+  ha.style.cssText = was; await t.settle();
+  return got;
+};
+const none = (got) => Object.values(got).every((l) => !l.length);
+// a press target that lies over the words of another row: [the target, the words]
+const covered = (t) => {
+  const tl = t.$(".tl"), was = tl.scrollTop, bad = [], all = rows(t);
+  all.forEach((r, i) => {
+    r.scrollIntoView({ block: "center" });
+    for (const b of [r.querySelector(".gutter"), r.querySelector(".blk")].flatMap((e) => ink(e, { all: true }))) for (const x of [b.left + 1, (b.left + b.right) / 2, b.right - 1]) for (const y of [b.top + 1, (b.top + b.bottom) / 2, b.bottom - 1]) {
+      const hit = t.panel.elementFromPoint(x, y)?.closest("button.mk");
+      if (hit && hit.closest(".row") !== r) { bad.push([txt(hit), b.what, i]); return; }
+    }
+  });
+  tl.scrollTop = was; t.card._userAt = null;
+  return bad;
+};
+const headFaults = (t) => {
+  const h = t.$(".tk-head"), bad = [], b = h?.getBoundingClientRect(), top = t.$(".tl-head").getBoundingClientRect(), tl = t.$(".tl").getBoundingClientRect(), p = t.$(".panel").getBoundingClientRect();
+  if (!h) return ["no heading"];
+  const w = ink(h);
+  if (h.closest(".tl") || h.previousElementSibling !== t.$(".tl-head") || h.nextElementSibling !== t.$(".tl")) bad.push("not between the Today line and the timeline");
+  if (b.height < 14 || b.height > 18) bad.push(["height", b.height]);
+  if (b.top < top.bottom - 0.5 || b.bottom > tl.top + 0.5) bad.push(["not a line of its own", b.top, top.bottom, b.bottom, tl.top]);
+  if (w.some((x) => x.left < p.left + 12 || x.right > p.right - 10)) bad.push(["outside the panel", w]);
+  if (p.right - Math.max(...w.map((x) => x.right)) > 30) bad.push(["not at the right", p.right - Math.max(...w.map((x) => x.right))]);
+  if ([...h.querySelectorAll(".tk-s")].some((s) => s.scrollWidth > s.clientWidth + 1 || look(s).whiteSpace === "normal")) bad.push("what is so of it is cut");
+  if (w.some((x, i) => w.some((y, j) => j > i && Math.min(x.right, y.right) - Math.max(x.left, y.left) > 0.5))) bad.push("its words lie over each other");
+  return bad;
+};
+const trackChecks = [...bothChecks, reachCheck,
+  async (t) => {
+    const got = await atWidths(t, () => trackFaults(t));
+    t.ok("at 343, 360, 390 and 430 px: a line down the right from node to node, its dots on it, its words beside it and level with it, no words of both on one line, nothing under the track, no time cut, the left band unbroken", none(got), got);
+  },
+  async (t) => { const got = await atWidths(t, () => covered(t)); t.ok("... and no press target lies over the words of another row", none(got), got); },
+  async (t) => { const got = await atWidths(t, () => headFaults(t)); t.ok("... and the heading stands on a line of its own above the timeline, at the right, about 16 px high, what is so of it never cut", none(got), got); },
+  (t) => {
+    const cur = t.$(".tl .chap.cur"), r = cur?.querySelector(".k-now"), b = r && r.getBoundingClientRect();
+    t.ok("the brace is not drawn, and its room is given back: the words and the Now line of the running group are as wide as any other's", !t.$(".brace") && !!cur && [...cur.querySelectorAll(".blk")].every((x) => parseFloat(look(x).paddingRight) <= 10) && Math.abs(b.right - rows(t)[0].getBoundingClientRect().right) < 0.5,
+      [!!t.$(".brace"), cur && [...cur.querySelectorAll(".blk")].map((x) => look(x).paddingRight), b?.right]);
+  },
+  (t) => t.ok("nothing of it moves", t.$$(".tl .tracks, .tl .tracks *, .tk-head, .tk-head *, .on-track *").every((e) => look(e).animationName === "none" && parseFloat(look(e).transitionDuration) === 0), "a transition or an animation"),
+];
+const NIGHT = ["10:30 PM oLate...", "~11:00 PM Late...", "1:00 AM oSmall...", "Tomorrow Small...", "12:00 AM Small...", "7:00 AM Small...", "8:30 AM -", "6:30 PM -"];
+const DAY = ["12:00 AM -", "12:22 AM -", "12:23 AM -", "1:00 AM *Small", "3:57 AM Small", "4:07 AM Small", "7:00 AM Small", "7:35 AM Small", "7:42 AM *(off)", "8:30 AM (off)", "9:04 AM (off)", "5:21 PM *Dusk", "6:13 PM *Dark", "6:30 PM Dark"];
+BY_SCENE["both-track"] = [...trackChecks,
+  (t) => eq(t, "the track beside every row: what Exterior runs from there on; a dot at each start, hollow for one to come, the line fainter from there on; on under Tomorrow until Small hours ends at 7:42 AM", tracks(t), [...DAY, "Now Dark", ...NIGHT]),
+  (t) => eq(t, "each start has a row of its own: the name, then the time; the one running now is bold", entries(t), ["Small hours | 1:00 AM", "Daytime: all off | 7:42 AM", "Dusk | 5:21 PM", "Dark | 6:13 PM *", "Late | 10:30 PM", "Small hours | 1:00 AM"]),
+  (t) => eq(t, "the heading is the storyline's name and no more; no row says the name", [heading(t), trackRows(t).filter((r) => /Exterior|dry run/.test(txt(r))).length], ["Exterior", 0]),
+  (t) => {
+    const bg = look(t.$(".panel")).backgroundColor, by = (s) => trackRows(t).find((r) => entriesOf(r).startsWith(s)), grey = paint(t.$(".tl"), "var(--secondary-text-color)"), ink1 = paint(t.$(".tl"), "var(--primary-text-color)");
+    const [dusk, dark, late] = ["Dusk", "Dark", "Late"].map(by), px = (e) => parseFloat(look(e).fontSize), n = (r) => r.querySelector(".tk-n"), h = (r) => r.querySelector(".tk-t");
+    t.ok("what runs now is in the text colour and semi-bold; the others are grey, every time small and grey; all can be read", [look(n(dark)).color, look(n(dusk)).color, look(n(late)).color, look(h(dark)).color].join("; ") === [ink1, grey, grey, grey].join("; ")
+      && +look(n(dark)).fontWeight === 600 && [n(dusk), n(late), h(dark)].every((e) => +look(e).fontWeight === 400) && [dusk, dark, late].every((r) => px(h(r)) < px(n(r)) && px(h(r)) >= 10.5) && contrast(grey, bg) >= 4.5, [look(n(dark)).color, look(n(dusk)).color, look(n(late)).color, look(h(dark)).color, px(n(dusk)), px(h(dusk))]);
+    const line = (r) => r.querySelector(".track i"), dot = (r) => r.querySelector(".track b"), low = line(by("Daytime")), c = (e) => look(e).backgroundColor, col = (v) => paint(t.$(".tl"), v);
+    const all = [c(line(dusk)), c(dot(dusk)), c(line(dark)), c(line(late)), c(low)], hollow = look(dot(late)).boxShadow;
+    t.ok("the line and its dots have the chapter's colour; to come they are fainter, the dot a ring of that colour; the default is a thinner line without a colour of its own", all[0] === col("#f2b24a") && all[1] === all[0] && all[2] === col("#e06666") && all[3] !== col("#8e7cc3")
+      && contrast(all[3], bg) < contrast(col("#8e7cc3"), bg) && contrast(all[3], bg) > 1.15 && hollow.includes(col("#8e7cc3")) && low.getBoundingClientRect().width < 3 && all[4] !== col("#7d8ea3") && contrast(all[4], bg) > 1.3, [all, hollow, low.getBoundingClientRect().width, contrast(all[3], bg), contrast(all[4], bg)]);
+    const [m, e] = [dusk.getBoundingClientRect().height, own(t).find((r) => r.matches(".k-ev")).getBoundingClientRect().height];
+    t.ok("its rows are low", m <= 30 && m < e, [m, e]);
+  },
+  async (t) => {   // a press, and what a screen reader is told
+    const n = t.sheets.length, b = () => trackRows(t).map((r) => r.querySelector("button.mk"));
+    eq(t, "each is a button that says what a line says", b().map((x) => x?.getAttribute("aria-label")), ["Small hours, 1:00 AM", "Daytime: all off, 7:42 AM", "Dusk, 5:21 PM", "Dark, 6:13 PM", "Late, 10:30 PM", "Small hours, 1:00 AM"].map((s) => `Exterior: ${s}. Open Exterior`));
+    window.openCadenceSheet.storylines = true; b()[3].click(); delete window.openCadenceSheet.storylines;
+    const got = t.sheets.slice(n).map(({ from, ...o }) => o);
+    b()[3].click(); await t.settle();
+    const old = [t.card._sid, t.$(".track, .tk-head")?.className ?? null]; await press(t, "Station");
+    eq(t, "a press opens Exterior's Today page, or its panel, which has no track, while the pop-up cannot", [got, old], [[{ tab: "today", storyline: "exterior", name: "Exterior", controls: "full" }], ["exterior", null]]);
+    // the target takes in the dot
+    const r = trackRows(t)[3], d = () => mid(r.querySelector(".track b")); r.scrollIntoView({ block: "center" });
+    t.ok("... on its dot as well", t.panel.elementFromPoint(...d())?.closest("button.mk") === b()[3], t.panel.elementFromPoint(...d())?.className);
+    t.card._userAt = null;
+  },
+  async (t) => {   // a readonly card, as on a wall tablet
+    const small = parseFloat(look(t.$(".tk-n")).fontSize);
+    await t.withConfig({ panel_only: true, readonly: true });
+    const r = trackRows(t)[3], e = r.querySelector(".mk");
+    const got = [t.$$(".on-track button, .on-track [tabindex]").length, e.localName, e.getAttribute("role"), e.getAttribute("aria-label")], big = [parseFloat(look(t.$(".tk-n")).fontSize), small], geo = await atWidths(t, () => trackFaults(t), [343, 390, 415]);
+    await t.withConfig({}); await t.push();
+    eq(t, "on a readonly card nothing of it can be pressed, and it still says whose it is", got, [0, "span", "img", "Exterior: Dark, 6:13 PM"]);
+    t.ok("... with larger words, that fit as well", big[0] >= 13 && big[0] > big[1] && none(geo), [big, geo]);
+  },
+  async (t) => {   // close together, at one time, and at Now
+    const a = hass.states[OTHER].attributes, d = a.date, at = (id, hhmm) => ({ ...a.timeline.find((r) => r.id === id), start: wall(d, hhmm), nominal: wall(d, hhmm) }), some = () => entries(t).slice(2, 5);
+    await t.withOther({ timeline: [a.timeline[0], a.timeline[1], at("late", "20:33")] });
+    const near = [some(), trackFaults(t), covered(t)];
+    await t.withOther({ timeline: [a.timeline[0], at("dark", "18:30"), at("late", "22:30")], events: a.events.map((e) => (e.id === "dark" ? { ...e, t: wall(d, "18:30") } : e)) });
+    const even = rows(t).indexOf(headNamed(t, "Evening")), dark = rows(t).indexOf(trackRows(t)[3]), geo = trackFaults(t);
+    await t.withOther({ timeline: [{ ...a.timeline[0] }, { ...at("dark", "18:13") }, at("late", "20:29")], events: [...a.events, { t: wall(d, "20:29"), type: "chapter", id: "late", name: "Late", color: "#8e7cc3", band: "lit" }], chapter: { id: "late", name: "Late", color: "#8e7cc3", start: wall(d, "20:29"), kind: "clock" }, next: { id: "small", name: "Small hours", at: wall(addDays(d, 1), "01:00"), pending: false } });
+    const three = [some(), cut(t, "6:30 PM", 3).map((l) => l.split(" | ")[0]), trackFaults(t)];
+    // two starts a minute apart, which `lines` puts on one row
+    await t.withOther({ timeline: [a.timeline[0], at("dark", "22:29"), at("late", "22:30")] });
+    const two = entries(t).slice(-3);
+    // one that waits on a condition
+    await t.withOther({ timeline: [a.timeline[0], a.timeline[1], { ...a.timeline[2], kind: "asleep", pending: true, start: null, latest: wall(d, "23:30") }] }); const waits = [entries(t).slice(-2)];
+    await t.withOther({ timeline: [a.timeline[0], a.timeline[1], { ...a.timeline[2], kind: "asleep", pending: true, start: null, nominal: wall(d, "20:00"), latest: null }], next: null }); waits.push(entries(t).slice(-2), trackFaults(t));
+    await t.push();
+    eq(t, "a start three minutes after Now has its own row, whole", near, [["Dusk | 5:21 PM", "Dark | 6:13 PM *", "Late | 8:33 PM"], [], []]);
+    t.ok("at one time Station's row comes first, Exterior's right under it", dark === even + 1 && entries(t)[3] !== undefined && !geo.length, [even, dark, geo]);
+    eq(t, "a start a minute before Now stands before it, and runs", three, [["Dusk | 5:21 PM", "Dark | 6:13 PM", "Late | 8:29 PM *"], ["6:30 PM", "+", "Now"], []]);
+    eq(t, "two starts a minute apart have a row each", two, ["Dark | 10:29 PM", "Late | 10:30 PM", "Small hours | 1:00 AM"]);
+    eq(t, "a start that waits says so in its time", waits, [["Late | ~10:30 PM", "Small hours | 1:00 AM"], ["Late | any time", "Small hours | 1:00 AM"], []]);
+  },
+  async (t) => {   // where it stops
+    const a = hass.states[OTHER].attributes, d = a.date, tmr = addDays(d, 1), night = a.after_midnight[0], tail = (n = 7) => tracks(t).slice(-n), got = {}, bad = [];
+    const see = (k, n) => { got[k] = tail(n); bad.push(...trackFaults(t)); };
+    await t.withOther({ after_midnight: undefined, beneath: undefined, tomorrow: { ...a.tomorrow, beneath: undefined } }); see("none");
+    await t.withOther({ after_midnight: undefined, beneath: undefined, timeline: [a.timeline[0], a.timeline[1], { ...a.timeline[2], end: wall(tmr, "00:30"), end_pending: false }] }); see("own", 5);
+    await t.withOther({ after_midnight: undefined, timeline: [a.timeline[0], a.timeline[1], { ...a.timeline[2], end: wall(d, "23:30"), end_pending: false }] }); see("before", 8);
+    await t.withOther({ after_midnight: [{ ...night, end: null, end_pending: true }] }); see("open");
+    await t.withOther({ after_midnight: [{ ...night, end: undefined, end_pending: undefined }] }); see("next");
+    await t.withOther({ after_midnight: [{ ...night, end: undefined, end_pending: undefined }], tomorrow: null }); see("unsaid");
+    const x = a.after_midnight[0]; await t.withOther({ after_midnight: [{ ...x, end: wall(tmr, "07:00") }] }); see("atRow");
+    await t.push();
+    const L = "10:30 PM oLate...", N = "~11:00 PM Late...", S1 = "1:00 AM oSmall...", rest = ["12:00 AM -", "7:00 AM -", "8:30 AM -", "6:30 PM -"];
+    eq(t, "it goes on under Tomorrow only to an end that is known: a chapter's own, or the start of tomorrow's first; else it stops at that line", got, {
+      none: [L, N, "Tomorrow -", ...rest], own: ["Tomorrow Late...", "12:00 AM Late...", "7:00 AM -", "8:30 AM -", "6:30 PM -"], before: [L, N, "11:30 PM o(off)...", "Tomorrow -", ...rest],
+      open: [N, S1, "Tomorrow -", ...rest], next: [N, S1, "Tomorrow Small...", "12:00 AM Small...", "7:00 AM Small...", "8:30 AM Small...", "6:30 PM -"], unsaid: [N, S1, "Tomorrow -", ...rest],
+      atRow: [N, S1, "Tomorrow Small...", "12:00 AM Small...", "7:00 AM -", "8:30 AM -", "6:30 PM -"] });
+    t.ok("... and it is one line all the way in each", !bad.length, bad);
+    const i = rows(t).map((r) => r.querySelector(".track i.ends")).filter(Boolean), r = i[0]?.closest(".row"), b = i[0]?.getBoundingClientRect(), next = r && rows(t)[rows(t).indexOf(r) + 1];
+    t.ok("Small hours ends at 7:42 AM: the line stops on the way from Station's 7:00 to its 8:30, for no row stands there", i.length === 1 && whenOf(r) === "7:00 AM" && r.matches(".k-tch") && b.height / (bandOf(next).getBoundingClientRect().top - b.top) > 0.35 && b.height / (bandOf(next).getBoundingClientRect().top - b.top) < 0.6, [i.length, r && whenOf(r), b?.height]);
+  },
+  async (t) => {   // what runs now goes on under Tomorrow: fainter from there
+    const a = hass.states[OTHER].attributes, d = a.date;
+    await t.withOther({ after_midnight: undefined, beneath: undefined, timeline: [a.timeline[0], { ...a.timeline[1], end: wall(addDays(d, 1), "07:30"), end_pending: false }], next: null });
+    const got = [tracks(t).slice(-7), trackFaults(t)]; await t.push();
+    eq(t, "what runs now, until 7:30 AM: its line past Now up to Tomorrow, and fainter under it", got, [["Now Dark", "~11:00 PM Dark", "Tomorrow Dark...", "12:00 AM Dark...", "7:00 AM Dark...", "8:30 AM -", "6:30 PM -"], []]);
+  },
+  async (t) => {   // not drawn again for what it does not show
+    const h = t.card.hass, st = h.states[OTHER], a = st.attributes, sees = (over) => t.card._relevant(h, { ...h, states: { ...h.states, [OTHER]: { ...st, attributes: { ...a, ...over } } } });
+    eq(t, "it is drawn again for a hold, a dry run, auto mode and a start that moves, not for its sky, music or answers", [sees({ hold: { active: true, until: null } }), sees({ dry_run: true }), sees({ auto_active: false }), sees({ timeline: a.timeline.slice(1) }), sees({ sky: "dark" }), sees({ last_command: { command: "x", ok: true, at: a.date } }), sees({ scenes: ["x"] })], [true, true, true, true, false, false, false]);
+    const seen = t.card._seen.get("exterior"), was = seen.heads; t.card.requestUpdate(); await t.settle();
+    t.ok("... and its rows are not worked out again for a change of Station's", t.card._seen.get("exterior").heads === was, "worked out again");
+  },
+  async (t) => {   // the other two ways of showing it, on the same card
+    const got = {};
+    for (const show of ["lines", "lane", "none"]) { await t.withConfig({ storylines: [{ id: "exterior", show }] }); got[show] = [heading(t), t.$$(".tracks, .on-track").length, t.$$(".brace").length, marks(t).length, t.$$(".lane").length > 0]; }
+    await t.withConfig({});
+    eq(t, "with lines, lane and none there is no track, no heading, and the brace is there", got, { lines: [null, 0, 1, 6, false], lane: [null, 0, 1, 6, true], none: [null, 0, 1, 0, false] });
+  },
+];
+const entriesOf = (r) => txt(r.querySelector(".tk-n"));
+BY_SCENE["both-track-late"] = [...trackChecks,
+  (t) => eq(t, "late in the evening: Late runs outside, its line past Now, and past Station's next row, up to its own next start", [tracks(t).slice(-11), entries(t).slice(-3)], [["6:13 PM *Dark", "6:30 PM Dark", "10:30 PM *Late", "Now Late", "~11:55 PM Late", "1:00 AM oSmall...", ...NIGHT.slice(3)], ["Dark | 6:13 PM", "Late | 10:30 PM *", "Small hours | 1:00 AM"]]),
+];
+BY_SCENE["both-track-long"] = [...trackChecks,
+  async (t) => {
+    const got = await atWidths(t, () => trackRows(t).map((r) => { const n = r.querySelector(".tk-n"); return [n.scrollWidth > n.clientWidth, look(n).textOverflow]; }));
+    t.ok("a long name ends in ..., a short one is whole", WIDTHS.every((w) => got[w].filter(([c, o]) => c && o === "ellipsis").length >= 2 && got[w].some(([c]) => !c)), got);
+    await t.withOther({ dry_run: true, auto_active: false });
+    const head = await atWidths(t, () => [...headFaults(t), ...[...t.$$(".tk-s")].filter((e) => !/dry run · auto off$/.test(txt(e)))]);
+    await t.push();
+    t.ok("a long storyline name gives way in the heading, not what is so of it", none(head) && heading(t).startsWith("Exterior, car park and paths"), head);
+  },
+];
+BY_SCENE["both-track-two"] = [...trackChecks,
+  (t) => eq(t, "two tracks beside each other, a row for each start of either, each dot on its own", [entries(t).slice(4, 8), tracks(t, 0).slice(13, 19), tracks(t, 1).slice(13, 19), heading(t)], [["Dusk | 5:21 PM", "Garden dusk | 5:29 PM", "Dark | 6:13 PM *", "Garden dark | 6:21 PM *"],
+    ["5:21 PM *Dusk", "5:29 PM Dusk", "6:13 PM *Dark", "6:21 PM Dark", "6:30 PM Dark", "Now Dark"], ["5:21 PM (off)", "5:29 PM *Garden", "6:13 PM Garden", "6:21 PM *Garden", "6:30 PM Garden", "Now Garden"], "ExteriorGarden"]),
+  async (t) => {
+    const st = hass.states, over = (id, o) => ({ ...st[id], attributes: { ...st[id].attributes, ...o } });
+    await t.withHass({ states: { ...st, [OTHER]: over(OTHER, { dry_run: true }), [THIRD]: over(THIRD, { hold: { active: true, since: null, until: null, reason: "" } }) } });
+    const got = [t.$$(".tk-head > *").map(txt), await atWidths(t, () => headFaults(t))];
+    await t.withHass({ states: { ...st, [OTHER]: { ...st[OTHER], state: "unavailable", attributes: {} } } });
+    const one = [heading(t), trackCells(rows(t)[0]).length, trackFaults(t), t.$$(".brace").length];
+    await t.push();
+    t.ok("the heading names them in the tracks' order, each with what is so of it", same(got[0], ["Exterior · dry run", "Garden · paused"]) && none(got[1]), got);
+    eq(t, "one that is not running takes its track and its name with it, and the other's stands at the right", one, ["Garden", 1, [], 0]);
+  },
+];
+BY_SCENE["both-track-mixed"] = [...trackChecks.filter((c) => c !== reachCheck),
+  (t) => {   // (two that share a row and do not fit beside each other stand under each other, 36 px apart: the lower one has 26 above the next row)
+    const tl = t.$(".tl"), was = tl.scrollTop, short = t.$$(".k-mk button.mk").map((b) => [txt(b), reach(t, b)]).filter(([, n]) => n < 26); tl.scrollTop = was; t.card._userAt = null;
+    t.ok("every one of the three is reached by a press for 26 px or more", !short.length, short);
+  },
+  async (t) => {   // what lines and lane draw is not changed by a track beside them
+    const theirs = () => rows(t).filter((r) => !r.matches(".on-track")).map((r) => `${r.className} ${txt(r)} ${r.querySelector(":scope > .lanes")?.innerHTML.replace(/<!--.*?-->|--part:[\d.]+/g, "")}`), now = [theirs(), rows(t, ".k-mk:not(.on-track)").map((r) => r.querySelectorAll(".mk").length)];
+    await t.withConfig({ storylines: CONFIG.storylines.filter((s) => s.show !== "track") });
+    const without = [theirs(), rows(t, ".k-mk").map((r) => r.querySelectorAll(".mk").length)], brace = [heading(t), t.$$(".brace").length];
+    await t.withConfig({});
+    t.ok("lines and a lane beside a track are what they are without it: starts of theirs within ten minutes on one row still, though one of the track's stands between them", same(now, without) && now[1].filter((n) => n === 2).length >= 5 && brace[1] === 1 && brace[0] === null, [now[0].filter((x, i) => x !== without[0][i]).slice(0, 3), now[1], brace]);
+    eq(t, "the track's own starts have a row each, in their place", cut(t, "+5:21 PM", 4), ["+5:21 PM | Exterior · DuskYard · Yard dusk", "+ | Garden dusk5:29 PM", "+6:13 PM | Exterior · DarkYard · Yard dark", "+ | Garden dark6:21 PM"]);
+    const L = [t.$(".lane i")?.getBoundingClientRect().right, bandOf(rows(t)[0]).getBoundingClientRect().right], size = (sel) => parseFloat(look(t.$(sel)).fontSize);
+    t.ok("the lane on the left, the track on the right, the track's words in their own size", L[0] < L[1] + 40 && heading(t) === "Garden" && size(".tk-n") < size(".k-mk:not(.on-track) .mk"), [L, heading(t), size(".tk-n")]);
+  },
+];
+BY_SCENE["both-track-dry"] = [...trackChecks,
+  (t) => {
+    const h = t.$(".tk-head"), n = h.querySelector(".tk-w"), s = h.querySelector(".tk-s");
+    eq(t, "a dry run is said once, in the heading, small and grey; no row says it", [heading(t), trackRows(t).filter((r) => /dry/.test(txt(r))).length, parseFloat(look(s).fontSize) < parseFloat(look(n).fontSize), look(s).color === paint(h, "var(--secondary-text-color)"), +look(s).fontWeight], ["Exterior · dry run", 0, true, true, 400]);
+    eq(t, "... but each says it to a screen reader, as a line does", trackRows(t)[3].querySelector(".mk").getAttribute("aria-label"), "Exterior: Dark, 6:13 PM · dry run. Open Exterior");
+  },
+  async (t) => {
+    const a = hass.states[OTHER].attributes, got = [];
+    await t.withOther({ hold: { active: true, since: null, until: null, reason: "" } }); got.push(heading(t));
+    await t.withOther({ auto_active: false }); got.push(heading(t));
+    await t.withOther({ auto_active: false, hold: { active: true, since: null, until: null, reason: "" } }); got.push(heading(t));
+    await t.withOther({ dry_run: false }); got.push(heading(t)); await t.push();
+    eq(t, "more than one thing is said one after the other; with auto mode off it is not paused", got, ["Exterior · dry run · paused", "Exterior · dry run · auto off", "Exterior · dry run · auto off", "Exterior"]);
+  },
+];
+BY_SCENE["both-track-hold"] = [...trackChecks,
+  async (t) => {
+    const got = [heading(t)]; X.hold = false; await t.push(); got.push(heading(t)); X.hold = true; await t.push(); got.push(heading(t));
+    eq(t, "on hold the heading says paused, and no more once it is over", got, ["Exterior · paused", "Exterior", "Exterior · paused"]);
+    await t.withConfig({ readonly: true, panel_only: true }); const fits = await atWidths(t, () => [...headFaults(t), ...trackFaults(t)], [343, 415]), line = holdLine(t);
+    await t.withConfig({}); await t.push();
+    t.ok("on a readonly card the line with its Resume stands in the panel as before", same(line, ["Exterior is paused · 2 h 30 min left"]) && none(fits), [line, fits]);
+  },
+];
+BY_SCENE["both-track-off"] = [...trackChecks.filter((c) => c !== reachCheck),
+  (t) => eq(t, "Exterior's auto mode is off: the track stops at Now; what would still have started stays in the list, its dot without a line", [heading(t), tracks(t).slice(-12)], ["Exterior · auto off", ["5:21 PM *Dusk", "6:13 PM *Dark", "6:30 PM Dark", "Now -", "10:30 PM o-", "~11:00 PM -", "1:00 AM o-", "Tomorrow -", "12:00 AM -", "7:00 AM -", "8:30 AM -", "6:30 PM -"]]),
+  (t) => {
+    const by = (s, i = 0) => trackRows(t).filter((r) => entriesOf(r).startsWith(s))[i], bg = look(t.$(".panel")).backgroundColor, seen = (e) => over(look(e).color.replace(/^rgb\((.*)\)$/, "rgba($1, " + look(e.closest(".mk")).opacity + ")"), bg), [late, dusk] = [by("Late"), by("Dusk")].map((r) => contrast(seen(r.querySelector(".tk-n")), bg));
+    t.ok("... faint, and not a word more in the row: the heading says why", late < dusk - 1 && late > 1.7 && entriesOf(by("Late")) === "Late" && !/auto off/.test(txt(by("Late"))), [late, dusk, txt(by("Late"))]);
+    eq(t, "... and to a screen reader as a line says it", by("Late").querySelector(".mk").getAttribute("aria-label"), "Exterior: Late, 10:30 PM · auto off. Open Exterior");
+  },
+];
+BY_SCENE["both-track-yesterday"] = [...trackChecks.filter((c) => c !== reachCheck),
+  (t) => {
+    const r = trackRows(t)[0];
+    eq(t, "what runs on from last evening has its name at the top of the track, with no time and no dot, for it did not start today; the line comes down from there", [entries(t).slice(0, 2), tracks(t).slice(0, 5), rows(t)[0] === r, !!r.querySelector(".track b")], [["Late *", "Small hours | 1:00 AM"], ["from yesterday Late", "12:00 AM Late", "Now Late", "1:00 AM oSmall...", "7:00 AM Small..."], true, false]);
+    t.ok("... and to a screen reader without a time", r.querySelector(".mk").getAttribute("aria-label") === "Exterior: Late. Open Exterior", r.querySelector(".mk").getAttribute("aria-label"));
+  },
+  async (t) => {   // it ended in the night with nothing after it
+    const a = hass.states[OTHER].attributes, late = a.timeline[2];
+    await goTo(t, "17:50");
+    await t.withOther({ beneath: undefined, events: [], after_midnight: undefined, chapter: { id: "late", name: "Late", color: "#8e7cc3", start: wall(addDays(a.date, -1), "22:30"), kind: "clock" }, carry_over: { chapter_id: "late", name: "Late", color: "#8e7cc3", until: wall(a.date, "01:00") }, timeline: [late], next: { id: "late", name: "Late", at: wall(a.date, "22:30"), pending: false } });
+    const got = [tracks(t).slice(0, 5), trackFaults(t)];
+    await goTo(t, "00:20");
+    eq(t, "one that ended at 1:00 AM stops there, on the way to the next row", got, [["from yesterday Late", "12:00 AM Late", "12:22 AM Late", "12:23 AM Late", "3:57 AM -"], []]);
+  },
+];
+BY_SCENE["both-track-small"] = [...trackChecks,
+  (t) => eq(t, "at 2:00 AM: Small hours runs since 1:00 AM; tonight's is the last start, until 7:42 AM tomorrow", [entries(t), tracks(t).slice(0, 8), tracks(t).slice(-8)], [["Small hours | 1:00 AM *", "Daytime: all off | 7:42 AM", "Dusk | 5:33 PM", "Dark | 6:13 PM", "Late | 10:30 PM", "Small hours | 1:00 AM"],
+    ["12:00 AM -", "12:22 AM -", "12:23 AM -", "1:00 AM *Small", "Now Small", "7:00 AM Small", "7:42 AM Small", "7:42 AM o(off)..."], NIGHT]),
+];
+BY_SCENE["both-track-missing"] = [
+  async (t) => {
+    const n = cardErrors.length, got = [], see = () => got.push([heading(t), t.$$(".track, .tracks, .on-track, .tl.tracked").length, t.$$(".brace").length, parseFloat(look(t.$(".chap.cur .blk")).paddingRight), rows(t).length > 12]);
+    see();
+    const st = exteriorDay()[1], give = (state, attributes) => t.withHass({ states: { ...hass.states, [OTHER]: { entity_id: OTHER, state, attributes } } }), boom = { toString() { throw new Error("a start that cannot be read"); } };
+    await give("unavailable", { friendly_name: "Cadence (Exterior)" }); see();
+    await give("auto", { ...st, date: addDays(st.date, 1) }); see();
+    await give("auto", { ...st, timeline: [{ ...st.timeline[0], start: boom, nominal: boom }] }); see();
+    await give("auto", { friendly_name: "Cadence (Exterior)", date: st.date, auto_active: true }); see();
+    const errs = cardErrors.length - n;
+    await give("auto", st); const there = [heading(t), t.$$(".brace").length, trackFaults(t)];
+    await t.push();
+    eq(t, "Exterior not there, unavailable, on another day, with a day that cannot be read, or with nothing on it: no track, no heading, the brace and its room as ever", got, Array(5).fill([null, 0, 1, 26, true]));
+    eq(t, "... one error on the console for the day that cannot be read; and it comes with its track", [errs, there], [1, ["Exterior", 0, []]]);
   },
 ];
 if (CHECK) {

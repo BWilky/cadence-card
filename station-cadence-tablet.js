@@ -33,7 +33,8 @@
  *   storylines:            (optional: others to show in the panel, Cadence 0.27.0+; needs station-cadence-view 1.14.0)
  *     - id: exterior       (its id in Cadence)
  *       name: Exterior     (default: as its entity is called, "Cadence (Exterior)")
- *       show: lane         (lane: its day as a column beside the first one's; lines, the default: its chapters' starts as thin rows; none)
+ *       show: lane         (lane: its day as a column beside the first one's; lines, the default: its chapters' starts as thin rows; track: a
+ *                           thin line of its own on the right, a row to itself for each start, needs station-cadence-view 1.16.0; none)
  *   zone_prefix: Living Audio   (optional: left off the front of the audio zones' names in the panel; needs station-cadence-view 1.15.0)
  *   idle_minutes: 5        (zone tiles go back to Cadence after this long untouched; 0 = they stay)
  *   row: { ... }           (optional: keys laid over every generated row, after `layout: row`)
@@ -61,6 +62,8 @@
  * 1.2.0: `name` and `storylines`: another storyline beside the first in the panel, as a lane or as lines, and a line with its
  *   own Resume while it is on hold (Cadence 0.27.0+, station-cadence-view 1.14.0).
  * 1.3.0: `zone_prefix`, handed to the panel: what to leave off the front of the audio zones' names (station-cadence-view 1.15.0).
+ * 1.3.1: `show: track` for a storyline, drawn by the panel: a thin line on the right with a row to itself for each start. Needs
+ *   station-cadence-view 1.16.0, and an older one refuses it: name it once every screen has that file.
  */
 (async () => {
   if (window.__stationCadenceTablet) return;
@@ -76,7 +79,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.3.0";
+  const VERSION = "1.3.1";
   const DEF = { entity: "sensor.cadence_status", script: "script.cadence_command", zonesTitle: "Light Zones", idle: 5 };
   const DEAD = ["unavailable", "unknown"];
   const GAP_VAR = "--ha-view-sections-column-gap";
