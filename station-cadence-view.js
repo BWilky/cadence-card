@@ -564,9 +564,10 @@
     if (unlogged && isDefault(m.chapter.id)) say("dfl", m.chapter);
     else if (unlogged && runs && co.since) say("ch", { ...look(co.chapter_id), id: co.chapter_id, name: co.name, ...(co.color ? { color: co.color } : {}), start: co.since, end: night.ends });
     if (!nx?.name || at(nx.at) == null || !(nx.pending || at(nx.at) > now)) return said;
-    const r = { id: nx.id, name: nx.name, nominal: nx.at, start: nx.pending ? null : nx.at, pending: !!nx.pending };
+    // (loose: nobody says when it ends. Cadence 0.28.0 gives `next` no end; one that does is taken at its word)
+    const r = { id: nx.id, name: nx.name, nominal: nx.at, start: nx.pending ? null : nx.at, pending: !!nx.pending, ...(nx.end ? { end: nx.end } : {}) };
     if (isDefault(nx.id)) say("dfl", { ...(beneath?.id === nx.id ? beneath : {}), ...r });
-    else if ((!m.chapter || isDefault(m.chapter.id) || runs) && !listed.some((h) => h.k === "ch" && isNext(h.r))) say("ch", { ...look(nx.id), ...r, loose: true });
+    else if ((!m.chapter || isDefault(m.chapter.id) || runs) && !listed.some((h) => h.k === "ch" && isNext(h.r))) say("ch", { ...look(nx.id), ...r, loose: !nx.end });
     return said;
   }
   /* Tomorrow's rows, after today's (out, with its headings hs): the divider, its chapters, and its default: from midnight when nothing,
@@ -701,7 +702,8 @@
   /* The other storylines' starts among the first one's rows: thin rows {k: "mk", t, x, band, parts: [{sid, who, off, hs}]}, those
      within 10 minutes on one, but never one that has been with one still to come. A storyline with a lane has its day in every row
      up to Tomorrow (up to Now while its auto mode is off): `ln`, one for each lane: null, or {c: colour, top: it begins here, low:
-     the default, part: how much of the way to the next row, when it ends before that}.
+     the default, part: how much of the way to the next row, when it ends before that}. Where nobody says when a chapter ends (a `loose`
+     heading) that is a stub, half of the way whatever comes next, and then nothing until the next start.
      A storyline with a track has a row for each start, whatever stands near it (`on`: which track; `left`: the state of the band, which is
      none of its own and goes on as it was, null above the first one's first row), and its day in every row as `tk`,
      one for each track: null, or as in a lane, with `dot`: it starts here, `ahead`: what the line stands for has not started, or is
@@ -733,7 +735,9 @@
         const h = x.k === "mk" ? x.parts.find((p) => p.sid === o.sid)?.hs.slice(-1)[0] : null;
         if (h) run[i] = h;
         else if (tmr || (run[i]?.stop != null && x.x >= run[i].stop)) run[i] = null;
-        return run[i] && !quiet(o) ? { c: run[i].r.color, top: !!h, low: run[i].k === "dfl", stop: run[i].stop } : null;
+        const l = run[i] && !quiet(o) ? { c: run[i].r.color, top: !!h, low: run[i].k === "dfl", stop: run[i].stop, stub: run[i].r.loose } : null;
+        if (run[i]?.r.loose) run[i] = null;
+        return l;
       });
       if (tracks.length) x.tk = tracks.map((o, i) => {
         const starts = x.on === i;
@@ -741,7 +745,8 @@
         const { h, ahead } = runs[i] || {}, stop = h && knownEnd(h);
         if (h && !starts && (stop != null ? rowMin(x) >= stop : tmr)) runs[i] = null;
         const line = !!runs[i] && !quiet(o);
-        return line || (starts && !x.top) ? { c: h.r.color, low: h.k === "dfl", dot: starts && !x.top, ahead: ahead || tmr, line, stop } : null;
+        if (h?.r.loose) runs[i] = null;
+        return line || (starts && !x.top) ? { c: h.r.color, low: h.k === "dfl", dot: starts && !x.top, ahead: ahead || tmr, line, stop, stub: h.r.loose } : null;
       });
       out.push(x);
       band = x.k === "now" ? "ahead" : x.band;
@@ -754,7 +759,8 @@
     // an end that no row stands at: the rows are not to scale, so the stretch goes its share of the way, short of the next one
     out.forEach((x, i) => [...(x.ln || []), ...(x.tk || [])].forEach((l) => {
       const n = out[i + 1], from = rowMin(x), to = n && rowMin(n);
-      if (l?.stop != null && l.stop < to) l.part = Math.max(0.15, Math.min(0.8, (l.stop - from) / (to - from)));
+      if (l?.stub) l.part = 0.5;
+      else if (l?.stop != null && l.stop < to) l.part = Math.max(0.15, Math.min(0.8, (l.stop - from) / (to - from)));
     }));
     return out;
   }

@@ -2506,6 +2506,15 @@ const lanes = (t, n = 0) => rows(t).map((r) => {
   const c = i && i.getAttribute("style")?.match(/#[0-9a-f]{6}/)?.[0];
   return `${when} ${!i ? "-" : `${i.classList.contains("top") ? "^" : ""}${i.classList.contains("low") ? `(${NAMES[c]})` : NAMES[c]}`}`;
 });
+/* 12:20 AM: Exterior's next chapter, Small hours, is only in `next`, with no word of its end. [what stands beside the rows from it to Dusk, whether
+   its stretch is a stub: past its dot, well short of the next row, the same with an end said by the status] */
+const unsaidEnd = async (t, read, sel) => {
+  const from = (l) => l.slice(l.findIndex((x) => x.startsWith("1:00 AM")), l.findIndex((x) => x.startsWith("5:33 PM")) + 1), plain = from(read(t));
+  const r = marks(t).find((x) => /Small hours/.test(txt(x))), i = r.querySelector(`${sel} i`), b = i?.getBoundingClientRect(), next = bandOf(rows(t)[rows(t).indexOf(r) + 1]).getBoundingClientRect().top, y = bandOf(r).getBoundingClientRect().top;
+  const stub = !!b && i.matches(".ends") && b.bottom - y >= 10 && next - b.bottom >= 8, a = hass.states[OTHER].attributes;
+  await t.withOther({ next: { ...a.next, end: wall(a.date, "07:42") } }); const said = from(read(t)); await t.push();
+  return [plain, stub || [b?.bottom - y, next - b?.bottom], said];
+};
 BY_SCENE["both-lane"] = [...bothChecks,
   async (t) => {
     eq(t, "Exterior in a dry run: the lane's names say so, small and quiet beside a bold one too, whole at 430, 390 and 360 px; not when it is over", await dryCheck(t),
@@ -2537,6 +2546,8 @@ BY_SCENE["both-lane"] = [...bothChecks,
   },
   async (t) => {
     await goTo(t, "00:20");
+    eq(t, "at 12:20 AM Small hours is still to come, and nobody says yet when it ends: a stub, short of the next row, and nothing until Dusk; with an end in the status, the lane runs to that, then the default's", await unsaidEnd(t, lanes, ".lane"),
+      [["1:00 AM ^Small", "7:00 AM -", "7:42 AM -", "8:30 AM -", "4:45 PM -", "5:33 PM ^Dusk"], true, ["1:00 AM ^Small", "7:00 AM Small", "7:42 AM Small", "7:42 AM ^(off)", "8:30 AM (off)", "4:45 PM (off)", "5:33 PM ^Dusk"]]);
     const night = [lanes(t).slice(0, 5), lines(t).slice(0, 5)];
     await goTo(t, "17:50");
     const a = hass.states[OTHER].attributes;
@@ -2561,7 +2572,7 @@ BY_SCENE["both-lane"] = [...bothChecks,
     t.ok("... or part of the way to the next start when no row stands between, never up to it", half[0] === "6:29 PM" && half[1] > 0.35 && half[1] < 0.65 && soon[1] > 0.05 && soon[1] < 0.35, [half, soon]);
     eq(t, "one from last evening stops at its end as well", night1, [" ^Late", "12:00 AM Late", "12:22 AM Late", "12:23 AM Late", "3:57 AM -"]);
     eq(t, "Exterior's auto mode off: its lane stops at Now, for nothing of what follows will come", off, ["4:45 PM (off)", "5:21 PM ^Dusk", "Now -", "6:13 PM -", "6:30 PM -"]);
-    eq(t, "what runs from last evening has its name at the top, with no time", night, [[" ^Late", "12:00 AM Late", "Now Late", "1:00 AM ^Small", "7:00 AM Small"], ["+ | Exterior · Late", "12:00 AM | Nightlight | since 12:00 AM · 6 h 40 min left", "Now", "+1:00 AM | Exterior · Small hours", "7:00 AM | Morning | 1 h 30 min · 20 min fade"]]);
+    eq(t, "what runs from last evening has its name at the top, with no time", night, [[" ^Late", "12:00 AM Late", "Now Late", "1:00 AM ^Small", "7:00 AM -"], ["+ | Exterior · Late", "12:00 AM | Nightlight | since 12:00 AM · 6 h 40 min left", "Now", "+1:00 AM | Exterior · Small hours", "7:00 AM | Morning | 1 h 30 min · 20 min fade"]]);
     eq(t, "a chapter that ends with nothing after it: its stretch stops at the first row past its end", end, ["Now Dusk", "6:13 PM ^Dark", "6:30 PM -", "10:30 PM ^Late", "~11:00 PM Late"]);
     eq(t, "Exterior not running: no lane, no room kept for one", gone, [0, true]);
   },
@@ -3153,8 +3164,13 @@ BY_SCENE["both-track-off"] = [...trackChecks.filter((c) => c !== reachCheck),
 BY_SCENE["both-track-yesterday"] = [...trackChecks.filter((c) => c !== reachCheck),
   (t) => {
     const r = trackRows(t)[0];
-    eq(t, "what runs on from last evening has its name at the top of the track, with no time and no dot, for it did not start today; the line comes down from there", [entries(t).slice(0, 2), tracks(t).slice(0, 5), rows(t)[0] === r, !!r.querySelector(".track b")], [["Late *", "Small hours | 1:00 AM"], ["from yesterday Late", "12:00 AM Late", "Now Late", "1:00 AM oSmall...", "7:00 AM Small..."], true, false]);
+    eq(t, "what runs on from last evening has its name at the top of the track, with no time and no dot, for it did not start today; the line comes down from there", [entries(t).slice(0, 2), tracks(t).slice(0, 5), rows(t)[0] === r, !!r.querySelector(".track b")], [["Late *", "Small hours | 1:00 AM"], ["from yesterday Late", "12:00 AM Late", "Now Late", "1:00 AM oSmall...", "7:00 AM -"], true, false]);
     t.ok("... and to a screen reader without a time", r.querySelector(".mk").getAttribute("aria-label") === "Exterior: Late. Open Exterior", r.querySelector(".mk").getAttribute("aria-label"));
+  },
+  async (t) => {
+    eq(t, "Small hours is still to come, and nobody says yet when it ends: its line is a stub, short of the next row, and nothing stands on the track until Dusk; with an end in the status, the line runs to that, then the default's", await unsaidEnd(t, tracks, ".track"),
+      [["1:00 AM oSmall...", "7:00 AM -", "7:42 AM -", "8:30 AM -", "4:45 PM -", "5:33 PM oDusk..."], true, ["1:00 AM oSmall...", "7:00 AM Small...", "7:42 AM Small...", "7:42 AM o(off)...", "8:30 AM (off)...", "4:45 PM (off)...", "5:33 PM oDusk..."]]);
+    const got = await atWidths(t, () => trackFaults(t)); t.ok("... and the picture is whole with it at every width", none(got), got);
   },
   async (t) => {   // it ended in the night with nothing after it
     const a = hass.states[OTHER].attributes, late = a.timeline[2];
