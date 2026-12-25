@@ -2710,7 +2710,7 @@
         .tk-t { flex: none; font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
         .on-track .mk.on .tk-n { font-weight: 600; color: var(--primary-text-color); }
         .gone .mk, .gone .track b { opacity: .55; }   /* what will not start: its auto mode is off */
-        .tk-head { display: flex; flex-shrink: 0; justify-content: flex-end; gap: 14px; height: 16px; padding: 0 18px 0 14px; font-size: 12px; line-height: 16px; white-space: pre; }
+        .tk-head { display: flex; flex-shrink: 0; justify-content: flex-end; gap: 14px; height: 16px; margin: -3px 0 3px; padding: 0 18px 0 14px; font-size: 12px; line-height: 16px; white-space: pre; }
         .tk-o { display: flex; align-items: baseline; min-width: 0; }
         .tk-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
         .tk-s { flex: none; font-size: 11px; color: var(--secondary-text-color); }
@@ -2720,7 +2720,7 @@
         .chap.cur { position: relative; }
         .chap.cur .blk { padding-right: 26px; }
         .tracked .chap .blk { padding-right: 0; }   /* no brace beside a track, and its own column keeps the words from the line */
-        .tracked .chap .on-track .blk { padding-right: 4px; }
+        .tracked .chap .on-track .blk, .tracked .b-top { padding-right: 4px; }
         .brace { position: absolute; top: 2px; bottom: 2px; right: 0; width: 14px; pointer-events: none; color: var(--c); }
         .brace i { position: absolute; inset: 0 0 50%; }
         .brace i + i { inset: 50% 0 0; transform: scaleY(-1); }

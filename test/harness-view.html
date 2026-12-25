@@ -2900,6 +2900,8 @@ const trackFaults = (t) => {
   });
   if (dots !== mine.filter((r) => !r.matches(".top")).length) bad.push(["dots", dots, mine.length]);
   // the track's rows: its words on the right and nothing on the left, the band running on behind
+  const tag = t.$(".tl .k-ch .tag"), lastWord = mine.length ? Math.max(...mine.flatMap((r) => words(r)).map((b) => b.right)) : 0;
+  if (tag && Math.abs(tag.getBoundingClientRect().right - lastWord) > 1.5) bad.push(["a tag of the first one's does not end where the track's words end", tag.getBoundingClientRect().right - lastWord]);
   mine.forEach((r) => {
     const w = words(r), left = bandOf(r).getBoundingClientRect(), i = cols[all.indexOf(r)].findIndex((c) => c.querySelector("b, i")), time = r.querySelector(".tk-t"), name = r.querySelector(".tk-n"), dotL = X[0] - 4.5;
     if (txt(r.querySelector(".gutter")) || look(r.querySelector(".node")).visibility !== "hidden") bad.push(["something of it stands on the left", txt(r)]);
@@ -2946,12 +2948,12 @@ const covered = (t) => {
   return bad;
 };
 const headFaults = (t) => {
-  const h = t.$(".tk-head"), bad = [], b = h?.getBoundingClientRect(), top = t.$(".tl-head").getBoundingClientRect(), tl = t.$(".tl").getBoundingClientRect(), p = t.$(".panel").getBoundingClientRect();
+  const h = t.$(".tk-head"), bad = [], b = h?.getBoundingClientRect(), top = Math.max(...t.$$(".tl-left > *, .tl-head .skip").map((e) => e.getBoundingClientRect().bottom)), tl = t.$(".tl").getBoundingClientRect(), p = t.$(".panel").getBoundingClientRect();
   if (!h) return ["no heading"];
   const w = ink(h);
   if (h.closest(".tl") || h.previousElementSibling !== t.$(".tl-head") || h.nextElementSibling !== t.$(".tl")) bad.push("not between the Today line and the timeline");
   if (b.height < 14 || b.height > 18) bad.push(["height", b.height]);
-  if (b.top < top.bottom - 0.5 || b.bottom > tl.top + 0.5) bad.push(["not a line of its own", b.top, top.bottom, b.bottom, tl.top]);
+  if (b.top < top - 0.5 || b.bottom > tl.top + 0.5) bad.push(["not a line of its own", b.top, top, b.bottom, tl.top]);
   if (w.some((x) => x.left < p.left + 12 || x.right > p.right - 10)) bad.push(["outside the panel", w]);
   if (p.right - Math.max(...w.map((x) => x.right)) > 30) bad.push(["not at the right", p.right - Math.max(...w.map((x) => x.right))]);
   if ([...h.querySelectorAll(".tk-s")].some((s) => s.scrollWidth > s.clientWidth + 1 || look(s).whiteSpace === "normal")) bad.push("what is so of it is cut");
