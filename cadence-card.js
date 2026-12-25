@@ -408,8 +408,8 @@
   }
 
   /* ---------- the day in pieces ----------
-     {nowMin, pieces, rows}. pieces, in time order: {k, r, a, b, cur, past, open, own, pre}; a and b: from and to, in minutes since the
-     day's midnight (a: null for a chapter with no time at all). Today's chapters are pieces, each to the next one's start. Where the
+     {nowMin, pieces, rows}. pieces, in time order: {k, r, a, b, cur, past, open, own, pre, from}; a and b: from and to, in minutes since the
+     day's midnight (a: null for a chapter with no time at all; from: its earliest, where a waiting one is drawn later). Today's chapters are pieces, each to the next one's start. Where the
      day says more (Cadence 0.23.0+):
      - a chapter ends at its own `end`, unless the next one comes before it: `own`. open: nobody can say yet when it ends.
      - k "dfl" is the default beneath the day, where it runs; "ch" is a chapter.
@@ -423,7 +423,11 @@
     const at = (iso) => { const t = minOf(iso); return t == null ? null : daysBetween(m.date, String(iso).slice(0, 10)) * 1440 + t; };
     const heads = m.timeline.map((r) => ({ k: "ch", r, a: minOf(r.start || r.nominal) }));
     let bound = Infinity;
-    if (m.nights) bound = theNight(m, nowMin, at, heads);
+    if (m.nights) {
+      bound = theNight(m, nowMin, at, heads); // (adds to the heads)
+      // one that waits and could have come already stands ahead of now, as in station-cadence-view: at its latest start, else just after now
+      if (nowMin != null) heads.forEach((h) => { if (h.r.pending && h.a != null && h.a <= nowMin) Object.assign(h, { from: h.a, a: Math.min(1439, Math.max(nowMin + 1, at(h.r.latest) ?? 0)) }); });
+    }
     heads.sort((x, y) => (x.a ?? 9999) - (y.a ?? 9999));
     const endOf = (h) => { const e = at(h.r.end); return e > h.a ? e : null; }; // a chapter's own end
     if (m.beneath) { // where a chapter ends and none starts, the default takes over
@@ -432,7 +436,7 @@
         if (e != null && n?.k !== "dfl" && e < (n?.a ?? 1440)) heads.splice(i + 1, 0, { k: "dfl", r: { ...m.beneath, start: heads[i].r.end }, a: e });
       }
     }
-    // the default, while it runs: where it last took over (a chapter that waits may have been due since)
+    // the default, while it runs: where it last took over
     let dfl = -1;
     if (isDefault(ch?.id) && nowMin != null) heads.forEach((h, i) => { if (h.k === "dfl" && !h.r.pending && h.a <= nowMin) dfl = i; });
     const pieces = heads.map((h, i) => {
@@ -451,20 +455,27 @@
   /* What the day says of its night and of the default, beside today's own chapters: added to the heads. Gives back when tomorrow's
      first chapter starts: tonight's last one runs until then, and one that would start after it does not run at all */
   function theNight(m, nowMin, at, heads) {
-    const ch = m.chapter, co = m.carry_over, nx = m.next, sinceYesterday = isDefault(ch?.id) && at(ch.start) < 0;
-    const add = (k, r, a, more) => heads[more?.pre ? "unshift" : "push"]({ k, r: { variants: [], kind: "clock", ...r }, a, ...more });
-    const same = (id) => { const { start, nominal, latest, end, end_pending, light_from, pending, day, ...r } = m.after.find((x) => x.id === id) || {}; return r; }; // a chapter's looks and colour, none of its times
-    const runsOn = !!co && ch?.id === co.chapter_id && (co.since ? at(ch.start) === at(co.since) : at(ch.start) < 0);
-    const waits = isDefault(nx?.id) && nx.pending; // the end of the chapter running, which nobody can say yet
-    const ends = runsOn && waits ? { end: null, end_pending: true } : { end: co?.until };
-    if (co && !(sinceYesterday && !isDefault(co.chapter_id))) add(isDefault(co.chapter_id) ? "dfl" : "ch", { ...same(co.chapter_id), id: co.chapter_id, name: co.name, ...(co.color ? { color: co.color } : {}), start: co.since || null, ...ends }, co.since ? at(co.since) : 0, { pre: !co.since });
-    else if (isDefault(ch?.id) || (m.beneath && !(at(ch?.start) < 0))) add("dfl", { ...(m.beneath || ch), start: null }, 0, { pre: true }); // nothing ran over midnight: the default did
-    if (nowMin != null && isDefault(ch?.id) && at(ch.start) >= 0 && !heads.some((h) => h.k === "dfl" && !h.pre && h.a === at(ch.start))) add("dfl", ch, at(ch.start));
-    const na = at(nx?.at); // what comes next, where no list has it: the default after an end that waits, or last night's chapter still to come
-    if (nowMin != null && nx?.name && na >= 0 && na < 1440 && (nx.pending || na > nowMin)) {
-      const r = { id: nx.id, name: nx.name, start: nx.pending ? null : nx.at, nominal: nx.at, pending: !!nx.pending };
-      if (isDefault(nx.id)) { if (nx.pending) add("dfl", { ...(m.beneath || {}), ...r }, na); }
-      else if ((!ch || isDefault(ch.id) || runsOn) && !heads.some((h) => h.r.id === nx.id && Math.abs(h.a - na) < 720)) add("ch", { ...same(nx.id), ...r }, na, { open: true });
+    const ch = m.chapter, co = m.carry_over, nx = m.next, began = at(ch?.start), dfl = isDefault(ch?.id); // dfl: the default is what runs
+    const head = (k, r, a, more) => ({ k, r: { variants: [], kind: "clock", ...r }, a, ...more });
+    // a chapter's looks and colour, from tonight's row of the same id: none of its times
+    const looks = (id) => { const { start, nominal, latest, end, end_pending, light_from, pending, day, ...r } = m.after.find((x) => x.id === id) || {}; return r; };
+    // over midnight: last night's last chapter; one that began after midnight has a place of its own. Else the default ran
+    const runsOn = !!co && ch?.id === co.chapter_id && (co.since ? began === at(co.since) : began < 0);
+    if (co && !(dfl && began < 0 && !isDefault(co.chapter_id))) {
+      const waits = runsOn && isDefault(nx?.id) && nx.pending; // for its end, which nobody can say yet
+      heads.unshift(head(isDefault(co.chapter_id) ? "dfl" : "ch", { ...looks(co.chapter_id), id: co.chapter_id, name: co.name, ...(co.color ? { color: co.color } : {}),
+        start: co.since || null, end: waits ? null : co.until, end_pending: !!waits }, co.since ? at(co.since) : 0, { pre: !co.since }));
+    } else if (dfl || (m.beneath && !(began < 0))) heads.unshift(head("dfl", { ...(m.beneath || ch), start: null }, 0, { pre: true }));
+    if (nowMin != null) {
+      // the default, from when it took over
+      if (dfl && began != null && began >= 0 && !heads.some((h) => h.k === "dfl" && !h.pre && h.a === began)) heads.push(head("dfl", ch, began));
+      // what comes next, where no list has it: the default after an end that waits, or last night's chapter still to come (its end is not told yet)
+      const a = at(nx?.at);
+      if (nx?.name && a != null && a >= 0 && a < 1440 && (nx.pending || a > nowMin)) {
+        const r = { id: nx.id, name: nx.name, start: nx.pending ? null : nx.at, nominal: nx.at, pending: !!nx.pending };
+        if (isDefault(nx.id)) { if (nx.pending) heads.push(head("dfl", { ...(m.beneath || {}), ...r }, a)); }
+        else if ((!ch || dfl || runsOn) && !heads.some((h) => h.r.id === nx.id && Math.abs(h.a - a) < 720)) heads.push(head("ch", { ...looks(nx.id), ...r }, a, { open: true }));
+      }
     }
     const list = m.tomorrow && (Array.isArray(m.tomorrow.chapters) ? m.tomorrow.chapters : []).filter((c) => at(c?.nominal) != null);
     const bound = Math.min(Infinity, ...(list || []).filter((c) => !c.latest && !/^(motion|asleep|sensor)$/.test(c.kind)).map((c) => at(c.nominal)));
@@ -738,7 +749,6 @@
     .fc .done { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--c) 34%, transparent); pointer-events: none; }
     .fc.gap .blk { cursor: default; font-weight: 500; }
     .fc .blk.dfl.cur { background: color-mix(in srgb, var(--c) 12%, transparent); }
-    .fc.tail .fa { visibility: hidden; }
     .fc:first-child .blk { border-radius: 8px 0 0 8px; }
     .fc:last-child .blk { border-radius: 0 8px 8px 0; }
     .fc:first-child:last-child .blk { border-radius: 8px; }
@@ -800,7 +810,7 @@
   /* a block of either ribbon: its classes, whether it can be pressed (what runs from yesterday and the default cannot), and since when it runs */
   const blkClass = (x, past) => `blk ${x.k === "dfl" ? "dfl" : ""} ${x.cur ? "cur" : ""} ${x.r.pending ? "wait" : ""} ${x.open ? "open" : ""} ${past ? "past" : ""}`;
   const pickable = (x, onPick) => !!onPick && x.k === "ch" && !x.pre;
-  const fromWhen = (hass, x) => (x.pre ? "from yesterday" : minLabel(hass, x.a));
+  const fromWhen = (hass, x) => (x.pre ? "from yesterday" : minLabel(hass, x.from ?? x.a));
 
   /* The fitted ribbon scrolls: fade the side that has more, and keep now in the middle until someone moves it
      (then leave it alone for a minute). Called by the sheet after each render. */
@@ -826,12 +836,13 @@
     const cols = [], gap = (a, b, name = "") => { if (b > a) cols.push({ gap: true, a, b, r: { name, color: "var(--cad-idle)" } }); };
     gap(0, blocks[0].a, m.nights ? "" : m.carry_over?.name);
     blocks.forEach((x, i) => { cols.push(x); gap(x.b, blocks[i + 1]?.a ?? 1440); });
-    const time = (x) => `${x.r.pending ? "~" : ""}${minLabel(hass, x.a).replace(":00", "")}`;
+    const time = (x) => `${x.r.pending ? "~" : ""}${minLabel(hass, x.from ?? x.a).replace(":00", "")}`;
     // the parts of spans that fall inside one column, as left / width in percent of it
     const inside = (spans, x) => spans
       .map((n) => ({ ...n, a: Math.max(n.a, x.a), b: Math.min(n.b, x.b) }))
       .filter((n) => n.b > n.a)
       .map((n) => ({ ...n, style: `left:${((n.a - x.a) / (x.b - x.a)) * 100}%;width:${((n.b - n.a) / (x.b - x.a)) * 100}%` }));
+    const bands = (x) => inside(band, x).map((n) => html`<div class="band ${n.kind}" style=${n.style}></div>`);
     return html`
       <div class="rb ${m.auto_active ? "" : "off"}" role="img"
         aria-label=${`Today: ${blocks.map((x) => `${x.r.name} ${fromWhen(hass, x)}`).join(", ")}`}>
@@ -842,13 +853,13 @@
             const here = nowMin != null && nowMin >= x.a && nowMin < x.b;
             const nowAt = here ? ((nowMin - x.a) / (x.b - x.a)) * 100 : 0;
             return html`
-              <div class="fc ${x.gap ? "gap" : ""} ${x.cur ? "cur" : ""} ${x.a >= 1440 ? "tail" : ""}" style="--c:${x.r.color || "var(--cad-idle)"};--d:${x.b - x.a};flex-grow:${x.b - x.a}">
+              <div class="fc ${x.gap ? "gap" : ""} ${x.cur ? "cur" : ""}" style="--c:${x.r.color || "var(--cad-idle)"};--d:${x.b - x.a};flex-grow:${x.b - x.a}">
                 <div class="${blkClass(x, past)} ${x.gap || pickable(x, onPick) ? "" : "still"}"
                   title="${x.r.name} · ${fromWhen(hass, x)}" @click=${pickable(x, onPick) ? () => onPick(x.r) : null}>
                   ${here ? html`<div class="done" style="width:${nowAt}%"></div>` : ""}
                   <span>${x.r.name}</span>
                 </div>
-                <div class="fa">${inside(band, x).map((n) => html`<div class="band ${n.kind}" style=${n.style}></div>`)}</div>
+                ${x.b > 1440 ? html`<div class="fa" style="width:${(Math.max(0, 1440 - x.a) / (x.b - x.a)) * 100}%">${bands({ ...x, b: Math.max(x.a, 1440) })}</div>` : html`<div class="fa">${bands(x)}</div>`}
                 <div class="ft">${time(x)}</div>
                 ${here ? html`<div class="now" style="left:${nowAt}%"></div>` : ""}
               </div>`;

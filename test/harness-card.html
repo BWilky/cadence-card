@@ -585,6 +585,8 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
     eq("1:00 PM: the default is what runs, a quiet row of its own", seen["13:00"], ["Daytime: all off", "since 9:30 AM", null, "Next Dusk 5:00 PM · in 4 h", [M(" | Done"), D("9:30 AM", " | Now"), K(W)], []]);
     eq("8:00 PM: Dusk ends on a condition: no bar, and the default waits", seen["20:00"], ["Dusk", "since 5:00 PM", null, "Next Daytime: all off when it is ready", [M(" | Done"), D("9:30 AM", " | Done"), K(W, " | Now"), P], []]);
     eq("10:40 PM: Dusk still runs, though the default could have come", [seen["22:40"][0], seen["22:40"][4].slice(-2)], ["Dusk", [K(W, " | Now"), P]]);
+    await at("22:40");
+    eq("... and Now stands in Dusk, with the default ahead of it", rib(card.shadowRoot, 1440).slice(-2), ["Dusk|5:00 PM|1020-1361|cur open", "Daytime: all off|10:00 PM|1361-1440|wait dfl"]);
     eq("11:45 PM: it ended at 11:30 PM", [seen["23:45"][0], seen["23:45"][4].slice(-2)], ["Daytime: all off", [K("until 11:30 PM", " | Done"), D("11:30 PM", " | Now")]]);
     await at("13:00"); close();
     eq("the day on the tile: Morning, the default, Dusk to midnight", rib(card.shadowRoot, 1440).map((x) => x.split("|").slice(0, 3).join("|")), ["Daytime: all off|from yesterday|0-420", "Morning|7:00 AM|420-570", "Daytime: all off|9:30 AM|570-1020", "Dusk|5:00 PM|1020-1440"]);
@@ -660,6 +662,7 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
     const row = $$(".list .row").find((r) => /Dusk/.test(txt(r))), sub = row?.querySelector(".r-sub");
     ok("a start by light is never cut", sub.scrollWidth <= sub.clientWidth + 1 && sub.getBoundingClientRect().right <= row.getBoundingClientRect().right, [sub.scrollWidth, sub.clientWidth]);
     if (!dialog) eq("the fitted ribbon: a column for each, the default between, Now in it", fit(), ["|12 AM|gap", "Small hours|1 AM|", "Daytime: all off|7:42 AM|curNOW", "Dusk|5:33 PM|", "Dark|6:13 PM|", "Late|10:30 PM|", "Small hours|1 AM|"]);
+    if (!dialog) { const f = $$(".rb-fit .fc").slice(-2).map((c) => { const [fa, on, all] = [c.querySelector(".fa"), c.querySelector(".band"), c].map((e) => e?.getBoundingClientRect().width ?? 0); return [Math.round(100 * fa / all), on ? Math.round(100 * on / fa) : 0]; }); eq("... the band under Late stops at midnight, and there is none after it", f, [[60, 100], [0, 0]]); }
     else eq("the ribbon's hours run on past midnight", $$(".hours span:not(.sun)").map(txt), ["12 AM", "6 AM", "12 PM", "12 AM", "6 AM"]);
   }
   await at("00:20");
