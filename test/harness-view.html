@@ -1262,6 +1262,24 @@ const BY_SCENE = {
         own: [1, 4, "", false], waiting: [1, 5, "Weekday", "~11:00 PM", true], bad: [1, 3, "Weekday", "Nightlight|Daytime|Evening"],
       }), got);
     },
+    async (t) => {
+      const d = t.attrs.date, r = t.attrs.timeline.find((x) => x.id === "evening"), got = {};
+      for (const [k, at] of [["passed", "16:55"], ["ahead", "17:05"]]) {
+        const next = { id: r.id, name: r.name, at: wall(d, at), pending: false };
+        await t.withAttrs({ chapter: null, variant: null, hold: { active: false }, tomorrow: null, events: [{ t: wall(d, "00:00"), type: "state", band: "off" }], timeline: [{ ...r, start: wall(d, at), nominal: wall(d, at) }], next });
+        got[k] = heads(t);
+      }
+      await t.push();
+      t.ok("nothing running, and the next chapter due some minutes ago: no row for it, as before; one still ahead has its own", same(got, { passed: [], ahead: ["Evening"] }), got);
+    },
+    async (t) => {
+      const m = t.card._model().m, list = m.timeline;
+      let older = 0;
+      list.map = function (fn) { let o = null; try { o = fn({ end: 1, end_pending: 1, light_from: 1, probe: 1 }); } catch (e) { /* not that one */ } if (o?.probe && !("end" in o)) older += 1; return Array.prototype.map.call(this, fn); };
+      t.card.requestUpdate(); await t.settle();
+      delete list.map;
+      t.ok("an older Cadence's rows are worked out only when they are needed", older === 0, older);
+    },
     ...pillChecks,
     kicker,
     async (t) => {
@@ -1861,11 +1879,17 @@ const extChecks = [
   (t) => t.ok("Away is not set up for Exterior: it is not offered", !t.$(".awy, .awaybtn, .awayq, .awaybox"), t.$(".awy, .awaybtn, .awayq, .awaybox")?.className),
 ];
 const TONIGHT = ["5:33 PM | Dusk | 5:33 PM, or sooner from 2:33 PM", "6:13 PM | Dark | with the sun · 4 h 17 min", "10:30 PM | Late | 2 h 30 min · 15 min fade", "1:00 AM | Small hours | 6 h 42 min · 10 min fade", "Tomorrow",
-  "*>7:42 AM | Daytime: all off", ">5:34 PM | Dusk | 5:34 PM, or sooner from 2:34 PM", ">6:14 PM | Dark | with the sun · 4 h 16 min", ">10:30 PM | Late | 1 h 30 min · 15 min fade"];
+  "*>7:42 AM | Daytime: all off", ">5:34 PM | Dusk | 5:34 PM, or sooner from 2:34 PM", ">6:14 PM | Dark | with the sun · 4 h 16 min", ">10:30 PM | Late | at a set time · 15 min fade"];
 BY_SCENE["ext-day"] = [...extChecks,
   (t) => eq(t, "the hero names the default, with no bar", hero(t), { kick: "Auto mode", name: "Daytime: all off", bar: null }),
   (t) => eq(t, "the day: last night's Small hours, the default from sunrise, tonight's chapters, the one after midnight before Tomorrow, and the default again", lines(t),
     ["1:00 AM | Small hours | until 7:42 AM", "*7:42 AM | Daytime: all off", "7:42 AM | Sunrise", "Now", "5:13 PM | Sunset", ...TONIGHT]),
+  async (t) => {   // tomorrow's last chapter: how long is known only on a day with nothing after midnight
+    await t.withAttrs({ after_midnight: undefined });
+    const got = lastOf(lines(t));
+    await t.push();
+    eq(t, "tomorrow's last chapter gives its length to midnight only where no chapter comes after midnight", [got, lastOf(lines(t))], [">10:30 PM | Late | 1 h 30 min · 15 min fade", ">10:30 PM | Late | at a set time · 15 min fade"]);
+  },
   (t) => eq(t, "the default runs: its group has the brace, Now in it; Dusk is next, and it alone", [curRow(t), t.$$(".tl .chap.cur > .brace").length, !!t.$(".tl .chap.cur > .k-now"), nextTag(t)], ["*7:42 AM Daytime: all off", 1, true, ["5:33 PM Dusk"]]),
   async (t) => {
     const ha = document.getElementById("ha"), was = ha.style.cssText, got = {};
@@ -2212,12 +2236,29 @@ BY_SCENE["ext-hold"] = [...extChecks,
     eq(t, "an entity that is one storyline's, with a storyline that is another: refused, in words; its own, or a renamed one, is taken", got,
       { [FIRST]: words, "sensor.cadence_main_status": words, [THIRD]: words, [OTHER]: "taken", "sensor.renamed_outside": "taken" });
   },
+  async (t) => {   // the card's own storyline, by its entity, named in the list as well
+    const seen = () => [t.card._sid, t.card._who(), !!t.$(".h-resume"), !!t.$(".skip"), segs(t)];
+    await t.withConfig({ storyline: undefined, entity: OTHER, storylines: [{ id: "exterior", name: "Outside", controls: "none" }] });
+    const got = [seen()];
+    await t.withConfig({ storyline: undefined, entity: OTHER, controls: "full", storylines: [{ id: "north_2", name: "North" }, { id: "exterior", name: "Outside", controls: "basic" }] });
+    got.push(seen());
+    await t.withConfig({}); await t.push();
+    eq(t, "what the list says of the card's own storyline holds: its name, its controls; it stands on the switch once, and not alone", got, [["exterior", "Outside", false, false, []], ["exterior", "Outside", true, false, ["[Outside", "North"]]]);
+  },
+  async (t) => {   // a storyline the config does not know
+    const n = t.sheets.length;
+    window.openCadenceSheet.storylines = true;
+    t.card._openSheet("now", null, "north_2");
+    delete window.openCadenceSheet.storylines;
+    eq(t, "one that is not in the config is only looked at, in the pop-up as on the card", [t.sheets.slice(n).map((o) => [o.storyline, o.controls]), t.card._may("basic", "north_2"), t.card._may("all", "north_2")], [[["north_2", "none"]], false, false]);
+  },
   (t) => {   // the config is checked
     const before = [t.card._sid, t.card._config], bad = (c) => { try { t.card.setConfig({ ...CONFIG, storyline: undefined, ...c }); return "taken"; } catch (e) { return e.message; } };
     const got = { caps: bad({ storyline: "Exterior" }), long: bad({ storyline: "x".repeat(33) }), empty: bad({ storyline: "" }), main: bad({ storyline: "main" }), list: bad({ storylines: "exterior" }), noId: bad({ storylines: [{ name: "Exterior" }] }),
       plain: bad({ storylines: ["exterior"] }), listMain: bad({ storylines: [{ id: "main" }] }), twice: bad({ storylines: [{ id: "exterior" }, { id: "exterior", show: "lane" }] }), show: bad({ storylines: [{ id: "exterior", show: "bars" }] }),
-      own: bad({ entity: OTHER, storylines: [{ id: "exterior" }] }), controls: bad({ storylines: [{ id: "exterior", controls: "some" }] }), ownControls: bad({ storyline: "exterior", controls: "some" }) };
+      first: bad({ controls: "none" }), firstOfList: bad({ controls: "basic", storylines: [{ id: "exterior" }] }), controls: bad({ storylines: [{ id: "exterior", controls: "some" }] }), ownControls: bad({ storyline: "exterior", controls: "some" }) };
     t.ok("a storyline that cannot be one is refused, in words, and the card keeps what it had", Object.values(got).every((m) => m !== "taken" && m.length > 20 && !/undefined|\[object/.test(m)) && t.card._sid === before[0] && t.card._config === before[1], got);
+    t.ok("controls for the first storyline are refused, and readonly is named for it", /readonly/.test(got.first) && /readonly/.test(got.firstOfList), [got.first, got.firstOfList]);
     t.card.setConfig({ ...CONFIG, storyline: undefined, storylines: [{ id: "exterior" }, { id: "north_2", name: "North", show: "lane", controls: "basic" }] });
     const list = [...t.card._stories.values()], sid = t.card._sid;
     t.card.setConfig(CONFIG);
@@ -2368,9 +2409,12 @@ BY_SCENE["both-lane"] = [...bothChecks,
     // an end with nothing beneath: the stretch stops there, though no row stands at that time
     await t.withOther({ beneath: undefined, timeline: [a.timeline[0], { ...a.timeline[1], end: wall(a.date, "18:20"), end_pending: false }, a.timeline[2]] });
     const end = lanes(t).slice(13, 18);
+    await t.withOther({ auto_active: false });
+    const off = lanes(t).slice(11, 16);
     await t.withOther(null);
     const gone = [t.$$(".lane").length, ownRows(t).length > 10];
     await t.push();
+    eq(t, "Exterior's auto mode off: its lane stops at Now, for nothing of what follows will come", off, ["4:45 PM (off)", "5:21 PM ^Dusk", "Now -", "6:13 PM -", "6:30 PM -"]);
     eq(t, "what runs from last evening has its name at the top, with no time", night, [[" ^Late", "12:00 AM Late", "Now Late", "1:00 AM ^Small", "7:00 AM Small"], ["+ | Exterior · Late", "12:00 AM | Nightlight | since 12:00 AM · 6 h 40 min left", "Now", "+1:00 AM | Exterior · Small hours", "7:00 AM | Morning | 1 h 30 min · 20 min fade"]]);
     eq(t, "a chapter that ends with nothing after it: its stretch stops at the first row past its end", end, ["Now Dusk", "6:13 PM ^Dark", "6:30 PM -", "10:30 PM ^Late", "~11:00 PM Late"]);
     eq(t, "Exterior not running: no lane, no room kept for one", gone, [0, true]);

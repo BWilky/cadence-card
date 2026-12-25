@@ -491,6 +491,100 @@
     go: "End away",
   });
 
+  /* What the rows of a day are worked out on. at(iso): minutes since the day's midnight; until: the clock in them, now: the same,
+     null while Home Assistant's date is not the status's */
+  function dayOf(hass, m, nowMs) {
+    const np = nowParts(hass, nowMs);
+    const until = daysApart(m.date, np.date) * 1440 + np.min + np.sec / 60, now = np.date === m.date ? until : null;
+    const at = (iso) => {
+      const p = String(iso || "").match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
+      return p ? daysApart(m.date, p[1]) * 1440 + +p[2] * 60 + +p[3] + (+p[4] || 0) / 60 : null;
+    };
+    const first = m.events?.length ? at(m.events[0].t) : Infinity;
+    // what the journal has, or would have: a start by the plan at this time is not drawn
+    const gone = (a) => m.events && a < until - 2 && !(a < first);
+    // a heading whose start the status gives; one that waits and could have come already stands just ahead of now
+    const place = (r, k = "ch") => {
+      const a = at(r.start || r.nominal);
+      if (a == null) return null;
+      const waits = r.pending && now != null && a <= now;
+      const x = waits ? Math.min(1439, Math.max(Math.floor(now) + 1, at(r.latest) ?? 0)) : a;
+      const t = !waits ? r.start || r.nominal : at(r.latest) >= x ? r.latest : new Date((Math.floor(nowMs / 60000) + 1) * 60000).toISOString();
+      return { k, r, t, x, from: a, fromPlan: true };
+    };
+    const endOf = (h) => { const e = h.k === "dfl" ? null : at(h.r.end); return e > h.x ? e : null; };   // a chapter's own end
+    // tomorrow's chapters; one that waits has no time of its own yet
+    const waitsFor = (c) => !!c.latest || /^(motion|asleep|sensor)$/.test(c.kind);
+    const tomorrow = (Array.isArray(m.tomorrow?.chapters) ? m.tomorrow.chapters : []).filter((c) => c && at(c.nominal) != null && !isNaN(Date.parse(c.nominal)))
+      .map((c) => ({ c, ms: Date.parse(c.nominal), a: Math.floor(at(c.nominal)), waits: waitsFor(c) })).sort((p, q) => p.ms - q.ms);
+    return { m, nowMs, now, until, at, gone, place, endOf, tomorrow };
+  }
+  /* The night (Cadence 0.24.0+), which a day's status tells in pieces. runs: last night's last chapter is the one running, and `ends`
+     when it does, if that is known and is not just where a chapter of today starts. look(id): a chapter's looks and colour, from
+     tonight's row of the same id, none of its times. rows: tonight's chapters after midnight that tomorrow's first, at `bound`, lets run. */
+  function nightOf({ m, until, at, place, tomorrow }) {
+    const co = m.carry_over, runs = !!co && !!m.chapter && co.chapter_id === m.chapter.id && (co.until == null || at(co.until) > until - 2);
+    const waits = isDefault(m.next?.id) && m.next.pending;   // for an end nobody can say, the default after it
+    const ends = runs && !waits && !m.timeline.some((r) => r.start && at(r.start) === at(co.until)) ? co.until : null;
+    const look = (id) => { const { start, nominal, latest, end, end_pending, light_from, pending, day, ...r } = m.after.find((x) => x.id === id) || {}; return r; };
+    const bound = Math.min(...tomorrow.filter((x) => !x.waits).map((x) => at(x.c.nominal)));
+    const rows = m.after.map((r) => place(r)).filter((h) => h && h.x >= 1440 && h.x < bound && !(m.tomorrow && !tomorrow.length && !h.r.end && !h.r.end_pending));
+    return { co, runs, ends, look, bound, rows };
+  }
+  /* The default beneath the day (Cadence 0.23.0+): where a chapter ends and none starts it takes over, a heading there, unless one is
+     drawn already. Adds them to the headings hs and gives them back */
+  function fillDefault({ place, endOf, gone }, beneath, hs) {
+    const added = [];
+    if (beneath) for (let i = hs.length - 1; i >= 0; i--) {
+      const e = endOf(hs[i]), n = hs[i + 1];
+      if (e == null || n?.k === "dfl" || e >= (n ? n.from : 1440) || gone(e)) continue;
+      const h = place({ variants: [], ...beneath, start: hs[i].r.end }, "dfl");
+      added.push(h);
+      hs.splice(i + 1, 0, h);
+    }
+    return added;
+  }
+  /* What the status says beside its rows, and no event does: the default runs, or last night's chapter; and what `next` names, when it is
+     on no list (last night's still to come, or the default) */
+  function saidOf({ m, now, at, place }, night, beneath, unlogged, listed, isNext) {
+    const said = [], nx = m.next, { co, look, runs } = night;
+    if (now == null) return said;
+    const say = (k, r) => { const h = place({ variants: [], kind: "clock", latest: null, pending: false, ...r }, k); if (h && h.x >= 0 && h.x < 1440) said.push(h); };
+    if (unlogged && isDefault(m.chapter.id)) say("dfl", m.chapter);
+    else if (unlogged && runs && co.since) say("ch", { ...look(co.chapter_id), id: co.chapter_id, name: co.name, ...(co.color ? { color: co.color } : {}), start: co.since, end: night.ends });
+    if (!nx?.name || at(nx.at) == null || !(nx.pending || at(nx.at) > now)) return said;
+    const r = { id: nx.id, name: nx.name, nominal: nx.at, start: nx.pending ? null : nx.at, pending: !!nx.pending };
+    if (isDefault(nx.id)) say("dfl", { ...(beneath?.id === nx.id ? beneath : {}), ...r });
+    else if ((!m.chapter || isDefault(m.chapter.id) || runs) && !listed.some((h) => h.k === "ch" && isNext(h.r))) say("ch", { ...look(nx.id), ...r, loose: true });
+    return said;
+  }
+  /* Tomorrow's rows, after today's (out, with its headings hs): the divider, its chapters, and its default: from midnight when nothing,
+     or another default, runs then, and where a chapter ends and none starts */
+  function tomorrowOf({ m, nowMs, until, at, endOf, tomorrow }, hs, out) {
+    const tm = m.tomorrow, rows = [];
+    const days = daysApart(m.date, tm.date), midnight = Math.round((nowMs + ((isNaN(days) ? 1 : days) * 1440 - until) * 60000) / 60000) * 60000;
+    const dayT = Math.max(Math.min(midnight, tomorrow[0]?.ms ?? Infinity), ...out.map((x) => Date.parse(x.t) || 0));
+    const inOrder = (iso) => (Date.parse(iso) < dayT ? new Date(dayT).toISOString() : iso);
+    rows.push({ k: "day", t: new Date(dayT).toISOString(), band: "ahead", date: tm.date, template: tm.away || tm.template_kind === "away" ? "Away" : tm.template, pending: !!tm.pending });
+    const under = tm.beneath?.name ? { ...tm.beneath, id: `default:${tm.beneath.id}` } : null;
+    const takesOver = (iso) => { const a = Math.floor(at(iso)); if (under) rows.push({ k: "dfl", tmr: true, t: inOrder(iso), band: "ahead", r: { ...under, start: iso, pending: false }, a, from: a }); };
+    const last = hs[hs.length - 1], lastStop = last ? endOf(last) : null, firstAt = tomorrow.length ? tomorrow[0].a : 2880;
+    // what runs at midnight: a default's id, null for nothing, undefined for a chapter
+    const atMidnight = !last ? (m.chapter && !isDefault(m.chapter.id) ? undefined : m.chapter?.id ?? null)
+      : last.k === "dfl" ? last.r.id : (lastStop != null && lastStop < 1440) || !tomorrow.length ? null : undefined;
+    if (lastStop >= 1440 && lastStop < firstAt) takesOver(last.r.end);
+    else if (under && atMidnight !== undefined && atMidnight !== under.id && firstAt > 1440) takesOver(new Date(midnight).toISOString());
+    tomorrow.forEach(({ c, a, waits }, i) => {
+      const n = tomorrow[i + 1]?.a, e = at(c.end), own = e > a && e < (n ?? Infinity) ? e : null;
+      const r = { ...c, color: c.color || PALETTE[i % PALETTE.length], variants: [], start: null, pending: waits, latest: waits ? c.latest || null : null };
+      // its last one runs to midnight, but on a day with chapters after midnight nobody has said yet until when
+      const b = own != null ? Math.floor(own) : n ?? (m.after.length ? null : (Math.floor(a / 1440) + 1) * 1440);
+      rows.push({ k: "tch", t: inOrder(c.nominal), band: "ahead", r, a, from: a, b, open: own == null && !!c.end_pending });
+      if (own != null && own < 2880) takesOver(c.end);
+    });
+    return rows;
+  }
+
   /* Today's timeline as rows in time order: [{k, t, x, band, ...}]. x: minutes since today's midnight.
      k: "ch" chapter heading {r, a, b, cur, past, next, from, end, open, fromPlan}, "dfl" the default beneath, where it takes
      over (the same fields), "ev" event {e}, "sun" {which}, "now",
@@ -510,82 +604,35 @@
      first chapter lets them run. Last night's is on no list: it comes from its event, or `carry_over.since`; one of last night
      still to come only from `next`, so its length is not known. */
   function rowsOf(hass, m, nowMs = Date.now()) {
-    const np = nowParts(hass, nowMs);
-    const until = daysApart(m.date, np.date) * 1440 + np.min + np.sec / 60, now = np.date === m.date ? until : null;
-    const at = (iso) => {
-      const p = String(iso || "").match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
-      return p ? daysApart(m.date, p[1]) * 1440 + +p[2] * 60 + +p[3] + (+p[4] || 0) / 60 : null;
-    };
-    const evs = m.events, first = evs?.length ? at(evs[0].t) : Infinity;
+    const day = dayOf(hass, m, nowMs), night = nightOf(day), { now, until, at, gone, place, endOf } = day, evs = m.events, nx = m.next;
     const begun = (r, a) => evs.some((e) => e.type === "chapter" && e.id === r.id && at(e.t) >= a - 2);
     const lastCh = evs?.filter((e) => e.type === "chapter").pop();
     const unlogged = m.chapter && lastCh?.id !== m.chapter.id;
-    // a heading whose start the status gives; one that waits and could have come already stands just ahead of now
-    const place = (r, k = "ch") => {
-      const a = at(r.start || r.nominal);
-      if (a == null) return null;
-      const waits = r.pending && now != null && a <= now;
-      const x = waits ? Math.min(1439, Math.max(Math.floor(now) + 1, at(r.latest) ?? 0)) : a;
-      const t = !waits ? r.start || r.nominal : at(r.latest) >= x ? r.latest : new Date((Math.floor(nowMs / 60000) + 1) * 60000).toISOString();
-      return { k, r, t, x, from: a, fromPlan: true };
-    };
-    // not drawn from the plan: what the journal has, or would have
-    const gone = (a) => evs && a < until - 2 && !(a < first);
     const plan = m.timeline.map((r) => {
       const a = at(r.start || r.nominal);
       if (a == null || (evs && !r.pending && (begun(r, a) || (gone(a) && !(unlogged && m.chapter.id === r.id))))) return null;
       return place(r);
     }).filter(Boolean);
     const byId = new Map(m.timeline.map((r) => [r.id, r]));
-    // last night's chapter, of which only tonight's namesake is on a list: its looks and colour, none of its times
-    const night = (id) => { const { start, nominal, latest, end, end_pending, light_from, pending, day, ...r } = m.after.find((x) => x.id === id) || {}; return r; };
-    const co = m.carry_over, nx = m.next, nxAt = at(nx?.at), nxDefault = isDefault(nx?.id);
-    const carried = !!co && !!m.chapter && co.chapter_id === m.chapter.id && (co.until == null || at(co.until) > until - 2);
-    // when last night's running chapter ends, when that is known and is not just where a chapter of today starts
-    const lastEnd = carried && !(nxDefault && nx.pending) && !m.timeline.some((r) => r.start && at(r.start) === at(co.until)) ? co.until : null;
     const journal = (evs || []).map((e) => {
       const x = Math.min(at(e.t) ?? until, until);
       if (e.type !== "chapter") return { k: "ev", e, t: e.t, x };
-      const p = byId.get(e.id) || night(e.id), own = carried && e === lastCh && !unlogged ? { end: lastEnd, end_pending: false } : {};
+      const p = byId.get(e.id) || night.look(e.id), own = night.runs && e === lastCh && !unlogged ? { end: night.ends, end_pending: false } : {};
       return { k: isDefault(e.id) ? "dfl" : "ch", e, t: e.t, x, from: x, r: { variants: [], kind: "clock", ...p, id: e.id, name: e.name || p?.name || "", color: e.color || p?.color || (isDefault(e.id) ? null : PALETTE[0]), start: e.t, pending: false, latest: null, by: e.by, ...own } };
     });
-    // what the status says of the day beside its rows: the default or last night's chapter runs, and no event says so; what is next
-    const said = [];
-    const say = (k, r) => { const h = place({ variants: [], kind: "clock", latest: null, pending: false, ...r }, k); if (h && h.x >= 0 && h.x < 1440) said.push(h); };
-    if (now != null && unlogged && isDefault(m.chapter.id)) say("dfl", m.chapter);
-    else if (now != null && unlogged && carried && co.since) say("ch", { ...night(co.chapter_id), id: co.chapter_id, name: co.name, ...(co.color ? { color: co.color } : {}), start: co.since, end: lastEnd });
     const beneath = m.beneath && { id: `default:${m.beneath.id}`, name: m.beneath.name, color: m.beneath.color || null };
     // the row that `next` names: by its id, and by its time too where last night's and tonight's can carry the same one
-    const nights = m.after.length > 0 || !!co?.since || !!m.beneath;
+    const nights = m.after.length > 0 || !!night.co?.since || !!m.beneath;
     const isNext = (r) => !!nx && nx.id === r.id && !(nights && Math.abs(Date.parse(nx.at) - Date.parse(r.start || r.nominal)) > 43200000);
-    if (now != null && nx?.name && nxAt != null) {
-      const at0 = { nominal: nx.at, start: nx.pending ? null : nx.at, pending: !!nx.pending };
-      if (nxDefault) say("dfl", { ...(beneath?.id === nx.id ? beneath : {}), id: nx.id, name: nx.name, ...at0 });
-      else if ((!m.chapter || isDefault(m.chapter.id) || carried) && ![...plan, ...journal].some((h) => h.k === "ch" && isNext(h.r))) say("ch", { ...night(nx.id), id: nx.id, name: nx.name, ...at0, loose: true });
-    }
-    const tm = m.tomorrow;
-    // tomorrow's first chapter with a time of its own: tonight's run on until then
-    const waitsFor = (c) => !!c.latest || /^(motion|asleep|sensor)$/.test(c.kind);
-    const tch = (Array.isArray(tm?.chapters) ? tm.chapters : []).filter((c) => c && at(c.nominal) != null && !isNaN(Date.parse(c.nominal)))
-      .map((c) => ({ c, ms: Date.parse(c.nominal), a: Math.floor(at(c.nominal)) })).sort((p, q) => p.ms - q.ms);
-    const bound = Math.min(...tch.filter((x) => !waitsFor(x.c)).map((x) => at(x.c.nominal)));
-    const after = m.after.map((r) => place(r)).filter((h) => h && h.x >= 1440 && h.x < bound && !(tm && !tch.length && !h.r.end && !h.r.end_pending));
-    const hs = [...said, ...plan, ...after, ...journal].filter((x) => x.k !== "ev").sort((p, q) => p.x - q.x)
+    const said = saidOf(day, night, beneath, unlogged, [...plan, ...journal], isNext);
+    const hs = [...said, ...plan, ...night.rows, ...journal].filter((x) => x.k !== "ev").sort((p, q) => p.x - q.x)
       .filter((h, i, all) => !h.fromPlan || !all[i + 1] || all[i + 1].x > h.x);
-    const endOf = (h) => { const e = h.k === "dfl" ? null : at(h.r.end); return e > h.x ? e : null; };
-    // where a chapter ends and none starts, the default takes over: a heading there, unless one is drawn already
-    if (beneath) for (let i = hs.length - 1; i >= 0; i--) {
-      const e = endOf(hs[i]), n = hs[i + 1];
-      if (e == null || n?.k === "dfl" || e >= (n ? n.from : 1440) || gone(e)) continue;
-      const h = place({ variants: [], ...beneath, start: hs[i].r.end }, "dfl");
-      said.push(h);
-      hs.splice(i + 1, 0, h);
-    }
+    said.push(...fillDefault(day, beneath, hs));
     let ci = -1;
     if (m.chapter && now != null) hs.forEach((h, i) => { if (h.x <= now) ci = i; });
     hs.forEach((h, i) => {
       const n = hs[i + 1], own = endOf(h);
-      let b = n ? Math.floor(n.x) : h.x < 1440 ? 1440 : isFinite(bound) ? Math.floor(bound) : null;
+      let b = n ? Math.floor(n.x) : h.x < 1440 ? 1440 : isFinite(night.bound) ? Math.floor(night.bound) : null;
       let end = n?.r.pending ? { by: n.r.latest || null, min: at(n.r.latest), name: n.r.name } : null;
       if (own != null && end && n.from < own) { if (end.min == null || own < end.min) end = { by: h.r.end, min: own, name: n.r.name }; }
       else if (own != null && (end || !n || own < n.x)) { b = Math.floor(own); end = null; }
@@ -596,7 +643,7 @@
     const kept = new Set(hs), from = ci >= 0 ? hs[ci].x : now ?? 0;
     const suns = [["sunrise", m.sunrise], ["sunset", m.sunset]].map(([which, t]) => ({ k: "sun", which, t, x: at(t) }))
       .filter((s) => s.x != null && s.x >= Math.max(0, from) && s.x < 1440);
-    const items = [...said, ...plan, ...after, ...journal, ...suns].filter((x) => (x.k !== "ch" && x.k !== "dfl") || kept.has(x)).sort((p, q) => p.x - q.x);
+    const items = [...said, ...plan, ...night.rows, ...journal, ...suns].filter((x) => (x.k !== "ch" && x.k !== "dfl") || kept.has(x)).sort((p, q) => p.x - q.x);
     if (now != null) {
       let i = items.findIndex((x) => x.x > now);
       if (i < 0) i = items.length;
@@ -616,27 +663,7 @@
       prev = x.band;
       out.push(x);
     }
-    if (!tm) return out;
-    const days = daysApart(m.date, tm.date), midnight = Math.round((nowMs + ((isNaN(days) ? 1 : days) * 1440 - until) * 60000) / 60000) * 60000;
-    const dayT = Math.max(Math.min(midnight, tch[0]?.ms ?? Infinity), ...out.map((x) => Date.parse(x.t) || 0));
-    const inOrder = (iso) => (Date.parse(iso) < dayT ? new Date(dayT).toISOString() : iso);
-    out.push({ k: "day", t: new Date(dayT).toISOString(), band: "ahead", date: tm.date, template: tm.away || tm.template_kind === "away" ? "Away" : tm.template, pending: !!tm.pending });
-    // tomorrow's default: from midnight when nothing, or another default, runs then; and where a chapter ends and none starts
-    const under = tm.beneath?.name ? { ...tm.beneath, id: `default:${tm.beneath.id}` } : null;
-    const takesOver = (iso) => { const a = Math.floor(at(iso)); if (under) out.push({ k: "dfl", tmr: true, t: inOrder(iso), band: "ahead", r: { ...under, start: iso, pending: false }, a, from: a }); };
-    const last = hs[hs.length - 1], lastStop = last ? endOf(last) : null, firstAt = tch.length ? tch[0].a : 2880;
-    // what runs at midnight: a default's id, null for nothing, undefined for a chapter
-    const atMidnight = !last ? (m.chapter && !isDefault(m.chapter.id) ? undefined : m.chapter?.id ?? null)
-      : last.k === "dfl" ? last.r.id : (lastStop != null && lastStop < 1440) || !tch.length ? null : undefined;
-    if (lastStop >= 1440 && lastStop < firstAt) takesOver(last.r.end);
-    else if (under && atMidnight !== undefined && atMidnight !== under.id && firstAt > 1440) takesOver(new Date(midnight).toISOString());
-    tch.forEach(({ c, ms, a }, i) => {
-      const waits = waitsFor(c), n = tch[i + 1]?.a, e = at(c.end), own = e > a && e < (n ?? Infinity) ? e : null;
-      const r = { ...c, color: c.color || PALETTE[i % PALETTE.length], variants: [], start: null, pending: waits, latest: waits ? c.latest || null : null };
-      out.push({ k: "tch", t: inOrder(c.nominal), band: "ahead", r, a, from: a, b: own != null ? Math.floor(own) : n ?? (Math.floor(a / 1440) + 1) * 1440, open: own == null && !!c.end_pending });
-      if (own != null && own < 2880) takesOver(c.end);
-    });
-    return out;
+    return m.tomorrow ? out.concat(tomorrowOf(day, hs, out)) : out;
   }
   /* the fade running now (Cadence 0.10.0+): {done 0..1, left ms}, or null */
   function transOf(m, nowMs = Date.now()) {
@@ -656,7 +683,8 @@
   }
   /* The other storylines' starts among the first one's rows: thin rows {k: "mk", t, x, band, parts: [{sid, who, off, hs}]}, those
      within 10 minutes on one, but never one that has been with one still to come. A storyline with a lane has its day in every row
-     up to Tomorrow: `ln`, one for each lane: null, or {c: colour, top: it begins here, low: the default}.
+     up to Tomorrow (up to Now while its auto mode is off): `ln`, one for each lane: null, or {c: colour, top: it begins here, low:
+     the default}.
      others: [{sid, who, lane, off, heads}] (headsOf). The first one's rows are not changed, but for `ln`. */
   function weave(rows, others) {
     const nowAt = rows.find((x) => x.k === "now")?.x ?? null, marks = [];
@@ -678,7 +706,7 @@
         const h = x.k === "mk" ? x.parts.find((p) => p.sid === o.sid)?.hs.slice(-1)[0] : null;
         if (h) run[i] = h;
         else if (tmr || (run[i]?.stop != null && x.x >= run[i].stop)) run[i] = null;
-        return run[i] && { c: run[i].r.color, top: !!h, low: run[i].k === "dfl" };
+        return run[i] && !(o.off && (x.k === "now" || x.band === "ahead")) ? { c: run[i].r.color, top: !!h, low: run[i].k === "dfl" } : null;
       });
       out.push(x);
       band = x.k === "now" ? "ahead" : x.band;
@@ -1446,10 +1474,11 @@
       // the storyline of the card's own keys: `storyline`, else the one its `entity` is named for, else null, the first
       const named = sidOf(config.entity), own = alone ? others[0].id : named ?? null;
       if (alone && named !== undefined && named !== own) throw new Error("entity and storyline name two different storylines");
-      if (!alone && others.some((s) => s.id === own)) throw new Error(`"storylines" names "${own}", which is the card's own by its "entity"`);
+      if (!own && config.controls != null) throw new Error('"controls" is for another storyline, or for each in "storylines"; for the first one use "readonly: true"');
       this._config = { ...config };
-      this._others = alone ? [] : others;   // the ones beside the card's own: on the switch, and in its timeline
-      this._stories = new Map((own ? [storyOf("entity", { id: own, name: config.name, controls: config.controls })] : []).concat(others).map((s) => [s.id, s]));
+      this._others = others.filter((s) => s.id !== own);   // the ones beside the card's own: on the switch, and in its timeline
+      this._stories = new Map(others.map((s) => [s.id, s]));
+      if (own && !this._stories.has(own)) this._stories.set(own, storyOf("entity", { id: own, name: config.name, controls: config.controls }));   // (what the list says of it holds)
       this._own = this._sid = own;          // _sid: the one shown; the switch sets it
       this._seen = new Map();   // storyline -> {st, m}: its state as last read, and the model made of it
       this._lightIds = countEntities(config.zones || {});
@@ -1710,7 +1739,7 @@
       haptic("light");
       if (sid) {
         if (!this._sheetTakes) this._toast(`cadence-card does not open ${this._who(sid)} yet: see the README`, 6000);
-        else window.openCadenceSheet({ tab, from: this, storyline: sid, name: this._who(sid), controls: this._stories.get(sid)?.controls || "full" });
+        else window.openCadenceSheet({ tab, from: this, storyline: sid, name: this._who(sid), controls: this._stories.get(sid)?.controls || "none" });
         return;
       }
       if (typeof window.openCadenceSheet === "function") window.openCadenceSheet({ tab, from: this });
@@ -1910,8 +1939,9 @@
       // the hero still draws
       const beside = this._sid === this._own ? this._beside(m) : [];
       let tl = { heads: [], lanes: 0, body: "" };
-      for (const [mm, o] of [...(beside.length ? [[m, beside]] : []), [m, []], [older(m), []]]) {
-        try { tl = this._timeline(mm, nowMin, o); break; }
+      for (const build of [beside.length && (() => this._timeline(m, nowMin, beside)), () => this._timeline(m, nowMin, []), () => this._timeline(older(m), nowMin, [])]) {
+        if (!build) continue;
+        try { tl = build(); break; }
         catch (err) { if (!tlFailed) { tlFailed = true; console.error("[station-cadence-view] timeline", err); } }
       }
       const cur = tl.heads.find((x) => x.cur);
