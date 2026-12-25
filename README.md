@@ -42,8 +42,12 @@ simply left out before:
 With HACS: add this repository as a custom repository of type *Dashboard*. HACS installs
 `cadence-card.js`; add the other two by hand as above.
 
-Coming from an older version? Your dashboards need no change. To show a second storyline, put the
-[command script](#command-script) in again first: the one from before does not pass `storyline` on.
+Coming from an older version? Your dashboards need no change. To show a second storyline, go in this order:
+
+1. Put the [command script](#command-script) in again: the one from before does not pass `storyline` on.
+2. Update the card files, with their `?v=`.
+3. Only then name the storyline on a dashboard. An older card does not know the word: a tile with
+   `storyline: exterior` would show the first storyline, and its buttons would be for that one.
 
 ## More than one storyline
 
