@@ -58,7 +58,7 @@
  *   height: calc(100dvh - 262px)                      (area it fills; default)
  *   zones_title: Light Zones                          (default)
  *   zone_prefix: Living Audio                         (left off the front of the audio zones' names in the timeline: "Living Audio
- *                                                      Porch 30%" reads "Porch 30%"; default: names as they are)
+ *                                                      Porch 30%" reads "Porch 30%"; default: names in full)
  *   panel_gap: 16                                     (space under the Cadence card; px or a CSS length)
  *   zones_gap: 16                                     (space under the zone list)
  *   zones_footer: true                                (stamped line at the end of the zone list: lights on, zones lit,
@@ -823,10 +823,12 @@
     });
   }
   const musicError = (e) => String(e || "").replace(/^\w+_error:\s*/i, "").replace(/^Validation error:\s*/i, "");
-  /* a zone by its name, without the words `zone_prefix` leaves off (large or small letters alike; never the whole name) */
+  /* a zone by its name, without the words `zone_prefix` leaves off: large or small letters alike, never the whole name, and not
+     in the middle of a word. Anything but text there is as none */
   const zoneName = (hass, eid, prefix) => {
-    const name = String(friendly(hass, eid)), p = String(prefix ?? "").trim();
-    const rest = p && name.toLowerCase().startsWith(p.toLowerCase()) ? name.slice(p.length).trim() : "";
+    const name = String(friendly(hass, eid)), p = ["string", "number"].includes(typeof prefix) ? String(prefix).trim() : "";
+    const after = p && name.toLowerCase().startsWith(p.toLowerCase()) ? name.slice(p.length) : "";
+    const rest = /^\p{Ll}/u.test(after) ? "" : after.replace(/^[\s_-]+/, "").trim();
     return (rest || name).replace(/([a-z])([A-Z])/g, "$1 $2");
   };
 

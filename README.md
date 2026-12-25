@@ -42,7 +42,12 @@ simply left out before:
 With HACS: add this repository as a custom repository of type *Dashboard*. HACS installs
 `cadence-card.js`; add the other two by hand as above.
 
-Coming from an older version? Your dashboards need no change. To show a second storyline, go in this order:
+Coming from an older version? Your dashboards need no change, but for one thing: `station-cadence-view` 1.15.0
+shows the audio zones' names in full, where older versions left one speaker brand's name off the front by themselves. If
+your zones' names all start with the same words, add `zone_prefix` with those words to the phone view and the wall
+tablet card. You can do so before you update: older files ignore it.
+
+To show a second storyline, go in this order:
 
 1. Put the [command script](#command-script) in again: the one from before does not pass `storyline` on.
 2. Update the card files, with their `?v=`. Then reload every screen that shows one of these cards, the wall
@@ -296,7 +301,8 @@ type: custom:station-cadence-tablet-button   # the toggle, anywhere on the same 
   tablets.
 - Each screen flips on its own, and a reload starts on Cadence.
 - While a hold is on, the toggle tile (with the zone tiles showing) reads "Paused · 32 min left", kept up to date (version 1.1.0; the panel's hold box comes with `station-cadence-view.js` 1.13.0).
-- It needs `station-cadence-view.js` 1.10.0 or later loaded as a resource too (1.14.0 for `storylines`): the
+- It needs `station-cadence-view.js` 1.10.0 or later loaded as a resource too (1.14.0 for `storylines`, 1.15.0 for `zone_prefix`; an
+  older one ignores it): the
   panel is that card's own. Without it the zone tiles simply stay.
 - What changes in another storyline and is not shown here (its sky, music, motion, looks) does not make the
   panel draw again.
