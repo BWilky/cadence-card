@@ -501,6 +501,12 @@ if (CHECK) {
       card.setConfig(CONFIG);
       ok("with an older station-cadence-view the card says once, on the console, that it cannot show the others; the panel is there all the same", mark === true && now === 0 && none === 0 && drawn.every(Boolean) && said.length === 1 && /station-cadence-view 1\.14\.0 or newer/.test(said[0]), [mark, now, none, drawn, said]);
     }
+    {   // the panel is handed `zone_prefix`, and none when there is none
+      const of = async (over) => { const c = document.createElement("station-cadence-tablet"); c.setConfig({ ...CONFIG, ...over }); c.hass = card.hass; document.body.append(c); await wait(300); const v = c._viewEl?._config; c.remove(); return v && ("zone_prefix" in v ? v.zone_prefix : "none"); };
+      const got = [await of({}), await of({ zone_prefix: "Living Audio" })];
+      card.setConfig(CONFIG);
+      ok("the panel is told what to leave off the audio zones' names", same(got, ["none", "Living Audio"]), got);
+    }
     ok("a storyline that cannot be one is refused, in words, and the card keeps what it had", words.every((w) => w !== "taken" && w.length > 20) && card._config.storylines === CONFIG.storylines, words);
     await settle();
   }

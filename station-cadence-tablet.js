@@ -34,6 +34,7 @@
  *     - id: exterior       (its id in Cadence)
  *       name: Exterior     (default: as its entity is called, "Cadence (Exterior)")
  *       show: lane         (lane: its day as a column beside the first one's; lines, the default: its chapters' starts as thin rows; none)
+ *   zone_prefix: Living Audio   (optional: left off the front of the audio zones' names in the panel; needs station-cadence-view 1.15.0)
  *   idle_minutes: 5        (zone tiles go back to Cadence after this long untouched; 0 = they stay)
  *   row: { ... }           (optional: keys laid over every generated row, after `layout: row`)
  *   section_gap: 8         (optional: the sections page's own gap between its columns, in px or a
@@ -59,6 +60,7 @@
  *   from station-cadence-view 1.13.0, says what was changed; this version needs no new view).
  * 1.2.0: `name` and `storylines`: another storyline beside the first in the panel, as a lane or as lines, and a line with its
  *   own Resume while it is on hold (Cadence 0.27.0+, station-cadence-view 1.14.0).
+ * 1.3.0: `zone_prefix`, handed to the panel: what to leave off the front of the audio zones' names (station-cadence-view 1.15.0).
  */
 (async () => {
   if (window.__stationCadenceTablet) return;
@@ -74,7 +76,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.2.0";
+  const VERSION = "1.3.0";
   const DEF = { entity: "sensor.cadence_status", script: "script.cadence_command", zonesTitle: "Light Zones", idle: 5 };
   const DEAD = ["unavailable", "unknown"];
   const GAP_VAR = "--ha-view-sections-column-gap";
@@ -139,10 +141,11 @@
     else if (cfg && typeof cfg === "object") out.push(cfg);
     return out;
   }
-  /* what the borrowed panel is told: view-only, and which storylines it shows */
+  /* what the borrowed panel is told: view-only, which storylines it shows, and what to leave off the audio zones' names */
   const panelConfig = (c) => ({
     type: "custom:station-cadence-view", entity: c.entity || DEF.entity, script: c.script || DEF.script, panel_only: true, readonly: true, height: "100%",
     ...(c.name != null ? { name: c.name } : {}), ...(c.storylines != null ? { storylines: c.storylines } : {}),
+    ...(c.zone_prefix != null ? { zone_prefix: c.zone_prefix } : {}),
   });
   const lightIds = (cfg) => leaves(cfg).map((c) => c.lightcount_entity || c.light_count_entity).filter((e) => typeof e === "string");
   const isLit = (s) => !["lights off", "unavailable", "unknown", "off", "0", "null", ""].includes(String(s ?? "").toLowerCase().trim());

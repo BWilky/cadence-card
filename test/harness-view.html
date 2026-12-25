@@ -1366,6 +1366,18 @@ const BY_SCENE = {
       t.S.auto_override = "none";
       await t.push();
     },
+    async (t) => {   // the audio zones' names: as they are, or without the words of `zone_prefix`
+      const a = t.attrs, h = t.card.hass, zones = { porch: "Living Audio Porch", hall: "LIVING AUDIO MainHall", all: "Living Audio", den: "Den Living Audio" };
+      const players = Object.fromEntries(Object.entries(zones).map(([k, n]) => [`media_player.${k}`, { state: "on", attributes: { friendly_name: n } }]));
+      const music = Object.keys(zones).map((k) => ({ kind: "volume_fade", entity_id: `media_player.${k}`, volume: 0.3, minutes: 5 }));
+      const states = { ...h.states, ...players, [EID]: { ...h.states[EID], attributes: { ...a, timeline: a.timeline.map((r, i) => (i ? r : { ...r, music })) } } };
+      const read = async (zone_prefix) => { await t.withConfig({ zone_prefix }); await t.withHass({ states }); return txt(t.$$(".tl .m-on").find((e) => /%/.test(txt(e)))); };
+      const got = [await read(undefined), await read(""), await read("living audio "), await read("Audio")];
+      await t.withConfig({}); await t.push();
+      const plain = "Living Audio Porch 30% · LIVING AUDIO Main Hall 30% · Living Audio 30% · Den Living Audio 30%";
+      eq(t, "`zone_prefix` is left off the front of the audio zones' names, and only there; a name is never emptied, and without it they stay as they are", got,
+        [plain, plain, "Porch 30% · Main Hall 30% · Living Audio 30% · Den Living Audio 30%", plain]);
+    },
   ],
   fading: [
     onNow,

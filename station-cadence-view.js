@@ -57,6 +57,8 @@
  *   script: script.cadence_command                    (default)
  *   height: calc(100dvh - 262px)                      (area it fills; default)
  *   zones_title: Light Zones                          (default)
+ *   zone_prefix: Living Audio                         (left off the front of the audio zones' names in the timeline: "Living Audio
+ *                                                      Porch 30%" reads "Porch 30%"; default: names as they are)
  *   panel_gap: 16                                     (space under the Cadence card; px or a CSS length)
  *   zones_gap: 16                                     (space under the zone list)
  *   zones_footer: true                                (stamped line at the end of the zone list: lights on, zones lit,
@@ -126,6 +128,7 @@
  *   What a day can hold since Cadence 0.23.0 is drawn, for any storyline: a chapter's own end, the default beneath the day (a
  *   quiet row where it takes over), a chapter that starts after midnight (before "Tomorrow", and from its own time once it runs),
  *   and a start by the sun that may come sooner by light.
+ * 1.15.0: `zone_prefix`: what to leave off the front of the audio zones' names. Until now one brand's name was left off by itself.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -141,7 +144,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.14.0";
+  const VERSION = "1.15.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -820,7 +823,12 @@
     });
   }
   const musicError = (e) => String(e || "").replace(/^\w+_error:\s*/i, "").replace(/^Validation error:\s*/i, "");
-  const zoneName = (hass, eid) => String(friendly(hass, eid)).replace(/^bose\s*csp\s*/i, "").replace(/([a-z])([A-Z])/g, "$1 $2");
+  /* a zone by its name, without the words `zone_prefix` leaves off (large or small letters alike; never the whole name) */
+  const zoneName = (hass, eid, prefix) => {
+    const name = String(friendly(hass, eid)), p = String(prefix ?? "").trim();
+    const rest = p && name.toLowerCase().startsWith(p.toLowerCase()) ? name.slice(p.length).trim() : "";
+    return (rest || name).replace(/([a-z])([A-Z])/g, "$1 $2");
+  };
 
   /* Zones summary from the lightcount sensors in the zones config */
   function countEntities(cfg, out = []) {
@@ -2075,7 +2083,7 @@
     _music(mi) {
       if (!mi) return "";
       const h = this._hass;
-      const zones = (mi.fades || []).map((a) => `${zoneName(h, a.entity_id)} ${Math.round(a.volume * 100)}%`).join(" · ");
+      const zones = (mi.fades || []).map((a) => `${zoneName(h, a.entity_id, this._config?.zone_prefix)} ${Math.round(a.volume * 100)}%`).join(" · ");
       if (mi.type === "start") {
         return html`
           <div class="mus start">

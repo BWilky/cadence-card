@@ -16,7 +16,7 @@ first: see [More than one storyline](#more-than-one-storyline).
 
 ### Versions
 
-These are `cadence-card` 1.4.0, `station-cadence-view` 1.14.0 and `station-cadence-tablet` 1.2.0. They need
+These are `cadence-card` 1.4.0, `station-cadence-view` 1.15.0 and `station-cadence-tablet` 1.3.0. They need
 Cadence **0.5.0** or later (`sensor.cadence_status`). Newer features appear when the app has them, and are
 simply left out before:
 
@@ -49,7 +49,7 @@ Coming from an older version? Your dashboards need no change. To show a second s
    tablets and the phone apps too: a page that is already open goes on with the file it has. A screen is done when
    *This screen* in the pop-up says `Cadence card 1.4.0` (the gear on phones; `#cadence-screen` at the end of the
    address opens it as well). A browser's console names all three: `CADENCE-CARD 1.4.0`,
-   `STATION-CADENCE-VIEW 1.14.0` and `station-cadence-tablet 1.2.0`.
+   `STATION-CADENCE-VIEW 1.15.0` and `station-cadence-tablet 1.3.0`.
 3. Only when every screen shows the new version, name the storyline on a dashboard. An older card file ignores
    `storyline: exterior`: it shows the first storyline there, and its buttons command the first storyline.
 
@@ -228,6 +228,7 @@ zones:                      # required: any card, shown as the light zones
 | `script` | `script.cadence_command` | The command script |
 | `height` | `calc(100dvh - 262px)` | Height of the view |
 | `zones_title` | `Light Zones` | Title of the zones bar |
+| `zone_prefix` | none | What to leave off the front of the audio zones' names in the timeline: with `Living Audio`, "Living Audio Porch 30%" reads "Porch 30%" |
 | `actions` | none | Extra tiles beside the Cadence tile: `name`, `icon`, `color`, `secondary`, `tap_action` (with an optional `confirmation: {title, text, go}`) |
 | `panel_only` | `false` | Draw the Cadence panel alone (nothing while auto mode is off). `zones` is not needed then |
 | `readonly` | `false` | No Turn off auto, Skip ahead, template or Away controls, and no switch between storylines; Resume stays |
@@ -284,6 +285,7 @@ type: custom:station-cadence-tablet-button   # the toggle, anywhere on the same 
 | `storylines` | none | [Others to show with it](#more-than-one-storyline), as a `lane` or as `lines` |
 | `entity` | `sensor.cadence_status` | Status entity, if renamed |
 | `script` | `script.cadence_command` | The command script (Resume uses it) |
+| `zone_prefix` | none | What to leave off the front of the audio zones' names in the timeline (`station-cadence-view.js` 1.15.0) |
 | `idle_minutes` | `5` | Zone tiles go back to Cadence after this long untouched; `0` keeps them |
 | `row` | none | Keys laid over every generated row |
 | `section_gap` | none | The sections page's own gap between its columns (px or a CSS length), set while the card is on the page |
