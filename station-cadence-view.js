@@ -122,7 +122,7 @@
  * 1.14.0: another storyline (Cadence 0.27.0+): `storyline`, with `name` and `controls`; or `storylines`, others beside the first: a
  *   switch on the panel, and their chapters' starts in the first one's timeline, as thin rows or with a lane. Their commands name
  *   them, and are not sent while the script does not pass `storyline` on. A readonly card has no switch: there a line says that
- *   another storyline is paused, with a Resume of its own.
+ *   another storyline is paused, with a Resume of its own. Rows and line say "dry run" while that storyline is in one.
  *   What a day can hold since Cadence 0.23.0 is drawn, for any storyline: a chapter's own end, the default beneath the day (a
  *   quiet row where it takes over), a chapter that starts after midnight (before "Tomorrow", and from its own time once it runs),
  *   and a start by the sun that may come sooner by light.
@@ -246,6 +246,8 @@
   /* The storylines beside the first that a config names: [{id, name, show, controls}]. With `storyline` that one alone, with the
      card's own `name` and `controls`; or the list in `storylines`. Throws, in words, on one that cannot be. */
   function STORY(config) {
+    // (a key left blank in YAML is null; one emptied in an editor is undefined, and that is the first storyline's card again)
+    if (config.storyline === null) throw new Error("storyline is empty: give the id, or take the line out");
     if (config.storyline != null && config.storylines != null) throw new Error('give "storyline" for one alone, or "storylines" for others beside the first, not both');
     if (config.storyline != null) return [storyOf("storyline", { id: config.storyline, name: config.name, controls: config.controls })];
     if (config.storylines == null) return [];
@@ -486,11 +488,10 @@
     if (q) return awayFrom(hass, q);
     return a.configured ? "Off" : "Not set up";
   }
-  /* who: another storyline's name, "" for the first */
+  /* who: the storyline's name, "" on a card that knows the first alone. Away is the whole site's: ending it from one ends it for all */
   const endAwayOpts = (a, who) => ({
-    icon: "mdi:home-import-outline", tone: "var(--cad-away)",
-    title: who ? `End away mode for ${who} now?` : "End away mode now?",
-    text: `${who || "The building"} goes back to its normal days${a.normal_template ? `: today is ${a.normal_template}` : ""}. Away times still to come stay in the list.`,
+    icon: "mdi:home-import-outline", tone: "var(--cad-away)", title: "End away mode now?",
+    text: `${who ? `Away mode stops for the whole site, and ${who}` : "The building"} goes back to its normal days${a.normal_template ? `: today is ${a.normal_template}` : ""}. Away times still to come stay in the list.`,
     go: "End away",
   });
 
@@ -689,7 +690,7 @@
      within 10 minutes on one, but never one that has been with one still to come. A storyline with a lane has its day in every row
      up to Tomorrow (up to Now while its auto mode is off): `ln`, one for each lane: null, or {c: colour, top: it begins here, low:
      the default, part: how much of the way to the next row, when it ends before that}.
-     others: [{sid, who, lane, off, heads}] (headsOf). The first one's rows are not changed, but for `ln`. */
+     others: [{sid, who, lane, off, dry, heads}] (headsOf). The first one's rows are not changed, but for `ln`. */
   function weave(rows, others) {
     const nowAt = rows.find((x) => x.k === "now")?.x ?? null, marks = [];
     const one = (o, h) => marks.push({ k: "mk", t: h.t, x: h.x, parts: [{ ...o, hs: [h] }] });
@@ -736,7 +737,7 @@
     if (k == null) {
       const a = st.attributes || {}, list = (l, f) => (Array.isArray(l) ? l.filter(Boolean).map(f) : null);
       const row = (r) => [r.id, r.name, r.color, r.kind, r.start, r.nominal, r.pending, r.latest, r.end, r.end_pending, r.enabled];
-      k = JSON.stringify([DEAD.includes(st.state), a.friendly_name, a.date, a.auto_active, a.hold?.active && [a.hold.until, a.hold.timed], a.chapter, a.next, a.carry_over, a.beneath,
+      k = JSON.stringify([DEAD.includes(st.state), a.friendly_name, a.date, a.auto_active, !!a.dry_run, a.hold?.active && [a.hold.until, a.hold.timed], a.chapter, a.next, a.carry_over, a.beneath,
         list(a.timeline, row), list(a.after_midnight, row), list(a.tomorrow?.chapters, (c) => [c.kind, c.nominal, c.latest]),
         list(Array.isArray(a.events) ? a.events.filter((e, i) => !i || e?.type === "chapter") : null, (e) => [e.t, e.type === "chapter" && [e.id, e.name, e.color]])]);
       besides.set(st, k);
@@ -1602,7 +1603,7 @@
       if (had?.st !== st) this._seen.set(sid, (had = { st, m: norm(st.state, st.attributes || {}) }));
       return { m: had.m };
     }
-    /* the storylines beside the card's own whose starts its timeline shows: [{sid, who, lane, off, heads}]. Their rows are worked
+    /* the storylines beside the card's own whose starts its timeline shows: [{sid, who, lane, off, dry, heads}]. Their rows are worked
        out once a minute, or when their entity changes; one whose day cannot be read is left out, and the timeline stands */
     _beside(m) {
       const min = Math.floor(Date.now() / 60000);
@@ -1614,7 +1615,7 @@
           try { had.heads = headsOf(this._hass, o); }
           catch (err) { had.heads = null; if (!tlFailed) { tlFailed = true; console.error("[station-cadence-view] timeline", err); } }
         }
-        return had.heads && { sid: s.id, who: this._who(s.id), lane: s.show === "lane", off: !o.auto_active, heads: had.heads };
+        return had.heads && { sid: s.id, who: this._who(s.id), lane: s.show === "lane", off: !o.auto_active, dry: o.dry_run, heads: had.heads };
       }).filter(Boolean);
     }
 
@@ -1772,8 +1773,9 @@
       if (this._ro) return;
       haptic("light");
       if (sid) {
+        const entity = this._eid(sid);   // told when it is a renamed one: the pop-up would look for it by the id
         if (!this._sheetTakes) this._toast(`cadence-card does not open ${this._who(sid)} yet: see the README`, 6000);
-        else window.openCadenceSheet({ tab, from: this, storyline: sid, name: this._who(sid), controls: this._stories.get(sid)?.controls || "none" });
+        else window.openCadenceSheet({ tab, from: this, storyline: sid, name: this._who(sid), controls: this._stories.get(sid)?.controls || "none", ...(entity === statusOf(sid) ? {} : { entity }) });
         return;
       }
       if (typeof window.openCadenceSheet === "function") window.openCadenceSheet({ tab, from: this });
@@ -1887,7 +1889,7 @@
         if (stateOf(m) !== "hold") return "";
         const left = holdLeft(m);
         return html`
-          <div class="o-hold"><span>${who} is paused${left == null ? "" : ` · ${holdSpan(left)} left`}</span>
+          <div class="o-hold"><span>${who} is paused${left == null ? "" : ` · ${holdSpan(left)} left`}${m.dry_run ? html`<span class="o-dry"> · dry run</span>` : ""}</span>
             <button class="h-resume" ?disabled=${this._busy} @click=${(e) => this._resume(e, id)} aria-label=${`Resume ${who}`}><ha-icon icon="mdi:play"></ha-icon>Resume</button></div>`;
       });
     }
@@ -2096,7 +2098,8 @@
     _lanes(x) {
       return !x.ln ? "" : html`<div class="lanes">${x.ln.map((l) => html`<div class="lane">${l ? html`<i class="${l.top ? "top" : ""} ${l.low ? "low" : ""} ${l.part ? "ends" : ""}" style="--l:${l.c || "var(--rail-done)"}${l.part ? `;--part:${l.part}` : ""}"></i>` : ""}</div>`)}</div>`;
     }
-    /* other storylines' starts at one time: a dot for each, whose they are and their names; a press opens that storyline */
+    /* other storylines' starts at one time: a dot for each, whose they are and their names; a press opens that storyline. In a dry
+       run each says so: Cadence changes nothing there, and these must not say that lights are on */
     _markRow(x) {
       const h = this._hass, ahead = x.band === "ahead", when = (s) => (x.top ? "" : startOf(h, s));
       return html`
@@ -2104,11 +2107,11 @@
           <div class="gutter"><span class="t">${when(x.parts[0].hs[0])}</span></div>
           <div class="band"><span class="node"></span></div>${this._lanes(x)}
           <div class="blk">${x.parts.map((p) => {
-            const names = p.hs.map((s) => s.r.name).join(", "), off = p.off && ahead ? " · auto off" : "";
-            const body = html`<span class="dots">${p.hs.map((s) => html`<i class="dot" style="--c:${s.r.color || "var(--rail-done)"}"></i>`)}</span><span class="mk-t"><span class="mk-w">${p.who}</span><span class="mk-n"> · ${names}${off}</span></span>`;
+            const names = p.hs.map((s) => s.r.name).join(", "), off = p.off && ahead ? " · auto off" : "", dry = p.dry ? " · dry run" : "";
+            const body = html`<span class="dots">${p.hs.map((s) => html`<i class="dot" style="--c:${s.r.color || "var(--rail-done)"}"></i>`)}</span><span class="mk-t"><span class="mk-w">${p.who}</span><span class="mk-n"> · ${names}${off}</span>${dry ? html`<span class="mk-d">${dry}</span>` : ""}</span>`;
             const cls = `mk ${p.hs.some((s) => s.cur) ? "on" : ""}`;   // what it runs now
             return this._ro ? html`<span class=${cls}>${body}</span>`
-              : html`<button class=${cls} @click=${(e) => this._openMark(p.sid, e)} aria-label=${`${p.who}: ${p.hs.map((s) => [s.r.name, when(s)].filter(Boolean).join(", ")).join("; ")}${off}. Open ${p.who}`}>${body}</button>`;
+              : html`<button class=${cls} @click=${(e) => this._openMark(p.sid, e)} aria-label=${`${p.who}: ${p.hs.map((s) => [s.r.name, when(s)].filter(Boolean).join(", ")).join("; ")}${off}${dry}. Open ${p.who}`}>${body}</button>`;
           })}</div>
         </div>`;
     }
@@ -2544,6 +2547,7 @@
         .o-hold { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; border-radius: 14px; font-size: 13.5px; font-weight: 600; line-height: 18px;
           color: var(--cad-hold-text); background: color-mix(in srgb, var(--cad-hold) 12%, transparent); }
         .o-hold > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+        .o-dry { font-size: 11px; font-weight: 400; white-space: nowrap; }
         /* a queued away time: one line that opens the Away sheet */
         .awayq { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 6px 8px 12px; border: none; border-radius: 12px; background: var(--soft);
           font-size: 12.5px; line-height: 18px; text-align: left; cursor: pointer; }
@@ -2593,16 +2597,17 @@
         .k-mk .node { visibility: hidden; }
         .k-mk .t { font-size: 10px; font-weight: 400; }
         .k-mk.b-lit > .band::before { content: ""; position: absolute; left: calc(-1 * var(--bw)); top: -1px; width: var(--bw); height: 2px; background: var(--c); }   /* no node covers the seam here */
-        .k-mk .blk { flex-flow: row wrap; gap: 12px; margin: 0 0 0 4px; padding: 10px 10px 0; }
+        .k-mk .blk { flex-flow: row wrap; gap: 20px 12px; margin: 0 0 0 4px; padding: 10px 10px 0; }
         .mk { position: relative; max-width: 100%; display: flex; align-items: center; gap: 6px; padding: 0; border: none; background: none; font-size: 11.5px; line-height: 16px; text-align: left;
           color: var(--secondary-text-color); }
         button.mk { cursor: pointer; }
         button.mk::after { content: ""; position: absolute; left: -8px; right: -8px; top: 50%; height: 36px; margin-top: -18px; }
         /* with too little room whose it is gives way first, then what starts */
-        .mk-t { display: flex; min-width: 0; white-space: pre; }
+        .mk-t { display: flex; align-items: baseline; min-width: 0; white-space: pre; }
         .mk-w, .mk-n { overflow: hidden; text-overflow: ellipsis; }
-        .mk-w { flex: 0 1000 auto; min-width: 3em; }
+        .mk-w { flex: 0 1000000 auto; min-width: 3em; }   /* (a tenth of a pixel off the other would cost it its last letters) */
         .mk-n { flex: 0 1 auto; min-width: 0; }
+        .mk-d { flex: none; font-size: 10.5px; font-weight: 400; color: var(--secondary-text-color); }   /* a dry run: small, and never cut */
         .dots { display: flex; flex-shrink: 0; gap: 3px; }
         .mk .dot { width: 7px; height: 7px; }
         /* a lane: another storyline's day beside the band, in its chapters' colours, from row to row as the band runs */
@@ -2700,6 +2705,7 @@
     }
   }
   CadenceView.panelOnly = true;   // station-cadence-tablet asks before it borrows the panel
+  CadenceView.storylines = true;  // ... and whether it draws others beside the first (1.14.0)
   if (!customElements.get("station-cadence-view")) customElements.define("station-cadence-view", CadenceView);
   window.customCards = window.customCards || [];
   if (!window.customCards.some((x) => x.type === "station-cadence-view")) {

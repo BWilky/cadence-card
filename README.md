@@ -45,9 +45,13 @@ With HACS: add this repository as a custom repository of type *Dashboard*. HACS 
 Coming from an older version? Your dashboards need no change. To show a second storyline, go in this order:
 
 1. Put the [command script](#command-script) in again: the one from before does not pass `storyline` on.
-2. Update the card files, with their `?v=`.
-3. Only then name the storyline on a dashboard. An older card does not know the word: a tile with
-   `storyline: exterior` would show the first storyline, and its buttons would be for that one.
+2. Update the card files, with their `?v=`. Then reload every screen that shows one of these cards, the wall
+   tablets and the phone apps too: a page that is already open goes on with the file it has. A screen is done when
+   *This screen* in the pop-up says `Cadence card 1.4.0` (the gear on phones; `#cadence-screen` at the end of the
+   address opens it as well). A browser's console names all three: `CADENCE-CARD 1.4.0`,
+   `STATION-CADENCE-VIEW 1.14.0` and `station-cadence-tablet 1.2.0`.
+3. Only when every screen shows the new version, name the storyline on a dashboard. An older card file ignores
+   `storyline: exterior`: it shows the first storyline there, and its buttons command the first storyline.
 
 ## More than one storyline
 
@@ -123,11 +127,18 @@ And what `controls` allows:
 - A dot on the switch says that the storyline not shown is on hold.
 - A storyline whose auto mode is off keeps its panel, with *Turn on auto*. One that Cadence is not running reads
   "Exterior is not running", and draws no lines and no lane.
+- While the other storyline is in a dry run, each of its lines ends in "dry run", and so does the line that says it is
+  paused. Cadence only logs what it would do there, so the lights need not be as the line says.
 - The light zones, the strip and the tiles above the panel are always the first storyline's.
+- Away times are the whole site's: ending Away from one storyline ends it for all. The other storyline's Away page
+  is offered with `controls: full`, once Away is set up for that storyline.
 - To show the other storyline **alone**, give a phone view or a tile `storyline: exterior` instead of a list.
 - The card says `script.cadence_command does not pass "storyline" on yet: see the README`? The script is the
   one from before. Nothing was sent, so nothing went to the wrong lights. Put in
   [the script below](#command-script).
+- The phone view says `cadence-card does not open Exterior yet: see the README`? The pop-up belongs to
+  `cadence-card.js`, and this screen has none, or one from before 1.4.0, which would open the first storyline
+  instead. Add the file or update it to 1.4.0, as under [Install](#install), and reload the screen.
 
 ## cadence-card
 
@@ -139,7 +150,7 @@ And what `controls` allows:
 | Any button or tile | `tap_action: {action: navigate, navigation_path: "#cadence"}` |
 | Straight to a page | `#cadence-today`, `#cadence-screen` (`#pop-up-cadence` also works) |
 | JavaScript | `window.openCadenceSheet({ tab: "today" })` |
-| ... on another storyline | `window.openCadenceSheet({ tab: "today", storyline: "exterior", name: "Exterior", controls: "full" })` |
+| ... on another storyline | `window.openCadenceSheet({ tab: "today", storyline: "exterior", name: "Exterior", controls: "full" })`; with `entity: "sensor..."` too if its status entity is renamed |
 | Event | `window.dispatchEvent(new CustomEvent("cadence-sheet-open"))` |
 
 ### Tile options
@@ -177,7 +188,8 @@ Each screen can open the card on its own. The settings live on the screen itself
 | `hold`: someone changes things by hand | off | off |
 | `chapter`: a new chapter starts | off | off |
 
-The pop-ups that open by themselves are the first storyline's.
+The pop-ups that open by themselves are the first storyline's. One does not take the place of a pop-up that
+someone has open on another storyline.
 
 A pop-up says why it opened and closes after two minutes on a tablet, or one minute on a phone,
 without a touch.

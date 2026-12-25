@@ -286,6 +286,7 @@ function statusEntity() {
   };
   if (attributes.away === undefined) delete attributes.away;
   if (ENDS) Object.assign(attributes, endsDay());
+  if (world.over) Object.assign(attributes, world.over);   // a day of the checks' own
   return { entity_id: "sensor.cadence_status", state, attributes, last_changed: isoAt(new Date()), last_updated: isoAt(new Date()) };
 }
 
@@ -411,18 +412,18 @@ function receive(data) {
 }
 function makeHass() {
   const states = {
-    [FIRST]: statusEntity(),
+    [world.as || FIRST]: statusEntity(),   // (`as`: renamed in Home Assistant, by the checks)
     "input_boolean.building_in_use": { entity_id: "input_boolean.building_in_use", state: "off", attributes: { friendly_name: "Building in use" } },
   };
   const ext = STORY && exteriorEntity();
-  if (ext) states[OTHER] = ext;
+  if (ext) states[X.as || OTHER] = ext;
   if (world.app) delete states[FIRST];   // an older Cadence: only its own API tells (the checks play it)
   if (hasScript) states["script.cadence_command"] = { entity_id: "script.cadence_command", state: "off", attributes: { friendly_name: "Cadence command", mode: "queued" } };
   return {
     states,
     config: { time_zone: TZ },
     locale: { language: q.get("lang") || "en", time_format: "language" },
-    user: { id: "u1", name: "Harness", is_admin: q.get("admin") !== "0" },
+    user: { id: "u1", name: "Harness", is_admin: q.get("admin") !== "0" && !world.plain },
     themes: { theme: "default", darkMode: !document.documentElement.classList.contains("light") },
     services: { script: { cadence_command: { fields: Object.fromEntries(fields.map((f) => [f, {}])) } } },
     callService: async (domain, service, data) => {
@@ -516,6 +517,27 @@ if (CHECK) {
       }
       await show({ until: inMin(32) });
       ok("no word holding or hold left on the tile, the chip or the hero", !/hold/i.test(`${read().chip} ${read().hero} ${read().tile}`), read());
+      // after midnight, on a day that says nothing of its night: last night's Close runs on, and tonight's has its name and its time of day
+      const $$ = (sel) => [...sheet().shadowRoot.querySelectorAll(sel)], press = async (el) => { el?.click(); await settle(); };
+      const day = async (t, start, next) => {
+        clock.goTo(t); window.dispatchEvent(new Event("input"));
+        world.over = { auto_active: true, template: "Plain", timeline: NORMAL.timeline.slice(1), chapter: { id: "close", name: "Close", color: "#76a5af", start, kind: "clock" }, variant: null, next, carry_over: { chapter_id: "close", name: "Close", color: "#76a5af", until: iso("07:48") } };
+        await show(null);
+        const tags = $$(".list .row").map((x) => [txt(x.querySelector(".r-name")), txt(x.querySelector(".r-tag"))].filter(Boolean).join(" ")), cur = [...$$(".blk.cur"), ...card.shadowRoot.querySelectorAll(".blk.cur")].map((b) => b.title.split(" ")[0]);
+        await press($$(".list button.row").find((x) => /Close/.test(txt(x)))); const runs = $$(".cd-meta .chip").map(txt).some((x) => /Running now/.test(x));
+        sheet()._sub = null; await settle();
+        return [tags, cur, runs];
+      };
+      window.openCadenceSheet({ tab: "today" }); await settle();
+      const small = await day("00:20", iso("21:30", addDays(TODAY, -1)), { id: "morning", name: "Morning", at: iso("07:48"), pending: false }), from = txt($$(".body > .muted.small")[0]);
+      ok("12:20 AM: last night's Close runs, said in the line above; tonight's is not Now, not in the list, a ribbon, or when it is opened", JSON.stringify([small, from]) === JSON.stringify([[["Morning", "Day", "Evening", "Close"], [], false], "← Close from yesterday runs until 7:48 AM"]), [small, from]);
+      const night = await day("21:40", iso("21:30"), { id: "morning", name: "Morning", at: iso("07:48", addDays(TODAY, 1)), pending: false });
+      ok("9:40 PM: tonight's runs, and is Now", JSON.stringify(night) === JSON.stringify([["Morning Done", "Day Done", "Evening Done", "Close Now"], ["Close", "Close"], true]), night);
+      if (matchMedia("(min-width: 768px)").matches) {
+        await day("00:20", iso("21:30", addDays(TODAY, -1)), { id: "morning", name: "Morning", at: iso("07:48"), pending: false }); window.openCadenceSheet({ tab: "now" }); await settle();
+        ok("... and Now's page has what is coming up after midnight too", $$(".list .r-name").map(txt).join() === "Morning,Day,Evening,Close", $$(".list .r-name").map(txt));
+      }
+      world.over = null;
     } else if (scene === "away") {
       await show(null);
       ok("away, no hold: no paused line", !read().line && !/paused/i.test(read().tile), read());
@@ -639,10 +661,12 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
   {
     const two = "entity and storyline name two different storylines";
     eq("setConfig refuses what cannot be, in words", { caps: bad({ storyline: "Exterior" }), main: bad({ storyline: "main" }), empty: bad({ storyline: "" }), controls: bad({ storyline: "exterior", controls: "some" }), first: bad({ controls: "basic" }),
+      blank: bad({ storyline: null, name: "Exterior" }), list: bad({ storylines: [{ id: "exterior" }] }), blankList: bad({ storylines: null }),
       firstEntity: bad({ entity: FIRST, storyline: "exterior" }), other: bad({ entity: "sensor.cadence_garden_status", storyline: "exterior" }) },
     { caps: '"storyline" is small letters, digits and _, at most 32 of them, not "Exterior"', main: '"storyline" is for the others: the first storyline is shown without being named', empty: '"storyline" does not say which storyline: give it as Cadence has it, such as "exterior"',
-      controls: '"controls" is full, basic or none, not "some"', first: '"controls" is for another storyline: for the first one there are none', firstEntity: two, other: two });
-    eq("... and takes the rest", [{}, { entity: FIRST }, { entity: OTHER, storyline: "exterior" }, { entity: OTHER, controls: "none" }, { storyline: "exterior", controls: "full" }].map(bad), [null, null, null, null, null]);
+      controls: '"controls" is full, basic or none, not "some"', first: '"controls" is for another storyline: for the first one there are none',
+      blank: "storyline is empty: give the id, or take the line out", list: '"storylines" is for a phone view or a wall tablet: a tile shows one storyline, named with "storyline"', blankList: '"storylines" is for a phone view or a wall tablet: a tile shows one storyline, named with "storyline"', firstEntity: two, other: two });
+    eq("... and takes the rest (a field that the editor has emptied is undefined)", [{}, { storyline: undefined, controls: undefined }, { entity: FIRST }, { entity: OTHER, storyline: "exterior" }, { entity: OTHER, controls: "none" }, { storyline: "exterior", controls: "full" }].map(bad), [null, null, null, null, null, null]);
     const form = customElements.get("cadence-card").getConfigForm(), names = form.schema.map((s) => s.name);
     ok("the editor has storyline and controls, each with a label", ["storyline", "controls"].every((n) => names.includes(n) && form.computeLabel({ name: n })) && form.schema.every((s) => form.computeLabel(s)), names);
   }
@@ -739,13 +763,21 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
     eq("at 2:00 AM last night's Small hours is running, tonight's is not", [runs, same], [true, false]);
   }
 
-  /* ---- Away: only where Exterior has one ---- */
+  /* ---- Away: only where Exterior has one, and its page with full controls only, as in the phone view ---- */
   await at("20:00", { away: "on" }); await tab("Now");
-  const awBtns = () => $$(".aw-btns .pill, .aw-list .close, .act, .opt").map(txt);
-  const onNow = [/Away until/.test(txt($(".away"))), $$(".aw-btns .pill").map(txt)];
-  if (dialog) await tab("Away"); else { $(".aw-head").click(); await settle(); }
-  const page = [dialog ? txt($("h2")) : subTitle(), $$(".aw-list .aw-row").length, awBtns().length > 0, /whole site/.test(txt($(".body, .sheet.sub .body")) + txt($(".sheet.sub")))];
-  eq("Away is offered when Exterior's is set up: its state for all, its buttons with full controls only; it says that Away is the whole site's", [onNow, page], [[true, may.all ? ["Away lights now", "End away"] : []], [dialog ? "Away" : "Away · Exterior", 2, may.all, true]]);
+  const ways = () => [$(".away .aw-head")?.tagName || null, $$(".aw-btns .pill").map(txt), $$(".aw-link").length, dialog && $$(".nav-item").map(txt).includes("Away")];
+  const awayOn = [/Away until/.test(txt($(".away"))), ways()];
+  await at("20:00", { away: "1" }); const queued = ways(); await at("20:00", { away: "on" });
+  eq("Away, where Exterior's is set up: that it is on is said for all; a way to its page, and its buttons, with full controls only", [awayOn, queued],
+    may.all ? [[true, ["BUTTON", ["Away lights now", "End away"], 0, dialog]], [null, [], 1, dialog]] : [[true, ["DIV", [], 0, false]], [null, [], 0, false]]);
+  if (!may.all) {
+    $(".away .aw-head").click(); await settle(); const pressed = [sheet()._tab, sheet()._sub];
+    await ext({ tab: "away" });
+    eq("... nor is it opened by a press on that, or by asking for it", [pressed, [sheet()._tab, sheet()._sub], $$(".aw-list, .opt").length], [["now", null], ["now", null], 0]);
+  } else {
+    if (dialog) await tab("Away"); else { $(".aw-head").click(); await settle(); }
+    eq("its page: the times, what can be done, and that Away is the whole site's", [dialog ? txt($("h2")) : subTitle(), $$(".aw-list .aw-row").length, $$(".aw-btns .pill, .aw-list .close, .act, .opt").length > 5, /whole site/.test(txt($(".body, .sheet.sub .body")) + txt($(".sheet.sub")))], [dialog ? "Away" : "Away · Exterior", 2, true, true]);
+  }
   if (may.all) {
     const now = await sent(() => btn("Away lights now").click()); await idle(); await settle(); const toast = txt($(".toast"));
     btn("1 week").click(); await settle(); const add = await sent(() => $(".act").click()); await idle(); await settle();
@@ -755,7 +787,11 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
       [{ command: "away", action: "remove", period_id: "px2", storyline: "exterior" }], [{ command: "away", action: "end", storyline: "exterior" }]]);
     eq("End away says whose lights, and that it ends for the whole site", said, ["End away now?", "Away mode stops for the whole site, and Exterior runs Evenings again today. Away time scheduled for later stays."]);
   }
-  if (!dialog) await back();
+  if (may.all && !dialog) {   // 10: its page is open, and Exterior stops
+    await at("20:00", { away: "on" }); const was = sheet()._sub?.kind; btn("1 week").click(); await settle();
+    await at("20:00", { away: "on", gone: "missing" });
+    eq("Exterior stops while its Away is open on a phone: that closes, and the pop-up says what is the matter", [was, sheet()._sub, !!$(".sheet.sub"), txt($(".es-t"))], ["away", null, false, "Exterior is not running"]);
+  }
 
   /* ---- one pop-up for the page: it changes over completely ---- */
   if (may.all) {
@@ -795,6 +831,7 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
   /* ---- a storyline that is not there, and one that cannot be ---- */
   close(); await at("13:00", { gone: "missing" }); const asked0 = ingressAsked(); await ext();
   const lost = [txt($(".es-t")), $$(".seg, .act, .pill").length, title()];
+  ok("... and where to look, as Cadence has it", /Settings → System → Storylines\.$/.test(txt($(".es-x"))), txt($(".es-x")));
   await at("13:00", { gone: "unavailable" }); const down = [txt($(".es-t")), $$(".seg, .act, .pill").length];
   close(); await open({ storyline: "extrior" }); const typo = [txt($(".es-t")), title(), /Evening|Overnight|Day\b/.test(txt($(".body")))];
   close(); await open({ storyline: "Exterior" }); const caps = [txt($(".es-t")), txt($(".es-x")), $$(".seg, .act, .pill, .nav-item, .header .close").filter((e) => !/^Now$/.test(txt(e))).length];
@@ -808,6 +845,33 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
     window.openCadenceSheet({ storyline: "exterior", name: "The outside lights, car park and paths" }); await settle();
     const el = dialog ? $(".side-title") : $(".sheet .title"), box = el.getBoundingClientRect(), par = $(dialog ? ".side" : ".sheet").getBoundingClientRect();
     ok("a long name keeps inside the pop-up", title() === "Cadence · The outside lights, car park and paths" && box.right <= par.right && calls.length === n, [title(), box.right, par.right]); }
+
+  /* ---- an entity that has another name in Home Assistant ---- */
+  {
+    const AS = "sensor.renamed_outside", runs = () => txt($(".hero-title")) || txt($(".es-t")), GONE = "Exterior is not running", RUNS = "Running Exterior";
+    X.as = AS; close(); await at("20:00"); await ext(); const plain = runs(); close();
+    await ext({ entity: AS }); const given = [runs(), title()];
+    if (may.basic) {
+      await at("20:00", { hold: true }); const got = await sent(() => btn("Resume").click()); await idle(); await settle();
+      eq("its commands name the storyline, and the answer is found on the entity it was given", [got, txt($(".toast"))], [[{ command: "resume", storyline: "exterior" }], "Hold released"]);
+    }
+    close(); await at("20:00"); await ext({ entity: FIRST }); const wrong = txt($(".es-x")); close();
+    eq("opened with the entity it reads, a renamed one, it shows that; without, it is not found; with another storyline's it is refused", [plain, given, wrong], [GONE, [RUNS, "Cadence · Exterior"], "entity and storyline name two different storylines"]);
+    // a tile that says so says it for the page, for as long as it says so
+    const got = {}, c = mk({ storyline: "exterior", entity: AS }), at0 = c.parentNode, again = async () => { close(); await ext(); return runs(); };
+    await settle(); got.tile = await again();
+    c.remove(); await upd(); got.openStill = runs(); await wait(350); got.stillLater = runs(); got.left = await again();
+    at0.appendChild(c); await settle(); got.back = await again();
+    c.setConfig({ type: "custom:cadence-card", storyline: "exterior" }); await upd(); got.dropped = [runs(), tileOf(c)[1], await again()];
+    c.remove(); const two = [mk({ storyline: "exterior", entity: AS }), mk({ storyline: "exterior", entity: AS })]; two[0].remove(); await settle(); got.other = await again(); two[1].remove();
+    document.createElement("cadence-card").setConfig({ type: "custom:cadence-card", storyline: "exterior", entity: AS }); got.never = await again(); close();
+    eq("a tile's `entity` holds for the page while the tile is there and says so; a pop-up that is open keeps it", got, { tile: RUNS, openStill: RUNS, stillLater: RUNS, left: GONE, back: RUNS, dropped: [RUNS, "Not running", GONE], other: RUNS, never: GONE });
+    X.as = null; world.as = "sensor.renamed_first"; world.plain = true; await at("20:00");   // (no admin: that one would be shown the app's own word)
+    const first = async () => { close(); await open({ tab: "now" }); return txt($(".ch-name")) || txt($(".es-t")); };
+    const names = [await first()], f = mk({ entity: world.as }); names.push(await first()); f.remove(); names.push(await first()); at0.appendChild(f); f.setConfig({ type: "custom:cadence-card" }); names.push(await first());
+    f.remove(); world.as = null; world.plain = false; close(); await upd();
+    eq("the first storyline's stays when its tile leaves the page, as it always has (#cadence opens on every page), until the tile is edited to drop it", names, ["Cadence status not found", ha.hass.states[FIRST].attributes.chapter.name, ha.hass.states[FIRST].attributes.chapter.name, "Cadence status not found"]);
+  }
 
   /* ---- the first storyline beside it: what it sends is what it sent ---- */
   close(); await at("20:00"); world.auto_override = "none"; world.hold = { active: true, since: inMin(-5), until: null, reason: "x", timed: false }; localStorage.setItem(TAB, "now"); await upd(); await open({ tab: "now" });
@@ -832,6 +896,13 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
   await at("20:00", { hold: true, auto_override: "off" }); await wait(1500); const forExt = !!sheet();
   world.hold ={ active: true, since: inMin(-1), until: null, reason: "x", timed: false }; await at("20:00"); await until(() => sheet(), 2500); await settle();
   eq("a hold of Exterior's opens nothing; the first storyline's opens its own", [forExt, title(), txt($(".why"))], [false, "Cadence", "Someone changed things by hand"]);
+  {
+    const none = { active: false }; close(); world.hold = none; await upd(); await wait(1200);
+    await ext({ tab: "today" }); const mine = sheet(); world.hold = theirs; await upd(); await wait(1500);
+    const kept = [sheet() === mine, title(), sheet()._tab, !!$(".why")]; close(); await wait(1500); const later = !!sheet();
+    world.hold = none; await upd(); await open({ tab: "today" }); await wait(1200); const own = sheet(); world.hold = theirs; await upd(); await wait(1500);
+    eq("it does not take the place of one that a person has open on Exterior, nor come after it; one open on the first storyline turns to it, as ever", [kept, later, [sheet() === own, sheet()._tab, txt($(".why"))]], [[true, "Cadence · Exterior", "today", false], false, [true, "now", "Someone changed things by hand"]]);
+  }
   localStorage.removeItem("cadence-card:popup"); localStorage.removeItem(TAB); world.hold = { active: false }; close();
 
   /* ---- the app's own API, for an admin whose Home Assistant has no status of the first storyline: for that one only ---- */

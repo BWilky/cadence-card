@@ -52,7 +52,8 @@
  * name alone. `controls` says what may be done to it: full (all there is for the first one), basic (Resume, and auto off
  * and back on for today; the default) or none. script.cadence_command must pass `storyline` on: without that
  * field nothing is sent. The pop-ups by themselves, "This screen", a card's `popup:`, the page a screen remembers and the
- * ingress API are the first storyline's; Away is offered for another one only where it is set up there.
+ * ingress API are the first storyline's; the Away page is offered for another one only with full controls, where it is set up
+ * there. openCadenceSheet takes `entity` too, for a storyline whose status entity has another name.
  *
  * Source: https://github.com/BWilky/cadence-card. Added 26 Oct 2026.
  * 1.1.0 (14 Dec 2026): Away mode.
@@ -70,7 +71,8 @@
  *   the line on the Now page, the same words as station-cadence-view 1.13.0 and the tablet toggle.
  * 1.4.0 (24 Dec 2026): `storyline` and `controls`: the tile and its pop-up can show and command another storyline. For every
  *   storyline: a chapter's own end, the default beneath the day, chapters that start after midnight (the ribbon runs on to the
- *   end of the night), and a start that light can bring forward.
+ *   end of the night), and a start that light can bring forward. After midnight only what runs is Now: tonight's last chapter,
+ *   of the same name and time as last night's, was marked too.
  */
 (async () => {
   if (window.__cadenceCard) return;
@@ -103,15 +105,20 @@
 
   /* ---------- storylines: Cadence can run several days beside each other (0.27.0+). null is the first, which needs no naming ---------- */
   const CONTROLS = ["full", "basic", "none"];
-  const entities = new Map(); // storyline -> its status entity, where a card's `entity` gives it another name
-  const eidOf = (sid) => entities.get(sid) || (sid ? `sensor.cadence_${sid}_status` : DEF.entity);
+  /* A status entity that has another name in Home Assistant: a tile's `entity` says it for the page, so also for what opens the pop-up
+     without saying it. It goes with its tile. The first storyline's stays when its tile leaves, as it always has: #cadence and the
+     pop-ups by themselves are there on pages without a tile. */
+  const renamed = new Map(); // tile -> {sid, entity}, the one that came last at the end
+  let firstLeft = null; // the first storyline's, from a tile that has left
+  const renamedOf = (sid) => [...renamed.values()].reverse().find((x) => x.sid === sid)?.entity || (sid ? null : firstLeft);
+  const eidOf = (sid) => renamedOf(sid) || (sid ? `sensor.cadence_${sid}_status` : DEF.entity);
   /* the storyline an entity is the status of, by its name: null for the first, undefined for any other name */
   function sidOf(entity) {
     if (entity === DEF.entity) return null;
     const sid = String(entity || "").match(/^sensor\.cadence_([a-z0-9_]{1,32})_status$/)?.[1];
     return sid === "main" ? null : sid;
   }
-  /* Which storyline a card's config or a call of openCadenceSheet is about, and what may be done to it: {sid, name, controls}.
+  /* Which storyline a card's config or a call of openCadenceSheet is about, and what may be done to it: {sid, name, controls, entity}.
      Throws, in words, on one that cannot be: it must never turn into the first storyline, or into more controls. */
   function storyOf({ storyline, entity, name, controls }) {
     const named = sidOf(entity), sid = storyline == null ? named ?? null : String(storyline);
@@ -123,12 +130,12 @@
     }
     if (controls != null && !CONTROLS.includes(controls)) throw new Error(`"controls" is full, basic or none, not "${controls}"`);
     if (!sid && controls != null) throw new Error('"controls" is for another storyline: for the first one there are none');
-    return { sid, name: sid && name ? String(name) : null, controls: sid ? controls ?? "basic" : "full" };
+    return { sid, name: sid && name ? String(name) : null, controls: sid ? controls ?? "basic" : "full", entity: entity || null };
   }
   /* what a storyline is called: as given, else as its entity is named ("Cadence (Exterior)"), else by its id; "" for the first */
-  function whoOf(hass, { sid, name }) {
+  function whoOf(hass, { sid, name }, eid = eidOf(sid)) {
     if (!sid) return "";
-    const fn = String(hass?.states?.[eidOf(sid)]?.attributes?.friendly_name || "");
+    const fn = String(hass?.states?.[eid]?.attributes?.friendly_name || "");
     return name || fn.match(/^Cadence \((.+)\)$/)?.[1] || cap(sid.replace(/_+/g, " ").trim());
   }
 
@@ -377,13 +384,13 @@
     },
   };
 
-  const seen = new Map(); // storyline -> {st, m}: its state as last read, and the model made of it
-  /* { m, via }: via = entity | ingress | loading | offline | missing. sid: which storyline, null for the first */
-  function current(hass, sid = null) {
-    const st = hass?.states?.[eidOf(sid)];
+  const seen = new Map(); // storyline and entity -> {st, m}: its state as last read, and the model made of it
+  /* { m, via }: via = entity | ingress | loading | offline | missing. sid: which storyline, null for the first; eid: its entity */
+  function current(hass, sid = null, eid = eidOf(sid)) {
+    const st = hass?.states?.[eid], key = `${sid} ${eid}`;
     if (st && !DEAD.includes(st.state)) {
-      if (st !== seen.get(sid)?.st) seen.set(sid, { st, m: norm(st.state, st.attributes || {}, sid) });
-      return { m: seen.get(sid).m, via: "entity" };
+      if (st !== seen.get(key)?.st) seen.set(key, { st, m: norm(st.state, st.attributes || {}, sid) });
+      return { m: seen.get(key).m, via: "entity" };
     }
     if (!sid && hass?.user?.is_admin) {
       Ingress.touch(hass);
@@ -442,10 +449,10 @@
     const pieces = heads.map((h, i) => {
       const n = heads[i + 1], e = endOf(h), own = e != null && e <= (n?.a ?? Infinity);
       const b = own ? e : n ? n.a ?? 1440 : h.a >= 1440 ? (isFinite(bound) ? bound : null) : 1440;
-      // which one runs: by its start. (On a day that says nothing of its night, by the time of day alone, as always)
+      // which one runs: by its start, the day too: after midnight tonight's last chapter has the name and the time of last night's
       const cur = !ch ? false : h.k === "dfl" ? i === dfl
         : h.pre ? ch.id === h.r.id && at(ch.start) < 0
-        : ch.id === h.r.id && (m.nights ? at(ch.start) === at(h.r.start) : minOf(ch.start) === minOf(h.r.start));
+        : ch.id === h.r.id && at(ch.start) === at(h.r.start);
       return { ...h, b, cur, own: own ? h.r.end : null, open: h.open || (!own && !!h.r.end_pending),
         past: !cur && nowMin != null && h.a != null && b != null && b <= nowMin && !h.r.pending };
     });
@@ -646,7 +653,7 @@
     if (p.current) return `Away until ${fmtDay(hass, p.end)} · ${m.auto_active ? "not running yet" : "waiting for auto mode"}`;
     return awaySpan(hass, p);
   }
-  const lastCommand = (hass, sid = null) => hass?.states?.[eidOf(sid)]?.attributes?.last_command || null;
+  const lastCommand = (hass, eid) => hass?.states?.[eid]?.attributes?.last_command || null;
 
   /* ---------- pop-up preferences (per screen) ---------- */
   // nothing opens on its own unless Home Assistant asks; a screen opts in to the rest under "This screen"
@@ -899,22 +906,30 @@
       this._aw = {}; // away time being added: { start: "" = today | date, days: n | 0, end: date | "" }
       this._awayBusy = null; // the away action Cadence has not answered yet
       this._awayErr = null; // why Cadence refused the last away command
-      this._story = storyOf({}); // whose this is: {sid, name, controls}, for as long as it is open (openSheet)
+      this._story = storyOf({}); // whose this is: {sid, name, controls, entity}, for as long as it is open (openSheet)
       this._busy = false; // another storyline's command waits for its answer
       this._deaf = 0; // just changed over from another storyline: no press until then, it was meant for what was there
       this.addEventListener("click", (e) => { if (performance.now() < this._deaf) { e.stopPropagation(); e.preventDefault(); } }, true);
     }
     /* the storyline's state: { m, via } */
-    _read() { return this._story.bad ? { m: null, via: "bad" } : current(this.hass, this._story.sid); }
-    get _who() { return whoOf(this.hass, this._story); }
+    _read() { return this._story.bad ? { m: null, via: "bad" } : current(this.hass, this._story.sid, this._eid); }
+    /* its status entity: the one it was opened with, else as the page has it. One that a tile names stays, though the tile leaves */
+    get _eid() {
+      const { sid, entity } = this._story;
+      this._kept = renamedOf(sid) || this._kept;
+      return entity || this._kept || eidOf(sid);
+    }
+    get _who() { return whoOf(this.hass, this._story, this._eid); }
     get _title() { return this._who ? `Cadence · ${this._who}` : "Cadence"; }
     /* what may be done, by its `controls`: "all", or "basic" (Resume, and auto off and on for today) */
     _may(what) { const c = this._story.controls; return c === "full" || (what === "basic" && c === "basic"); }
-    /* whether it has a page: for another storyline there is no This screen, and Away only where it is set up there */
+    /* whether it has a page: for another storyline there is no This screen, and Away only with full controls, where it is set up there */
     _has(tab, m) {
       const { sid, bad } = this._story;
-      return tab === "now" || (!bad && (tab === "today" || (tab === "away" ? !!m?.away && (!sid || m.away.configured) : !sid)));
+      return tab === "now" || (!bad && (tab === "today" || (tab === "away" ? !!m?.away && (!sid || (m.away.configured && this._may("all"))) : !sid)));
     }
+    /* whether an away period runs, to be said whatever may be done to it */
+    _isAway(m) { return !!m.away?.active && (!this._story.sid || m.away.configured); }
 
     connectedCallback() {
       super.connectedCallback();
@@ -1028,11 +1043,11 @@
     }
     /* send, then wait for Cadence's own answer (last_command, of the storyline addressed): {ok, message} */
     async _asked(data) {
-      const { sid } = this._story, { via } = this._read();
-      const before = Date.parse(lastCommand(getHass() || this.hass, sid)?.at) || 0;
+      const { sid } = this._story, eid = this._eid, { via } = this._read();
+      const before = Date.parse(lastCommand(getHass() || this.hass, eid)?.at) || 0;
       try {
         const r = await command(this.hass, data, via, sid);
-        return (via === "ingress" ? r : await this._answer(data.command, before, sid)) || { ok: false, message: "Cadence did not answer" };
+        return (via === "ingress" ? r : await this._answer(data.command, before, eid)) || { ok: false, message: "Cadence did not answer" };
       } catch (err) {
         console.warn("[cadence-card]", data, err);
         return { ok: false, message: err?.message || "Cadence did not answer" };
@@ -1086,11 +1101,11 @@
       return !!res.ok;
     }
     /* the outcome of a command: a last_command of that kind, newer than what was there before; null after 6 s */
-    _answer(cmd, before, sid) {
+    _answer(cmd, before, eid) {
       return new Promise((resolve) => {
         const t0 = Date.now();
         const look = () => {
-          const lc = lastCommand(getHass() || this.hass, sid);
+          const lc = lastCommand(getHass() || this.hass, eid);
           if (lc && lc.command === cmd && (Date.parse(lc.at) || 0) > before) resolve(lc);
           else if (Date.now() - t0 >= 6000 || !this.isConnected) resolve(null);
           else setTimeout(look, 200);
@@ -1158,6 +1173,8 @@
     };
 
     /* ---------- render ---------- */
+    /* another storyline stopped while its Away is open on a phone: there is no such page any more */
+    willUpdate() { if (this._story.sid && this._sub?.kind === "away" && !this._has("away", this._read().m)) this._sub = null; }
     render() {
       if (!this.hass) return html``;
       const { m, via } = this._read();
@@ -1242,7 +1259,7 @@
     _empty(via) {
       const admin = this.hass?.user?.is_admin, { bad } = this._story;
       const msg = bad ? ["mdi:help-circle-outline", "This cannot be opened", bad]
-        : this._who ? ["mdi:lan-disconnect", `${this._who} is not running`, "Cadence is stopped, or does not run this one. Check it in the Cadence app under Settings → Storylines."] : {
+        : this._who ? ["mdi:lan-disconnect", `${this._who} is not running`, "Cadence is stopped, or does not run this one. Check it in the Cadence app under Settings → System → Storylines."] : {
         loading: ["mdi:progress-clock", "Asking Cadence…", "Reading the schedule from the Cadence app."],
         offline: ["mdi:lan-disconnect", "Cadence is not running", "The Cadence app stopped publishing its status. Check the app in Settings → Apps."],
         missing: ["mdi:help-circle-outline", "Cadence status not found",
@@ -1284,7 +1301,7 @@
             ${m.dry_run && !this._dialog ? html`<span class="chip warn hero-dry" title="Cadence logs what it would do and leaves the lights alone"><ha-icon icon="mdi:test-tube"></ha-icon>Dry run · logging only</span>` : ""}
           </div>
         </section>
-        ${m.away?.active && this._has("away", m) ? html`${this._awayNote()}${this._awayStatus(m, true)}` : ""}
+        ${this._isAway(m) ? html`${this._awayNote()}${this._awayStatus(m, this._has("away", m))}` : ""}
         ${st === "hold" ? html`
           <section class="banner hold">
             <ha-icon icon="mdi:hand-back-left-outline"></ha-icon>
@@ -1404,7 +1421,7 @@
       const nx = m.next, till = !on ? "" : isDefault(nx?.id) && nx.pending ? `${nx.name} starts` : on.b < 1440 ? minLabel(this.hass, on.b) : "";
       return html`
         ${hasDay(m) ? html`<section class="section">${ribbon(this.hass, m, { fit: !this._dialog, onPick: this._picks })}</section>` : ""}
-        ${m.away?.active && this._has("away", m) ? html`<div class="muted small aw-why"><ha-icon .icon=${awayIcon(m.away)}></ha-icon><span>${m.template_kind === "away"
+        ${this._isAway(m) ? html`<div class="muted small aw-why"><ha-icon .icon=${awayIcon(m.away)}></ha-icon><span>${m.template_kind === "away"
           ? `${m.template_reason || "Away mode"}${m.template ? ` · ${m.template} runs while the building is empty` : ""}`
           : `Away mode · someone is here${m.template ? `, so ${m.template} runs` : ""}`}</span></div>` : ""}
         ${on ? html`
@@ -1439,7 +1456,7 @@
 
     _chapterBody(m, r) {
       // last night's chapter and tonight's can carry the same id: then its start tells which one runs
-      const cur = m?.chapter && m.chapter.id === r.id && (!m.nights || Date.parse(m.chapter.start) === Date.parse(r.start));
+      const cur = m?.chapter && m.chapter.id === r.id && (m.nights ? Date.parse(m.chapter.start) === Date.parse(r.start) : !(String(m.chapter.start) < String(m.date)));
       const [kIcon, kText] = KIND[r.kind] || KIND.clock;
       const when = !r.start ? `from ${fmtT(this.hass, r.nominal)}` : soonerBy(r) ? sooner(this.hass, r) : fmtT(this.hass, r.start);
       const what = `${when} · ${kText}${r.end ? ` · until ${fmtT(this.hass, r.end)}` : ""}`;
@@ -1955,14 +1972,16 @@
   /* ---------- opener ---------- */
   let lastClosed = 0;
   /* One pop-up for the page. Open already on the same storyline, with the same controls, it is that one; on another it is
-     put away with all it held (a half-typed date, a question, an answer waited for) and a new one takes its place. */
-  const openSheet = ({ tab, reason, from, auto, storyline, controls, name } = {}) => {
+     put away with all it held (a half-typed date, a question, an answer waited for) and a new one takes its place. One that
+     opens by itself (auto) never does that to one on another storyline: a person has that open. */
+  const openSheet = ({ tab, reason, from, auto, storyline, entity, controls, name } = {}) => {
     let story;
-    try { story = storyOf({ storyline, controls, name }); }
+    try { story = storyOf({ storyline, entity, controls, name }); }
     catch (err) { console.warn("[cadence-card]", err.message); story = { sid: null, name: null, controls: "none", bad: err.message }; }
     const existing = document.body.querySelector("cadence-sheet"), open = existing && !existing._closing;
+    if (auto && open && existing._story.sid !== story.sid) return existing;
     if (open && ["sid", "controls", "bad"].every((k) => existing._story[k] === story[k])) {
-      existing._story = { ...story, name: story.name || existing._story.name };
+      existing._story = { ...story, name: story.name || existing._story.name, entity: story.entity || existing._story.entity };
       if (tab) existing.openTab(tab);
       if (reason) existing._reason = reason;
       return existing;
@@ -1984,7 +2003,7 @@
     return el;
   };
   window.openCadenceSheet = (opts = {}) => openSheet(opts || {});
-  window.openCadenceSheet.storylines = true; // it takes `storyline`, `controls` and `name`: station-cadence-view looks for this
+  window.openCadenceSheet.storylines = true; // it takes `storyline`, `controls`, `name` and `entity`: station-cadence-view looks for this
   window.addEventListener("cadence-sheet-open", (e) => openSheet(e.detail || {}));
 
   /* #cadence, #cadence-today, #cadence-away, #cadence-screen, #pop-up-cadence */
@@ -2088,10 +2107,13 @@
     }
 
     setConfig(config) {
+      // a key left blank in YAML is null, and one emptied in the editor is undefined: that is the first storyline's tile again
+      if (config?.storyline === null) throw new Error("storyline is empty: give the id, or take the line out");
+      if (config?.storylines !== undefined) throw new Error('"storylines" is for a phone view or a wall tablet: a tile shows one storyline, named with "storyline"');
       const story = storyOf(config || {});
       this._config = { ...(config || {}) };
-      this._story = story; // whose tile it is, and what its pop-up may do: {sid, name, controls}
-      if (config?.entity) entities.set(story.sid, config.entity);
+      this._story = story; // whose tile it is, and what its pop-up may do: {sid, name, controls, entity}
+      if (this.isConnected) this._sayEntity(true);
       if (!story.sid && config?.popup && typeof config.popup === "object") cardPopup = { ...(cardPopup || {}), ...config.popup };
     }
     getCardSize() { return this._config?.ribbon ? 2 : 1; }
@@ -2099,13 +2121,22 @@
       const v = this._config?.vertical;
       return { columns: 6, rows: (this._config?.ribbon ? 1 : 0) + (v ? 2 : 1), min_columns: 3, min_rows: 1 };
     }
+    /* its `entity`, for the page: said while the tile is there (see renamed) */
+    _sayEntity(here) {
+      const had = renamed.get(this), { sid, entity } = this._story || {};
+      renamed.delete(this);
+      if (here && entity) renamed.set(this, { sid, entity });
+      else if (had && !had.sid) firstLeft = here ? null : had.entity;
+    }
     connectedCallback() {
       super.connectedCallback();
+      this._sayEntity(true);
       this._t = setInterval(() => this._tick = (this._tick || 0) + 1, 30000);
       this._onData = () => this.requestUpdate();
       window.addEventListener("cadence-data", this._onData);
     }
     disconnectedCallback() {
+      this._sayEntity(false);
       clearInterval(this._t);
       window.removeEventListener("cadence-data", this._onData);
       super.disconnectedCallback();
@@ -2113,8 +2144,8 @@
 
     _open() {
       haptic("light");
-      const { sid, name, controls } = this._story;
-      openSheet({ tab: this._config?.tab, from: this, ...(sid ? { storyline: sid, name, controls } : {}) });
+      const { sid, name, controls, entity } = this._story;
+      openSheet({ tab: this._config?.tab, from: this, ...(sid ? { storyline: sid, name, controls, entity } : {}) });
     }
 
     render() {

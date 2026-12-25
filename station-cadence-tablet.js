@@ -78,6 +78,7 @@
   const DEF = { entity: "sensor.cadence_status", script: "script.cadence_command", zonesTitle: "Light Zones", idle: 5 };
   const DEAD = ["unavailable", "unknown"];
   const GAP_VAR = "--ha-view-sections-column-gap";
+  let oldView = false;   // said once: the station-cadence-view on this page draws no other storyline
   const len = (v) => (typeof v === "number" || /^\d+(\.\d+)?$/.test(String(v)) ? `${v}px` : String(v));
 
   /* ---------- which of the two shows: one answer for the page ---------- */
@@ -161,6 +162,8 @@
     setConfig(config) {
       if (!config || typeof config !== "object") throw new Error("Invalid configuration");
       if (!config.zones || typeof config.zones !== "object") throw new Error("zones is required: the card that holds the zone tiles");
+      // (blank too: only an emptied field of an editor, undefined, is no such key)
+      if (config.storyline !== undefined) throw new Error('"storyline" is for a phone view or a tile: this card shows the first storyline, and others beside it with "storylines"');
       // the panel judges its own part, in words: at once when it is loaded, as it is when a dashboard is edited
       if (config.storylines != null && customElements.get("station-cadence-view")?.panelOnly) document.createElement("station-cadence-view").setConfig(panelConfig(config));
       const same = this._config && JSON.stringify(this._config) === JSON.stringify(config);
@@ -230,7 +233,12 @@
         await customElements.whenDefined("station-cadence-view");
         if (gen !== this._gen) return;
       }
-      if (customElements.get("station-cadence-view").panelOnly) {
+      const View = customElements.get("station-cadence-view");
+      if (View.panelOnly) {
+        if (c.storylines?.length && !View.storylines && !oldView) {
+          oldView = true;
+          console.warn("[station-cadence-tablet] station-cadence-view 1.14.0 or newer is needed to show other storylines; showing the first one only");
+        }
         const v = document.createElement("station-cadence-view");
         try { v.setConfig(panelConfig(c)); this._viewEl = v; }
         catch (err) { console.error(`[station-cadence-tablet] ${err.message}; showing the zone tiles only`); }

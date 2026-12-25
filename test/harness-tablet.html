@@ -454,6 +454,12 @@ if (CHECK) {
     ok("the panel is not drawn again for what it does not show of Exterior: its sky, an answer, motion, its look", quiet.every((n) => n === 0), quiet);
     ok("it is for a start that moves and for a hold", seen.every((n) => n > 0) && $$(".tl .k-mk .t").map(t).includes("6:20 PM") && line().length === 1, [seen, line()]);
 
+    // in a dry run: on its rows, and on the line while it is on hold
+    X.over = { dry_run: true }; X.hold = true; await setScene({});
+    const dry = [$$(".k-mk .mk").map(t), line()], wideDry = $$(".k-mk .mk-n, .k-mk .mk-d, .o-hold > span").filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > tl.getBoundingClientRect().right).map(t);
+    X.over = null; X.hold = false; await setScene({});
+    ok("Exterior in a dry run: every row of its own and the paused line say so, whole", dry[0].length === 6 && dry[0].every((x) => / · dry run$/.test(x)) && dry[1][0] === "Exterior is paused · 43 min left · dry run" && !wideDry.length && !$$(".mk-d").length, [dry, wideDry]);
+
     // on hold: a line of its own
     X.hold = true; await setScene({});
     ok("Exterior on hold: one line, with the minutes left", same(line(), ["Exterior is paused · 43 min left"]), line());
@@ -483,6 +489,18 @@ if (CHECK) {
     X.gone = false; X.hold = held; await setScene({ hold: false });
     const bad = (over) => { try { card.setConfig({ ...CONFIG, ...over }); return "taken"; } catch (e) { return e.message; } };
     const words = [bad({ storylines: [{ id: "Exterior" }] }), bad({ storylines: [{ id: "exterior", show: "bars" }] })];
+    const one = [bad({ storyline: "exterior" }), bad({ storyline: null }), bad({ storyline: "exterior", storylines: undefined })];
+    ok("`storyline` is refused, blank too, in words that name `storylines`", one.every((w) => w === '"storyline" is for a phone view or a tile: this card shows the first storyline, and others beside it with "storylines"') && bad({ storyline: undefined }) === "taken", one);
+    {   // a station-cadence-view from before 1.14.0, which draws the first storyline alone
+      const View = customElements.get("station-cadence-view"), warn = console.warn, said = [], mark = View.storylines, more = async (over) => { const c = document.createElement("station-cadence-tablet"); c.setConfig({ ...CONFIG, ...over }); await wait(150); return !!c._viewEl; };
+      console.warn = (...a) => { if (/station-cadence-tablet/.test(String(a[0]))) said.push(a.join(" ")); else warn.apply(console, a); };
+      await more({}); const now = said.length;
+      delete View.storylines;
+      await more({ storylines: undefined, name: undefined }); await more({ storylines: [] }); const none = said.length;
+      const drawn = [await more({}), await more({})]; View.storylines = mark; console.warn = warn;
+      card.setConfig(CONFIG);
+      ok("with an older station-cadence-view the card says once, on the console, that it cannot show the others; the panel is there all the same", mark === true && now === 0 && none === 0 && drawn.every(Boolean) && said.length === 1 && /station-cadence-view 1\.14\.0 or newer/.test(said[0]), [mark, now, none, drawn, said]);
+    }
     ok("a storyline that cannot be one is refused, in words, and the card keeps what it had", words.every((w) => w !== "taken" && w.length > 20) && card._config.storylines === CONFIG.storylines, words);
     await settle();
   }
