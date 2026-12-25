@@ -868,6 +868,10 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
     eq("a tile's `entity` holds for the page while the tile is there and says so; a pop-up that is open keeps it", got, { tile: RUNS, openStill: RUNS, stillLater: RUNS, left: GONE, back: RUNS, dropped: [RUNS, "Not running", GONE], other: RUNS, never: GONE });
     X.as = null; world.as = "sensor.renamed_first"; world.plain = true; await at("20:00");   // (no admin: that one would be shown the app's own word)
     const first = async () => { close(); await open({ tab: "now" }); return txt($(".ch-name")) || txt($(".es-t")); };
+    // one that Home Assistant makes and never puts on the page: hidden by its `visibility`, or by a conditional card
+    const none = await first(), hid = document.createElement("cadence-card"); hid.setConfig({ type: "custom:cadence-card", entity: world.as }); const told = await first();
+    at0.appendChild(hid); await settle(); const seen = await first(); hid.setConfig({ type: "custom:cadence-card" }); const dropped = await first(); hid.remove(); const NAME = card.hass.states[world.as].attributes.chapter.name;
+    eq("a tile of the first storyline that is never shown tells the page its entity all the same, as it always has; shown and then edited to drop it, it does not", [none, told, seen, dropped, await first()], ["Cadence status not found", NAME, NAME, "Cadence status not found", "Cadence status not found"]);
     const names = [await first()], f = mk({ entity: world.as }); names.push(await first()); f.remove(); names.push(await first()); at0.appendChild(f); f.setConfig({ type: "custom:cadence-card" }); names.push(await first());
     f.remove(); world.as = null; world.plain = false; close(); await upd();
     eq("the first storyline's stays when its tile leaves the page, as it always has (#cadence opens on every page), until the tile is edited to drop it", names, ["Cadence status not found", ha.hass.states[FIRST].attributes.chapter.name, ha.hass.states[FIRST].attributes.chapter.name, "Cadence status not found"]);

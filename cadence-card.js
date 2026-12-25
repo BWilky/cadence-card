@@ -109,7 +109,7 @@
      without saying it. It goes with its tile. The first storyline's stays when its tile leaves, as it always has: #cadence and the
      pop-ups by themselves are there on pages without a tile. */
   const renamed = new Map(); // tile -> {sid, entity}, the one that came last at the end
-  let firstLeft = null; // the first storyline's, from a tile that has left
+  let firstLeft = null; // the first storyline's, from a tile that has left, or that is not shown yet
   const renamedOf = (sid) => [...renamed.values()].reverse().find((x) => x.sid === sid)?.entity || (sid ? null : firstLeft);
   const eidOf = (sid) => renamedOf(sid) || (sid ? `sensor.cadence_${sid}_status` : DEF.entity);
   /* the storyline an entity is the status of, by its name: null for the first, undefined for any other name */
@@ -2114,6 +2114,7 @@
       this._config = { ...(config || {}) };
       this._story = story; // whose tile it is, and what its pop-up may do: {sid, name, controls, entity}
       if (this.isConnected) this._sayEntity(true);
+      else if (!story.sid && story.entity) firstLeft = story.entity; // it may never be shown (`visibility`, a conditional card): said all the same
       if (!story.sid && config?.popup && typeof config.popup === "object") cardPopup = { ...(cardPopup || {}), ...config.popup };
     }
     getCardSize() { return this._config?.ribbon ? 2 : 1; }
