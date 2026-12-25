@@ -90,6 +90,11 @@
            both-track-yesterday  12:20 AM, last evening's Late runs on until 1:00 AM
            both-track-small      2:00 AM, Small hours runs; tonight's ends after midnight, at sunrise
            both-track-missing    8:30 PM, Exterior's entity is not there
+         Exterior's chapters are called "Dusk, unoccupied" and so on, their look "Unoccupied", its template "Unoccupied night", and the card leaves
+         words out of names (`hide_text: [unoccupied, occupied]`; &words=0: it does not):
+           both-hide             8:30 PM, both on one card, Exterior with a track
+           both-hide-popup       ... and cadence-card's own pop-up, opened from it
+           ext-hide              8:00 PM, Exterior alone, on hold
   &auto=off     auto mode turned off for today (strip layout, or the tile row with &tiles)
   &tiles=3      the tile row (config `actions`) with that many action tiles, 1 to 3, instead of the strip / switch card.
   &dark         dark theme
@@ -237,7 +242,7 @@ const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active",
   "hold-reason", "hold-long", "hold-timed", "hold-none", "hold-pending", "hold-open", "hold-ends", "ends",
   "ext-day", "ext-dusk", "ext-late", "ext-small", "ext-hold", "ext-dry", "ext-missing",
   "both-lines", "both-lane", "both-switch", "both-off", "both-hold", "both-small", "both-long",
-  ...["", "-late", "-long", "-two", "-mixed", "-dry", "-hold", "-off", "-yesterday", "-small", "-missing"].map((k) => `both-track${k}`)];
+  ...["", "-late", "-long", "-two", "-mixed", "-dry", "-hold", "-off", "-yesterday", "-small", "-missing"].map((k) => `both-track${k}`), "both-hide", "both-hide-popup", "ext-hide"];
 /* the hold scenes: [the reason as Cadence sends it, when it ends ("HH:MM" or null), timed] */
 const HOLDS = {
   "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control: holding until 18:30", "18:30", false],
@@ -252,12 +257,12 @@ const HOLDS = {
 const PINNED = { ...Object.fromEntries(Object.keys(HOLDS).map((k) => [k, "17:58"])), activity: "17:00", broken: "17:00", fading: "18:38", quiet: "17:00", old: "17:00", swap: "17:00", midnight: Q.has("early") ? "23:59:40" : "00:20", odd: "17:00",
   change: Q.has("late") ? "18:30:40" : Q.has("missing") ? "18:35" : "18:29:30", ends: "08:00",
   "both-lines": "17:50", "both-lane": "17:50", "both-switch": "17:50", "both-off": "17:50", "both-hold": "20:00", "both-small": "02:00", "both-long": "17:50",
-  ...Object.fromEntries(SCENES.filter((k) => k.startsWith("both-track")).map((k) => [k, { late: "23:10", hold: "20:00", yesterday: "00:20", small: "02:00" }[k.slice(11)] || "20:30"])) };
+  ...Object.fromEntries(SCENES.filter((k) => k.startsWith("both-track")).map((k) => [k, { late: "23:10", hold: "20:00", yesterday: "00:20", small: "02:00" }[k.slice(11)] || "20:30"])), "both-hide": "20:30", "both-hide-popup": "20:30" };
 // and every scene whose clock is pinned (wait-tomorrow keeps the mock's own day)
 const CLOCK = { ...PINNED, "wait-tomorrow": "20:00",
-  "ext-day": "13:00", "ext-dusk": "17:50", "ext-late": "23:10", "ext-small": "02:00", "ext-hold": "20:00", "ext-dry": "17:50", "ext-missing": "13:00" };
+  "ext-day": "13:00", "ext-dusk": "17:50", "ext-late": "23:10", "ext-small": "02:00", "ext-hold": "20:00", "ext-dry": "17:50", "ext-missing": "13:00", "ext-hide": "20:00" };
 const scene = SCENES.includes(Q.get("scene")) ? Q.get("scene") : "away";
-const EXT = scene.startsWith("ext-"), BOTH = scene.startsWith("both-"), TRACK = scene.startsWith("both-track") ? scene.slice(11) || "evening" : "";
+const EXT = scene.startsWith("ext-"), BOTH = scene.startsWith("both-"), TRACK = scene.startsWith("both-track") ? scene.slice(11) || "evening" : "", HIDE = /-hide/.test(scene);
 const FIRST = "sensor.cadence_status", OTHER = "sensor.cadence_exterior_status", THIRD = "sensor.cadence_garden_status", FOURTH = "sensor.cadence_yard_status";
 const EID = EXT ? OTHER : FIRST;   // the status entity the card of this scene reads
 const TZ = Q.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -581,31 +586,31 @@ function endsDay(a, today, now) {
 }
 
 /* ---------- another storyline, Exterior: its own entity, its own day, its own answers ---------- */
-const X = { hold: scene === "ext-hold" || scene === "both-hold" || TRACK === "hold", auto_override: flags.auto || TRACK === "off" ? "off" : "none", template_id: "ext_evenings", last_command: null, mute: false };
-const EXT_TEMPLATES = [{ id: "ext_evenings", name: "Evenings", color: "#e06666", description: "On at dusk, down after 10:30 PM", default: true }, { id: "ext_dark", name: "Lights off tonight", color: "#7d8ea3", description: "", default: false }];
+const X = { hold: scene === "ext-hold" || scene === "both-hold" || TRACK === "hold" || scene === "ext-hide", auto_override: flags.auto || TRACK === "off" ? "off" : "none", template_id: "ext_evenings", last_command: null, mute: false };
+const EXT_TEMPLATES = [{ id: "ext_evenings", name: HIDE ? "Unoccupied night" : "Evenings", color: "#e06666", description: "On at dusk, down after 10:30 PM", default: true }, { id: "ext_dark", name: "Lights off tonight", color: "#7d8ea3", description: "", default: false }];
 const EXT_AWAY = { configured: false, active: false, state: null, periods: [], problem: "no Away template is chosen" };
 const LONG = { Dusk: "Dusk, unoccupied, with the front steps and the car park lit", Dark: "Dark, unoccupied, with the front steps and the car park lit", Late: "Late, unoccupied", "Small hours": "Small hours, unoccupied, only the lamps at the doors" };
 function exteriorDay() {
   const now = Date.now(), today = todayStr(), yday = addDays(today, -1), tmr = addDays(today, 1), at = (t, d = today) => wall(d, t), gone = (iso) => Date.parse(iso) <= now;
   const lit = gone(at("17:21"));   // Dusk started by light then, before its sun time
-  const ON = { variants: [{ key: "on", label: "On" }] }, name = (n) => (TRACK === "long" ? LONG[n] : n);
-  const dusk = row("dusk", name("Dusk"), "#f2b24a", "sun", lit ? at("17:21") : at("17:33"), { nominal: at("17:33"), light_from: at("14:33"), fade: 10 });
-  const dark = row("dark", name("Dark"), "#e06666", "sun", at("18:13"), { fade: 20 });
-  const late = row("late", name("Late"), "#8e7cc3", "clock", at("22:30"), { fade: 15 });
-  const small = row("small", name("Small hours"), "#6fa8dc", "clock", at("01:00", tmr), { fade: 10, end: at("07:42", tmr), end_pending: false, day: today });
+  const ON = { variants: [{ key: "on", label: "On" }] }, name = (n) => (TRACK === "long" ? LONG[n] : HIDE ? `${n}, unoccupied` : n), looks = !HIDE ? {} : { variants: [{ key: "night", label: "Unoccupied" }] };
+  const dusk = row("dusk", name("Dusk"), "#f2b24a", "sun", lit ? at("17:21") : at("17:33"), { nominal: at("17:33"), light_from: at("14:33"), fade: 10, ...looks });
+  const dark = row("dark", name("Dark"), "#e06666", "sun", at("18:13"), { fade: 20, ...(HIDE ? { variants: [...looks.variants, { key: "bright", label: "Bright" }] } : {}) });
+  const late = row("late", name("Late"), "#8e7cc3", "clock", at("22:30"), { fade: 15, ...looks });
+  const small = row("small", name("Small hours"), "#6fa8dc", "clock", at("01:00", tmr), { fade: 10, end: at("07:42", tmr), end_pending: false, day: today, ...looks });
   const is = (r, t, d) => ({ id: r.id, name: r.name, at: at(t, d), pending: false });
   // what has run since last evening, newest last: [from, what, next, how]
   const ran = [[wall(yday, "22:30"), late, is(small, "01:00")], [at("01:00"), small, is(DEFAULT, "07:42")], [at("07:42"), DEFAULT, is(dusk, "17:33")],
     [at("17:21"), dusk, is(dark, "18:13"), "light"], [at("18:13"), dark, is(late, "22:30")], [at("22:30"), late, is(small, "01:00", tmr)]].filter(([t]) => gone(t));
   const [start, cur, next] = lastOf(ran), night = ran.length < 2;
   const autoOn = X.auto_override !== "off", tpl = EXT_TEMPLATES.find((t) => t.id === X.template_id);
-  const hold = X.hold ? { active: true, since: at("19:40"), until: at("22:30"), reason: "Lamp A changed at a wall control: holding until 22:30", timed: false } : { active: false, since: null, until: null, reason: null, timed: false };
+  const hold = X.hold ? { active: true, since: at("19:40"), until: at("22:30"), reason: HIDE ? `The lights of ${cur.name} were changed by hand: holding until 22:30` : "Lamp A changed at a wall control: holding until 22:30", timed: false } : { active: false, since: null, until: null, reason: null, timed: false };
   return [!autoOn ? "off" : X.hold ? "hold" : "auto", {
     friendly_name: "Cadence (Exterior)", icon: "mdi:robot-outline", version: "0.27.0", date: today, timezone: TZ, dry_run: scene === "ext-dry" || TRACK === "dry" || Q.has("dry"), ha_connected: true,
     auto_active: autoOn, auto_reason: autoOn ? "always on" : "manual override: off", auto_override: X.auto_override, auto_mode: "windows", auto_source: "always", auto_entity: null, auto_windows: [],
     template: tpl.name, template_kind: tpl.default ? "default" : "custom", template_reason: null,
-    chapter: chapterOf(cur, start), variant: { key: "on", label: "On" }, scenes: [], next, hold, chapter_hold: null,
-    carry_over: night ? { chapter_id: "late", name: "Late", color: late.color, until: at("01:00") } : { chapter_id: "small", name: "Small hours", color: small.color, until: at("07:42"), since: at("01:00") },
+    chapter: chapterOf(cur, start), variant: HIDE && cur !== DEFAULT ? looks.variants[0] : { key: "on", label: "On" }, scenes: HIDE ? [cur.name] : [], next, hold, chapter_hold: null,
+    carry_over: night ? { chapter_id: "late", name: name("Late"), color: late.color, until: at("01:00") } : { chapter_id: "small", name: name("Small hours"), color: small.color, until: at("07:42"), since: at("01:00") },
     beneath: BENEATH, sky: "clear", sky_mode: "sun", sky_sensor: null, weather: "sunny", motion: null, presence: null, away: EXT_AWAY, occupied: null, occupied_reason: "none", asleep: false,
     sunrise: at("07:42"), sunset: at("17:13"), timeline: [dusk, dark, late], after_midnight: [small], show: null,
     template_id: tpl.id, templates: EXT_TEMPLATES, day_detached: false, last_command: X.last_command,
@@ -757,9 +762,9 @@ card = document.createElement("station-cadence-view");
 const CONFIG = {
   type: "custom:station-cadence-view",
   ...(!EXT ? {} : Q.get("by") === "entity" ? { entity: OTHER } : { storyline: "exterior" }),
-  ...(EXT && Q.has("controls") ? { controls: Q.get("controls") } : {}),
+  ...(EXT && Q.has("controls") ? { controls: Q.get("controls") } : {}), ...(EXT && HIDE && Q.get("words") !== "0" ? { hide_text: ["unoccupied", "occupied"] } : {}),
   ...(BOTH ? { name: scene === "both-long" ? "The station and its workshops" : "Station", storylines: [
-    { id: "exterior", ...(scene === "both-long" || TRACK === "long" ? { name: "Exterior, car park and paths" } : {}), show: Q.get("show") || (scene === "both-lane" ? "lane" : TRACK && TRACK !== "mixed" ? "track" : "lines"), ...(Q.has("controls") ? { controls: Q.get("controls") } : {}) },
+    { id: "exterior", ...(scene === "both-long" || TRACK === "long" ? { name: "Exterior, car park and paths" } : HIDE ? { name: "Exterior" } : {}), show: Q.get("show") || (scene === "both-lane" ? "lane" : HIDE || TRACK && TRACK !== "mixed" ? "track" : "lines"), ...(Q.has("controls") ? { controls: Q.get("controls") } : {}), ...(HIDE && Q.get("words") !== "0" ? { hide_text: ["unoccupied", "occupied"] } : {}) },
     ...(scene === "both-long" ? [{ id: "garden", show: Q.get("show") || "lines" }] : []),
     ...(["two", "mixed"].includes(TRACK) ? [{ id: "garden", show: Q.get("show") || "track" }] : []), ...(TRACK === "mixed" ? [{ id: "yard", show: Q.get("show") || "lane" }] : [])] } : {}),
   ...(Q.has("tablet") ? { panel_only: true, readonly: true } : {}),
@@ -1386,17 +1391,19 @@ const BY_SCENE = {
       t.S.auto_override = "none";
       await t.push();
     },
-    async (t) => {   // the audio zones' names: as they are, or without the words of `zone_prefix`
+    async (t) => {   // the audio zones' names: as they are, or without the words of `hide_text`
       const a = t.attrs, h = t.card.hass, zones = { porch: "Living Audio Porch", hall: "LIVING AUDIO MainHall", all: "Living Audio", den: "Den Living Audio", phile: "Living Audiophile", under: "Living Audio_Foyer" };
       const players = Object.fromEntries(Object.entries(zones).map(([k, n]) => [`media_player.${k}`, { state: "on", attributes: { friendly_name: n } }]));
       const music = Object.keys(zones).map((k) => ({ kind: "volume_fade", entity_id: `media_player.${k}`, volume: 0.3, minutes: 5 }));
-      const states = { ...h.states, ...players, [EID]: { ...h.states[EID], attributes: { ...a, timeline: a.timeline.map((r, i) => (i ? r : { ...r, music })) } } };
-      const read = async (zone_prefix) => { await t.withConfig({ zone_prefix }); await t.withHass({ states }); return txt(t.$$(".tl .m-on").find((e) => /%/.test(txt(e)))); };
-      const got = [await read(undefined), await read(""), await read("living audio "), await read("Audio"), await read(["Living Audio"]), await read(true)];
+      const events = [...a.events, { t: wall(a.date, "16:58"), type: "music_failed", band: "hold", entity_id: "media_player.hall", error: "no answer" }, { t: wall(a.date, "16:59"), type: "music_failed", band: "hold", entity_id: "media_player.hall", label: "Living Audio Mix" }];
+      const states = { ...h.states, ...players, [EID]: { ...h.states[EID], attributes: { ...a, events, timeline: a.timeline.map((r, i) => (i ? r : { ...r, music })) } } };
+      const read = async (hide_text) => { await t.withConfig({ hide_text }); await t.withHass({ states }); return [txt(t.$$(".tl .m-on").find((e) => /%/.test(txt(e)))), ...evText(t).filter((e) => /^Music/.test(e))]; };
+      const got = [await read(undefined), await read(""), await read("living audio "), await read(["Audio", "Den"])];
       await t.withConfig({}); await t.push();
-      const plain = "Living Audio Porch 30% · LIVING AUDIO Main Hall 30% · Living Audio 30% · Den Living Audio 30% · Living Audiophile 30% · Living Audio_Foyer 30%";
-      eq(t, "`zone_prefix` is left off the front of the audio zones' names, and only there; no name is emptied or cut in a word, and without it, or with no text in it, they are shown in full", got,
-        [plain, plain, "Porch 30% · Main Hall 30% · Living Audio 30% · Den Living Audio 30% · Living Audiophile 30% · Foyer 30%", plain, plain, plain]);
+      const plain = ["Living Audio Porch 30% \u00b7 LIVING AUDIO Main Hall 30% \u00b7 Living Audio 30% \u00b7 Den Living Audio 30% \u00b7 Living Audiophile 30% \u00b7 Living Audio_Foyer 30%", "Music did not start \u00b7 LIVING AUDIO MainHall: no answer", "Music did not start \u00b7 Living Audio Mix"];
+      eq(t, "`hide_text` is left out of the audio zones' names, in the timeline and where Activity names one, not of a playlist's; no name is emptied or cut in a word, and without it they are shown in full", got,
+        [plain, plain, ["Porch 30% \u00b7 Main Hall 30% \u00b7 Living Audio 30% \u00b7 Den 30% \u00b7 Living Audiophile 30% \u00b7 Foyer 30%", "Music did not start \u00b7 MainHall: no answer", plain[2]],
+          ["Living Porch 30% \u00b7 LIVING Main Hall 30% \u00b7 Living 30% \u00b7 Living 30% \u00b7 Living Audiophile 30% \u00b7 Living_Foyer 30%", "Music did not start \u00b7 LIVING MainHall: no answer", plain[2]]]);
     },
   ],
   fading: [
@@ -1602,6 +1609,10 @@ const BY_SCENE = {
       const bad = t.attrs.events.filter((e) => e.t > wall(t.attrs.date, "16:00")).map((e) => rowAt(t, e.t));
       t.ok("wrong-typed fields: the timeline keeps its headings, and each odd event has its row", h.slice(0, 3).join("|") === "Nightlight|Morning|Daytime" && bad.length === 4 && bad.every(Boolean),
         [h, bad.map((r) => txt(r))]);
+    },
+    async (t) => {   // with words to leave out as well
+      const rows0 = () => [txt(t.$(".hero .h-name")), rows(t).map(txt)], was = rows0(); await t.withConfig({ hide_text: "nothing here" }); const got = rows0(); await t.withConfig({});
+      eq(t, "a card with `hide_text` draws the same of it", got, was);
     },
     async (t) => {
       for (let i = 0; i < 3; i++) await t.push();
@@ -3199,6 +3210,169 @@ BY_SCENE["both-track-missing"] = [
     await t.push();
     eq(t, "Exterior not there, unavailable, on another day, with a day that cannot be read, or with nothing on it: no track, no heading, the brace and its room as ever", got, Array(5).fill([null, 0, 1, 26, true]));
     eq(t, "... one error on the console for the day that cannot be read; and it comes with its track", [errs, there], [1, ["Exterior", 0, []]]);
+  },
+];
+/* ---------- hide_text: words left out of names ---------- */
+// everything the card says: its words, and what it tells a screen reader or a pointer
+const allSaid = (root) => [txt(root), ...[...root.querySelectorAll("[aria-label], [title], [alt]")].flatMap((e) => ["aria-label", "title", "alt"].map((k) => e.getAttribute(k) || ""))].filter(Boolean);
+const saying = (root, re) => allSaid(root).filter((s) => re.test(s)).map((s) => s.match(new RegExp(`.{0,40}${re.source}.{0,20}`, re.flags))[0]);
+const chips = (r) => [...r.querySelectorAll(".var")].map((v) => `${txt(v)}${v.classList.contains("on") ? "*" : ""}`);
+// Exterior's chapters by these names, an hour apart from 1:00 PM on, as the card shows them on its track
+const shownAs = async (t, hide_text, names) => {
+  const a = hass.states[OTHER].attributes, at = (i) => wall(a.date, `${pad(13 + Math.floor(i / 2))}:${i % 2 ? "30" : "00"}`);
+  await t.withConfig({ storylines: [{ ...CONFIG.storylines[0], hide_text }] });
+  await t.withOther({ timeline: names.map((n, i) => ({ ...a.timeline[0], id: `n${i}`, name: n, start: at(i), nominal: at(i), light_from: undefined, variants: [] })), events: [], beneath: undefined, after_midnight: undefined, chapter: null, next: null, carry_over: null, tomorrow: null });
+  return trackRows(t).map((r) => txt(r.querySelector(".tk-n")));
+};
+const WORDS = [   // [hide_text, [a name, as it is shown]...]
+  [["unoccupied", "occupied"], ["Dusk, unoccupied", "Dusk"], ["Late (Unoccupied)", "Late"], ["Porch - OCCUPIED", "Porch"], ["Dusk, unoccupied, late", "Dusk, late"], ["Front unoccupied porch", "Front porch"], ["Occupied evening", "evening"],
+    ["Late [unoccupied, wet]", "Late [wet]"], ["Dusk · unoccupied · dim", "Dusk · dim"], ["Reoccupied", "Reoccupied"], ["Unoccupied", "Unoccupied"], ["Evening.", "Evening."]],
+  ["occupied", ["Dusk, unoccupied", "Dusk, unoccupied"], ["Dusk, occupied", "Dusk"]],
+  [["été", "вечер", "夜"], ["Salon, ÉTÉ", "Salon"], ["Étéé bleu", "Étéé bleu"], ["Été salon", "salon"], ["Зал, ВЕЧЕР", "Зал"], ["Вечерний зал", "Вечерний зал"], ["ドア、夜", "ドア"], ["夜間", "夜間"]],
+  ["/, (un)?occupied$/", ["Dusk, unoccupied", "Dusk"], ["Dusk, occupied", "Dusk"], ["Occupied, dusk", "Occupied, dusk"], ["Dusk, unoccupied late", "Dusk, unoccupied late"]],
+  ["/ (un)?OCCUPIED/i", ["Dusk unoccupied, late", "Dusk, late"]],
+  [["/x*/", "/$/", "/(?:)/"], ["Dusk, late.", "Dusk, late."]], ["/.*/", ["Dusk, late", "Dusk, late"]], [["a.b", "(c)"], ["a.b one", "one"], ["axb one", "axb one"], ["Porch (c)", "Porch"]],
+  ["night", ["Night's end", "Night's end"], ["Late night", "Late"], ["Tonight", "Tonight"]], [["", " "], ["Dusk , ", "Dusk ,"]], [null, ["Dusk, unoccupied", "Dusk, unoccupied"]],
+];
+const BAD_WORDS = [["/(un/", '"hide_text" has a pattern that cannot be read: /(un/'], [["fine", "/[/i"], '"hide_text" has a pattern that cannot be read: /[/i'], [5, '"hide_text" is text, or a list of texts, not 5: put it in quotes'],
+  [["x", true], '"hide_text" is text, or a list of texts, not true: put it in quotes'], [{ words: "x" }, '"hide_text" is text, or a list of texts, not {"words":"x"}'], [["x", null], '"hide_text" is text, or a list of texts, not null']];
+const HIDE_ALL = ["unoccupied", "occupied"];
+BY_SCENE["both-hide"] = [...trackChecks,
+  (t) => eq(t, "Exterior's names without the words, on its track and to a screen reader", [entries(t), trackRows(t)[3].querySelector(".mk").getAttribute("aria-label")],
+    [["Small hours | 1:00 AM", "Daytime: all off | 7:42 AM", "Dusk | 5:21 PM", "Dark | 6:13 PM *", "Late | 10:30 PM", "Small hours | 1:00 AM"], "Exterior: Dark, 6:13 PM. Open Exterior"]),
+  async (t) => {
+    const got = {}, re = /occupied/i;
+    for (const show of ["track", "lines", "lane"]) { await t.withConfig({ storylines: [{ ...CONFIG.storylines[0], show }] }); got[show] = [saying(t.$(".panel"), re), marks(t).length]; }
+    await t.withConfig({}); await press(t, "Exterior");
+    got.own = [saying(t.$(".hero"), re), saying(t.$(".tl"), re), hero(t).name, t.$$(".h-var, .tl .var").length, txt(t.$(".tpl-name")), txt(t.$(".h-text"))];
+    got.next = [holdThenOf(t), curRow(t)];
+    await press(t, "Station");
+    eq(t, "the words stand nowhere: not in lines or a lane, not in Exterior's own panel, its hero, chips or timeline; its template keeps its name", got,
+      { track: [[], 6], lines: [[], 6], lane: [[], 6], own: [[], [], "Dark", 0, "Unoccupied night", "Auto mode Dark"], next: ["", "6:13 PM Dark"] });
+  },
+  async (t) => {   // without the setting
+    const all = CONFIG.storylines.map(({ hide_text, ...s }) => s), names = () => trackRows(t).map((r) => txt(r.querySelector(".tk-n")));
+    await t.withConfig({ hide_text: undefined, storylines: all }); const plain = names();
+    await press(t, "Exterior"); const looks = [t.$$(".h-var").map(txt), t.$$(".tl .chap.cur .var").map(txt)]; await press(t, "Station");
+    await t.withConfig({ hide_text: HIDE_ALL, storylines: all }); const own = names();
+    await t.withConfig({ hide_text: undefined }); const theirs = [names()[2], await station(t, "Evening, unoccupied")];
+    await t.withConfig({ hide_text: HIDE_ALL, storylines: all }); const first = [names()[2], await station(t, "Evening, unoccupied")];
+    await t.withConfig({ hide_text: "evening" }); const each = [names()[2], await station(t, "Evening, unoccupied")];
+    await t.withConfig({}); await t.push();
+    eq(t, "without it the names and looks are whole", [plain.slice(1, 4), looks], [["Daytime: all off", "Dusk, unoccupied", "Dark, unoccupied"], [["Unoccupied"], ["Unoccupied", "Bright"]]]);
+    eq(t, "Station's words are for Station, Exterior's for Exterior, and neither for the other", [own.slice(1, 4), theirs, first, each], [["Daytime: all off", "Dusk, unoccupied", "Dark, unoccupied"], ["Dusk", "Evening, unoccupied"], ["Dusk, unoccupied", "Evening"], ["Dusk", "unoccupied"]]);
+  },
+  async (t) => {   // what is taken out, and how what is left is tidied
+    const bad = [];
+    for (const [hide, ...names] of WORDS) { const got = await shownAs(t, hide, names.map(([n]) => n)); names.forEach(([n, want], i) => { if (got[i] !== want.replace(/\s+/g, " ").trim()) bad.push([hide, n, got[i], want]); }); }
+    await t.withConfig({}); await t.push();
+    t.ok("words are found whole, in large or small letters, in any script, at the front, in the middle and at the end, never in a longer word; patterns too, and one that matches nothing takes nothing; what is left is tidy, and never nothing", !bad.length, bad);
+  },
+  async (t) => {
+    const before = t.card._config, refuse = (c) => { try { t.card.setConfig({ ...CONFIG, ...c }); return "taken"; } catch (e) { return e.message; } };
+    const got = BAD_WORDS.map(([hide]) => refuse({ hide_text: hide })), entry = refuse({ storylines: [{ id: "exterior", hide_text: "/(un/" }] }), kept = t.card._config === before;
+    eq(t, "a pattern that cannot be read, and what is not text, are refused in words that name them, also in an entry; the card keeps what it had", [got, entry, kept], [BAD_WORDS.map(([, m]) => m), '"hide_text" of "exterior" has a pattern that cannot be read: /(un/', true]);
+    t.card.setConfig(CONFIG); await t.push();
+  },
+  async (t) => {   // handed on to the pop-up
+    window.openCadenceSheet.storylines = true;
+    const last = () => { const { from, ...o } = lastOf(t.sheets); return o; }, got = [];
+    trackRows(t)[2].querySelector("button.mk").click(); got.push(last()); t.$(".skip").click(); got.push(last());
+    await t.withConfig({ hide_text: "/x/" }); t.$(".h-icon").click(); got.push(last());
+    await t.withConfig({ storylines: [{ id: "exterior", name: "Exterior", show: "track" }] }); trackRows(t)[2].querySelector("button.mk").click(); got.push(last());
+    await t.withConfig({}); delete window.openCadenceSheet.storylines;
+    const ext = { tab: "today", storyline: "exterior", name: "Exterior", controls: "full" };
+    eq(t, "the pop-up is told the same words, of the storyline it is opened on; nothing when there are none", got, [{ ...ext, hide_text: HIDE_ALL }, { tab: "today" }, { tab: "now", hide_text: "/x/" }, ext]);
+  },
+  async (t) => {   // a config changed under a drawn card; a status that changes its names
+    const names = () => trackRows(t).map((r) => txt(r.querySelector(".tk-n"))).slice(2, 4), got = [names()], h = t.card.hass, a = h.states[OTHER].attributes;
+    await t.withConfig({ storylines: [{ ...CONFIG.storylines[0], hide_text: "dusk" }] }); got.push(names());
+    await t.withConfig({}); const other = (over) => ({ ...h, states: { ...h.states, [OTHER]: { ...h.states[OTHER], attributes: { ...a, ...over } } } });
+    const seen = t.card._relevant(h, other({ timeline: a.timeline.map((r) => ({ ...r, name: r.name.replace("Dusk", "Glow") })) }));
+    await t.withOther({ events: a.events.map((e) => (e.id === "dusk" ? { ...e, name: "Glow, unoccupied" } : e)) }); got.push(names()); await t.push();
+    eq(t, "other words in the config are other names at once, and a name that Cadence changes is seen", [got, seen], [[["Dusk", "Dark"], [", unoccupied", "Dark, unoccupied"].map((x) => x.replace(/^, /, "")), ["Glow", "Dark"]], true]);
+  },
+  async (t) => {   // Home Assistant's own objects are not touched
+    const raw = JSON.stringify(hass.states); await t.withConfig({ hide_text: HIDE_ALL }); await press(t, "Exterior"); await press(t, "Station"); const now = JSON.stringify(hass.states); await t.withConfig({});
+    t.ok("the statuses themselves are not changed", raw === now && raw.includes("Dark, unoccupied"));
+  },
+  async (t) => {   // the part that is written in three files is one text
+    const part = async (f) => { const s = await (await fetch(`../${f}.js?t=${Math.random()}`)).text(), i = s.indexOf("/* ---------- hide_text:"), j = s.indexOf("/* ---------- end of hide_text"); return i < 0 || j < 0 ? "" : s.slice(i, j); };
+    const [v, b, c] = [await part("station-cadence-view"), await part("station-cadence-tablet"), await part("cadence-card")];
+    t.ok("the reading of hide_text is the same in the three files", v.length > 2000 && v === b && v === c, [v.length, b.length, c.length]);
+  },
+];
+// Station with its evening by another name: how the card shows it
+const station = async (t, name) => {
+  const st = hass.states[FIRST], a = st.attributes; await t.withHass({ states: { ...hass.states, [FIRST]: { ...st, attributes: { ...a, events: a.events.map((e) => (e.id === "evening" ? { ...e, name } : e)), chapter: { ...a.chapter, name } } } } });
+  const got = [txt(t.$(".hero .h-name")), txt(t.$(".tl .chap.cur .b-name"))]; return got[0] === got[1] ? got[0] : got;
+};
+const holdThenOf = (t) => txt(t.$(".hb-then"));
+BY_SCENE["ext-hide"] = [...extChecks.slice(1),
+  (t) => eq(t, "on hold: the chapter, the reason that names its look's scene, what comes next; no look, and no separator without a word", [hero(t), holdBox(t), t.$$(".h-var").length, txt(t.$(".face.cad .s-name, .face.cad .t-name"))],
+    [{ kick: "Auto mode · paused", name: "Dark", bar: "6:13 PM to 10:30 PM" }, { kick: "Auto mode · paused", what: "The lights of Dark were changed by hand", line: "Paused since 7:40 PM · carries on in 2 h 30 min", then: "Then Late starts at 10:30 PM" }, 0, "Dark"]),
+  (t) => eq(t, "every row of the day, tonight and tomorrow", lines(t).map((l) => l.split(" | ")[1] || l).filter((l) => !/^(Now|Tomorrow|Sun)/.test(l)), ["Small hours", "Daytime: all off", "Dusk", "Dark", "Changed by hand · paused until 10:30 PM", "Late", "Small hours", "Daytime: all off", "Dusk", "Dark", "Late"]),
+  (t) => { const got = saying(t.$(".panel"), /occupied/i); eq(t, "the words stand in the template's name alone, which is what one picks by", [...new Set(got.map((s) => s.match(/unoccupied night/i)?.[0]))], ["Unoccupied night"]); },
+  async (t) => {   // Activity
+    const a = t.attrs, d = a.date, e = (hhmm, type, more) => ({ t: wall(d, hhmm), type, band: "lit", ...more });
+    await t.withAttrs({ hold: { active: false }, events: [...a.events.filter((x) => x.type !== "hold"), e("18:20", "variant", { from: "Occupied", to: "Unoccupied" }), e("18:21", "variant", { to: "Unoccupied" }), e("18:22", "variant", { from: "Unoccupied", to: "Bright" }), e("18:23", "variant", { from: "Dim, occupied", to: "Dim, unoccupied" }),
+      e("18:24", "variant", { from: "Bright", to: "Unoccupied" }), e("18:25", "applied", { name: "Dusk, unoccupied", variant: "Unoccupied" }), e("18:26", "chapter_hold_released", { name: "Dusk, unoccupied", why: "sensor_cleared" }), e("18:27", "template", { name: "Occupied night" }),
+      e("18:28", "variant", { from: "Occupied", to: "Unoccupied", band: "empty" }), e("18:29", "lights_on", { cause: "Unoccupied Room Sensor" })] });
+    const got = evText(t), band = stateOf(rows(t, ".k-ev").find((r) => /released/.test(txt(r)))), next = rows(t, ".k-ev").find((r) => /Template/.test(txt(r)));
+    await t.push();
+    eq(t, "Activity: a look by what is left of its name, no row for a change that would name none; chapters shortened; a template's name and a sensor's whole", got,
+      ["Bright", "Variant changed", "Applied · Dusk", "Dusk released · sensor cleared", "Template changed · Occupied night", "Motion · Unoccupied Room Sensor, lights on"]);
+    t.ok("... and the band beside them is what it is", band === "lit" && !!next, band);
+  },
+  async (t) => {   // looks
+    const a = t.attrs, looks = async (variants, forced, variant) => { await t.withAttrs({ hold: { active: false }, variant, timeline: a.timeline.map((r) => (r.id === "dark" || r.id === "late" ? { ...r, variants, forced: r.id === "late" ? forced : null } : r)) }); return [t.$$(".h-var").map(txt), ...["Dark", "Late"].map((n) => chips(headNamed(t, n)))]; };
+    const V = (...l) => l.map((label, i) => ({ key: `k${i}`, label })), got = {};
+    got.none = await looks(V("Occupied", "Unoccupied"), "k1", { key: "k1", label: "Unoccupied" });
+    got.some = await looks(V("Occupied", "Bright", "Low"), "k0", { key: "k0", label: "Occupied" });
+    got.alike = await looks(V("Dim, occupied", "Dim, unoccupied"), "k1", { key: "k0", label: "Dim, occupied" });
+    got.fade = await (async () => { await t.withAttrs({ hold: { active: false }, transition: { since: wall(a.date, "19:55"), until: wall(a.date, "20:10"), what: "variant", label: "Unoccupied" } }); return t.$(".h-icon").getAttribute("aria-label"); })();
+    await t.push();
+    eq(t, "a look with nothing left is not shown, running, forced or fading in; two that read alike are told apart by their key", got, { none: [[], [], []], some: [[], ["Bright", "Low"], ["Bright", "Low"]], alike: [["Dim"], ["Dim*", "Dim"], ["Dim", "Dim*"]], fade: "Transitioning to Dark, 10 min left. Open Cadence" });
+  },
+  async (t) => {   // from yesterday, and what waits; the sheet of templates
+    await goTo(t, "00:20"); X.hold = false; await t.push();
+    const got = [txt(t.$(".tl > .carry")), hero(t).name, nextTag(t)];
+    X.hold = true; await goTo(t, "20:00");
+    const a = t.attrs; await t.withAttrs({ hold: { active: false }, timeline: a.timeline.map((r) => (r.id === "late" ? { ...r, kind: "asleep", pending: true, start: null, latest: null } : r)), next: { ...a.next, pending: true } });
+    got.push(cut(t, "6:13 PM", 1)); await t.push();
+    t.$(".tpl").click(); await t.settle(); const el = sheetEl("templates"), items = [...el.shadowRoot.querySelectorAll(".it-name")].map(txt); el.shadowRoot.querySelectorAll(".item")[1].click(); await el.updateComplete;
+    got.push(items.slice(0, 2), saying(el.shadowRoot, /Late.{0,14}/)[0]?.match(/Late.*/)[0]); el.remove(); await t.push();
+    eq(t, "last evening's chapter, the next one, one that waits, and the sheet of templates: chapters shortened, templates whole", got, ["← Late from yesterday runs until 1:00 AM", "Late", ["1:00 AM Small hours"], ["6:13 PM | Dark | since 6:13 PM · until Late starts"], ["Unoccupied night", "Lights off tonight"], got[5]]);
+    t.ok("... in the sheet too: From the next chapter, Late", /^Late · 10:30/.test(got[5] || ""), got[5]);
+  },
+];
+BY_SCENE["both-hide-popup"] = [   // the real pop-up, cadence-card's own, opened from this card
+  async (t) => {
+    delete window.openCadenceSheet; await import(`../cadence-card.js?t=${Math.random()}`); await t.until(() => window.openCadenceSheet, 4000);
+    const S = () => document.querySelector("cadence-sheet"), R = () => S().shadowRoot, give = async () => { await t.settle(); if (S()) { S().hass = hass; await S().updateComplete; } await t.settle(); }, re = /occupied/i, got = {};
+    const names = () => [...new Set([...R().querySelectorAll(".r-name, .ch-name, .nx-n")].map(txt))], close = () => S()?.remove();
+    trackRows(t)[3].querySelector("button.mk").click(); await give();
+    got.today = [names(), saying(R(), re).filter((s) => !/occupied night/i.test(s))];
+    R().querySelectorAll(".tabs button, .nav-item")[0].click(); await give(); got.now = [names().slice(0, 2), txt(R().querySelector(".ch-scenes")), R().querySelectorAll(".vchip").length, saying(R(), re).filter((s) => !/occupied night/i.test(s))];
+    // the status goes on; the card's config changes under the open pop-up; then it has no such words
+    await goTo(t, "22:40"); await give(); got.later = names()[0]; await goTo(t, "20:30"); await give();
+    await t.withConfig({ storylines: [{ ...CONFIG.storylines[0], hide_text: "dark" }] }); await give(); got.changed = names()[0];
+    await t.withConfig({ storylines: CONFIG.storylines.map(({ hide_text, ...s }) => s) }); await give(); got.whole = names()[0];
+    await t.withConfig({}); await give(); got.back = names()[0];
+    // over to Station's: Exterior's words are not for it, its own are
+    t.card._openSheet("now", null, null); await give(); got.station = [names()[0], S()._story.sid];
+    await station(t, "Evening, unoccupied"); S().hass = t.card.hass; await S().updateComplete; got.stationWhole = names()[0];
+    await t.withConfig({ hide_text: "unoccupied" }); S().hass = t.card.hass; await S().updateComplete; got.stationOwn = names()[0]; await t.withConfig({}); await t.push(); close();
+    // by itself, on either: what the card here says
+    window.openCadenceSheet({ storyline: "exterior" }); await give(); got.alone = names()[0]; close();
+    window.location.hash = "#cadence"; await t.until(() => S(), 1500); await give(); got.hash = [S()._story.sid, names()[0]]; close();
+    window.openCadenceSheet({ storyline: "exterior", hide_text: "dark" }); await give(); got.given = names()[0]; close();
+    // the card leaves the page while its pop-up is open, and one opens after it has gone
+    trackRows(t)[3].querySelector("button.mk").click(); await give(); const home = t.card.parentElement; t.card.remove(); await give(); got.gone = names(); close();
+    window.openCadenceSheet({ storyline: "exterior" }); await give(); got.after = names()[0]; close(); home.appendChild(t.card); await t.settle();
+    eq(t, "the pop-up from this card: Exterior's names without the words on every page, as the status goes on, as the card's words change, and Station's by its own; by itself it says what the card here does, also when that has just gone", got, {
+      today: [["Small hours", "Daytime: all off", "Dusk", "Dark", "Late"], []], now: [["Dark", "Late"], "Dark", 0, []], later: "Late", changed: "unoccupied", whole: "Dark, unoccupied", back: "Dark",
+      station: ["Evening", null], stationWhole: "Evening, unoccupied", stationOwn: "Evening", alone: "Dark", hash: [null, "Evening"], given: "unoccupied", gone: ["Small hours", "Daytime: all off", "Dusk", "Dark", "Late"], after: "Dark" });
   },
 ];
 if (CHECK) {

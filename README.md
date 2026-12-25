@@ -16,7 +16,7 @@ first: see [More than one storyline](#more-than-one-storyline).
 
 ### Versions
 
-These are `cadence-card` 1.4.0, `station-cadence-view` 1.16.0 and `station-cadence-tablet` 1.3.1. They need
+These are `cadence-card` 1.5.0, `station-cadence-view` 1.16.0 and `station-cadence-tablet` 1.3.1. They need
 Cadence **0.5.0** or later (`sensor.cadence_status`). Newer features appear when the app has them, and are
 simply left out before:
 
@@ -35,7 +35,7 @@ simply left out before:
    `station-cadence-view.js` if you want the phone view, or that one and `station-cadence-tablet.js` for wall
    tablets.
 2. **Settings → Dashboards → ⋮ → Resources → Add resource**, once per file: URL
-   `/local/cadence-card.js?v=1.4.0`, type *JavaScript module*. Bump the `?v=` after every update,
+   `/local/cadence-card.js?v=1.5.0`, type *JavaScript module*. Bump the `?v=` after every update,
    because `/local/` is cached for 31 days.
 3. Create the [command script](#command-script) so that non-admin screens can control Cadence.
 
@@ -44,16 +44,16 @@ With HACS: add this repository as a custom repository of type *Dashboard*. HACS 
 
 Coming from an older version? Your dashboards need no change, but for one thing: since 1.15.0 `station-cadence-view`
 shows the audio zones' names in full, where older versions left one speaker brand's name off the front by themselves. If
-your zones' names all start with the same words, add `zone_prefix` with those words to the phone view and the wall
-tablet card. You can do so before you update: older files ignore it.
+your zones' names all start with the same words, name them in [`hide_text`](#words-left-out-of-names) on the phone view and
+the wall tablet card. You can do so before you update: older files ignore it.
 
 To show a second storyline, go in this order:
 
 1. Put the [command script](#command-script) in again: the one from before does not pass `storyline` on.
 2. Update the card files, with their `?v=`. Then reload every screen that shows one of these cards, the wall
    tablets and the phone apps too: a page that is already open goes on with the file it has. A screen is done when
-   *This screen* in the pop-up says `Cadence card 1.4.0` (the gear on phones; `#cadence-screen` at the end of the
-   address opens it as well). A browser's console names all three: `CADENCE-CARD 1.4.0`,
+   *This screen* in the pop-up says `Cadence card 1.5.0` (the gear on phones; `#cadence-screen` at the end of the
+   address opens it as well). A browser's console names all three: `CADENCE-CARD 1.5.0`,
    `STATION-CADENCE-VIEW 1.16.0` and `station-cadence-tablet 1.3.1`.
 3. Only when every screen shows the new version, name the storyline on a dashboard. An older card file ignores
    `storyline: exterior`: it shows the first storyline there, and its buttons command the first storyline.
@@ -153,6 +153,7 @@ What each entry of `storylines` takes:
 | `name` | as Cadence calls it | What it is called on this card |
 | `show` | `lines` | In the first one's timeline: `lines`, its chapters' starts as thin rows; `lane`, the same rows and its day as a column; `track`, a thin line of its own on the right, each start in a row to itself (needs `station-cadence-view.js` 1.16.0); `none`, nothing |
 | `controls` | `full` | What the card may do to it (below). A wall tablet offers Resume and nothing else, whatever this says |
+| `hide_text` | none | [Words to leave out](#words-left-out-of-names) of this storyline's names |
 
 And what `controls` allows:
 
@@ -185,6 +186,44 @@ And what `controls` allows:
   `cadence-card.js`, and this screen has none, or one from before 1.4.0, which would open the first storyline
   instead. Add the file or update it to 1.4.0, as under [Install](#install), and reload the screen.
 
+## Words left out of names
+
+Chapters are often named for the one who sets up the day: "Dusk, unoccupied" beside "Dusk, occupied". On a card you may
+want to read "Dusk". `hide_text` says which words to leave out. Names in Cadence do not change, and neither does what a
+card sends.
+
+```yaml
+type: custom:station-cadence-view
+hide_text: Living Audio                 # for the first storyline, and for the audio zones: "Living Audio Porch" reads "Porch"
+storylines:
+  - id: exterior
+    hide_text: [unoccupied, occupied]   # for this one: "Dusk, unoccupied" reads "Dusk"
+```
+
+It takes one text, or a list of them. A text is found whole and anywhere in a name, in large or small letters, and never
+inside a longer word: `occupied` leaves "unoccupied" alone. The comma, dash or brackets that would be left hanging go
+with it.
+
+A text between slashes is a pattern (a JavaScript regular expression) for what plain words cannot say. This one takes the
+words out only at the end of a name:
+
+```yaml
+hide_text: "/, (un)?occupied$/"         # large and small letters differ here; end it with /i and they do not
+```
+
+- The phone view, the wall tablet card and the tile take it. The card's own is for the first storyline, or for the one that
+  the card shows alone; each entry of `storylines` has its own. A tile has one, for the storyline it shows.
+- It is for the names of chapters, of their looks and of the scenes a look runs, wherever a card says them, and for the names
+  of audio zones. **Templates keep their names**, because that is what you pick from: "Unoccupied night" and "Occupied
+  night" must stay apart. So do storylines, lights, sensors and Cadence's own answers.
+- A chapter or a zone of whose name nothing would be left keeps all of it. A look of whose name nothing is left is not
+  shown, and the pop-up does not offer to start a chapter as that look.
+- The pop-up leaves out what the card you opened it from does. One that opens by itself goes by what a card on the page
+  says for that storyline.
+- A pattern that cannot be read, and anything that is not text, is refused when the card is set up.
+- In a language that is written without spaces, a word stands whole only beside a comma, a space or the like. Use a pattern
+  for the rest.
+
 ## cadence-card
 
 ### Open it
@@ -195,7 +234,7 @@ And what `controls` allows:
 | Any button or tile | `tap_action: {action: navigate, navigation_path: "#cadence"}` |
 | Straight to a page | `#cadence-today`, `#cadence-screen` (`#pop-up-cadence` also works) |
 | JavaScript | `window.openCadenceSheet({ tab: "today" })` |
-| ... on another storyline | `window.openCadenceSheet({ tab: "today", storyline: "exterior", name: "Exterior", controls: "full" })`; with `entity: "sensor..."` too if its status entity is renamed |
+| ... on another storyline | `window.openCadenceSheet({ tab: "today", storyline: "exterior", name: "Exterior", controls: "full" })`; with `entity: "sensor..."` too if its status entity is renamed, and `hide_text` for [words to leave out](#words-left-out-of-names) |
 | Event | `window.dispatchEvent(new CustomEvent("cadence-sheet-open"))` |
 
 ### Tile options
@@ -211,6 +250,7 @@ And what `controls` allows:
 | `popup` | see below | Pop-up defaults for screens showing this dashboard |
 | `storyline` | the first one | [Another storyline](#more-than-one-storyline), by its id. The tile and its pop-up are then that one's, and `name` is what it is called |
 | `controls` | `basic` | With `storyline`: `full`, `basic` or `none` |
+| `hide_text` | none | [Words to leave out](#words-left-out-of-names) of the names on the tile and in its pop-up |
 
 ```yaml
 type: custom:cadence-card
@@ -273,7 +313,7 @@ zones:                      # required: any card, shown as the light zones
 | `script` | `script.cadence_command` | The command script |
 | `height` | `calc(100dvh - 262px)` | Height of the view |
 | `zones_title` | `Light Zones` | Title of the zones bar |
-| `zone_prefix` | none | What to leave off the front of the audio zones' names in the timeline: with `Living Audio`, "Living Audio Porch 30%" reads "Porch 30%" |
+| `hide_text` | none | [Words to leave out](#words-left-out-of-names) of the first storyline's names, and of the audio zones': with `Living Audio`, "Living Audio Porch 30%" reads "Porch 30%" |
 | `actions` | none | Extra tiles beside the Cadence tile: `name`, `icon`, `color`, `secondary`, `tap_action` (with an optional `confirmation: {title, text, go}`) |
 | `panel_only` | `false` | Draw the Cadence panel alone (nothing while auto mode is off). `zones` is not needed then |
 | `readonly` | `false` | No Turn off auto, Skip ahead, template or Away controls, and no switch between storylines; Resume stays |
@@ -327,10 +367,10 @@ type: custom:station-cadence-tablet-button   # the toggle, anywhere on the same 
 | --- | --- | --- |
 | `zones` | required | The card that holds the zone tiles |
 | `name` | `Cadence` | What the first storyline is called, beside others |
-| `storylines` | none | [Others to show with it](#more-than-one-storyline), as a `lane` or as `lines` |
+| `storylines` | none | [Others to show with it](#more-than-one-storyline), as a `track`, a `lane` or as `lines` |
 | `entity` | `sensor.cadence_status` | Status entity, if renamed |
 | `script` | `script.cadence_command` | The command script (Resume uses it) |
-| `zone_prefix` | none | What to leave off the front of the audio zones' names in the timeline (`station-cadence-view.js` 1.15.0) |
+| `hide_text` | none | [Words to leave out](#words-left-out-of-names) of the first storyline's names, on the panel and the toggle, and of the audio zones' (`station-cadence-view.js` 1.16.0) |
 | `idle_minutes` | `5` | Zone tiles go back to Cadence after this long untouched; `0` keeps them |
 | `row` | none | Keys laid over every generated row |
 | `section_gap` | none | The sections page's own gap between its columns (px or a CSS length), set while the card is on the page |
@@ -341,9 +381,9 @@ type: custom:station-cadence-tablet-button   # the toggle, anywhere on the same 
   tablets.
 - Each screen flips on its own, and a reload starts on Cadence.
 - While a hold is on, the toggle tile (with the zone tiles showing) reads "Paused · 32 min left", kept up to date (version 1.1.0; the panel's hold box comes with `station-cadence-view.js` 1.13.0).
-- It needs `station-cadence-view.js` 1.10.0 or later loaded as a resource too (1.14.0 for `storylines`, 1.15.0 for `zone_prefix`, 1.16.0 for `track`; an
-  older one ignores it): the
-  panel is that card's own. Without it the zone tiles simply stay.
+- It needs `station-cadence-view.js` 1.10.0 or later loaded as a resource too: the panel is that card's own. Without it
+  the zone tiles simply stay. `storylines` needs 1.14.0, `hide_text` and `show: track` need 1.16.0. An older one ignores the
+  first two and refuses `track`.
 - What changes in another storyline and is not shown here (its sky, music, motion, looks) does not make the
   panel draw again.
 

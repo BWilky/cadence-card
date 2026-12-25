@@ -28,6 +28,8 @@
            both-lines    its chapters' starts as thin rows
            both-track    ... as a thin track on the right, each start in a row of its own
            both-track-two   ... and Garden, eight minutes behind Exterior, with a track too
+           both-hide     as both-track, with words left out of names (`hide_text`): Station's chapters are called "Evening, guests" and so on (`guests`),
+                         Exterior's "Dusk, unoccupied" (`[unoccupied, occupied]`; &words=0: neither is left out)
            ext-hold      a lane, and Exterior on hold: a line in the panel with a Resume of its own
                          (&script=old: script.cadence_command has no `storyline` field)
   &dark         dark theme
@@ -220,9 +222,9 @@ const HOLDS = {   // [the reason as Cadence sends it, the end ("next": when the 
   "hold-open": ["Lamp A changed at a wall control: holding until the next chapter", null, false, false],
   "hold-ends": ["Lamp A and Lamp B changed at a wall control: holding until 18:02", 32, false, false],
 };
-const SCENES = ["auto", "hold", "occ", "away", "off", "missing", ...Object.keys(HOLDS), "both-lane", "both-lines", "both-track", "both-track-two", "ext-hold"];
+const SCENES = ["auto", "hold", "occ", "away", "off", "missing", ...Object.keys(HOLDS), "both-lane", "both-lines", "both-track", "both-track-two", "both-hide", "ext-hold"];
 const scene = SCENES.includes(Q.get("scene")) ? Q.get("scene") : "auto";
-const BOTH = /^(both-|ext-)/.test(scene), TRACK = scene.startsWith("both-track"), TWO = scene === "both-track-two", OTHER = "sensor.cadence_exterior_status", THIRD = "sensor.cadence_garden_status";
+const BOTH = /^(both-|ext-)/.test(scene), HIDE = scene === "both-hide", TRACK = scene.startsWith("both-track") || HIDE, TWO = scene === "both-track-two", OTHER = "sensor.cadence_exterior_status", THIRD = "sensor.cadence_garden_status";
 const TZ = Q.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;
 const dark = Q.has("dark"), CHECK = Q.has("check");
 const IDLE = Q.has("idle") ? +Q.get("idle") : CHECK ? 0.03 : 5;
@@ -286,7 +288,7 @@ const S = { auto: scene !== "off", hold: scene === "hold" || !!HOLDS[scene], hk:
 function attributes() {
   const today = todayStr(), now = Date.now();
   const tl = CHAPTERS.map(([t, name, kind], i) => ({
-    id: `c${i}`, name, color: COLORS[i], kind, start: wall(today, t), nominal: wall(today, t), pending: false, latest: null, enabled: true,
+    id: `c${i}`, name: HIDE ? `${name}, guests` : name, color: COLORS[i], kind, start: wall(today, t), nominal: wall(today, t), pending: false, latest: null, enabled: true,
     fade: 2, held_by: null, forced: null, variants: kind === "sun" ? [{ key: "clear", label: "Clear" }, { key: "cloudy", label: "Cloudy" }] : [], music: [],
   }));
   const idx = tl.reduce((best, r, i) => (Date.parse(r.start) <= now ? i : best), -1);
@@ -317,7 +319,7 @@ function attributes() {
     away, sunrise: wall(today, "07:42"), sunset: wall(today, "16:45"), timeline: tl, day_detached: false, last_command: S.last_command,
     // tomorrow's chapters follow today's, so the timeline has room below Now to keep it in the middle
     tomorrow: { date: addDays(today, 1), template: "Open Day", template_id: "open_day", template_kind: "rule", pending: false, away: false,
-      chapters: CHAPTERS.slice(0, 4).map(([t, name, kind], i) => ({ id: `t${i}`, name, color: COLORS[i], kind, nominal: wall(addDays(today, 1), t), latest: null, fade: 2 })) },
+      chapters: CHAPTERS.slice(0, 4).map(([t, name, kind], i) => ({ id: `t${i}`, name: HIDE ? `${name}, guests` : name, color: COLORS[i], kind, nominal: wall(addDays(today, 1), t), latest: null, fade: 2 })) },
   };
 }
 /* the other storyline, as sensor.cadence_exterior_status carries it on a clock at 5:30 PM (`over`: what a check changes) */
@@ -325,17 +327,18 @@ const X = { hold: scene === "ext-hold", over: null, last_command: null };
 function exterior() {
   const today = todayStr(), tmr = addDays(today, 1), at = (t, d = today) => wall(d, t);
   const row = (id, name, color, kind, start, more = {}) => ({ id, name, color, kind, start, nominal: start, pending: false, latest: null, enabled: true, fade: 10, held_by: null, forced: null, variants: [], music: [], ...more });
-  const small = row("small", "Small hours", "#6fa8dc", "clock", at("01:00", tmr), { end: at("07:42", tmr), end_pending: false, day: today }), off = { id: "day_off", name: "Daytime: all off", color: "#7d8ea3" };
-  const tl = [row("dusk", "Dusk", "#f2b24a", "sun", at("17:21"), { nominal: at("17:33"), light_from: at("14:33") }), row("dark", "Dark", "#e06666", "sun", at("18:13")), row("late", "Late", "#8e7cc3", "clock", at("22:30"))];
+  const n = (name) => (HIDE ? `${name}, unoccupied` : name);
+  const small = row("small", n("Small hours"), "#6fa8dc", "clock", at("01:00", tmr), { end: at("07:42", tmr), end_pending: false, day: today }), off = { id: "day_off", name: "Daytime: all off", color: "#7d8ea3" };
+  const tl = [row("dusk", n("Dusk"), "#f2b24a", "sun", at("17:21"), { nominal: at("17:33"), light_from: at("14:33") }), row("dark", n("Dark"), "#e06666", "sun", at("18:13")), row("late", n("Late"), "#8e7cc3", "clock", at("22:30"))];
   const ran = (t, id, name, color, more) => ({ t: at(t), type: "chapter", band: "lit", id, name, color, ...more });
   return {
     friendly_name: "Cadence (Exterior)", version: "0.27.0", date: today, timezone: TZ, dry_run: false, ha_connected: true, auto_active: true, auto_reason: "always on", auto_override: "none", auto_mode: "windows", auto_source: "always", auto_windows: [],
-    template: "Evenings", template_id: "evenings", template_kind: "default", templates: [], chapter: { id: "dusk", name: "Dusk", color: "#f2b24a", start: at("17:21"), kind: "sun" }, variant: null, scenes: [], next: { id: "dark", name: "Dark", at: at("18:13"), pending: false },
+    template: "Evenings", template_id: "evenings", template_kind: "default", templates: [], chapter: { id: "dusk", name: n("Dusk"), color: "#f2b24a", start: at("17:21"), kind: "sun" }, variant: null, scenes: [], next: { id: "dark", name: n("Dark"), at: at("18:13"), pending: false },
     hold: X.hold ? { active: true, since: at("17:25"), until: at("18:13"), reason: "Lamp A changed at a wall control: holding until 18:13", timed: false } : { active: false, since: null, until: null, reason: null, timed: false },
-    chapter_hold: null, carry_over: { chapter_id: "small", name: "Small hours", color: "#6fa8dc", until: at("07:42"), since: at("01:00") }, beneath: off, presence: null, away: { configured: false, active: false, periods: [] },
+    chapter_hold: null, carry_over: { chapter_id: "small", name: n("Small hours"), color: "#6fa8dc", until: at("07:42"), since: at("01:00") }, beneath: off, presence: null, away: { configured: false, active: false, periods: [] },
     sunrise: at("07:42"), sunset: at("17:13"), timeline: tl, after_midnight: [small], last_command: X.last_command, transition: null, events_dropped: 0,
-    events: [{ t: at("00:00"), type: "state", band: "lit" }, ran("01:00", "small", "Small hours", "#6fa8dc"), ran("07:42", "default:day_off", off.name, off.color), ran("17:21", "dusk", "Dusk", "#f2b24a", { by: "light" })],
-    tomorrow: { date: tmr, template: "Evenings", template_id: "evenings", template_kind: "default", pending: false, away: false, beneath: off, chapters: [{ id: "dusk", name: "Dusk", color: "#f2b24a", kind: "sun", nominal: at("17:34", tmr), latest: null, fade: 10 }] },
+    events: [{ t: at("00:00"), type: "state", band: "lit" }, ran("01:00", "small", n("Small hours"), "#6fa8dc"), ran("07:42", "default:day_off", off.name, off.color), ran("17:21", "dusk", n("Dusk"), "#f2b24a", { by: "light" })],
+    tomorrow: { date: tmr, template: "Evenings", template_id: "evenings", template_kind: "default", pending: false, away: false, beneath: off, chapters: [{ id: "dusk", name: n("Dusk"), color: "#f2b24a", kind: "sun", nominal: at("17:34", tmr), latest: null, fade: 10 }] },
     ...X.over,
   };
 }
@@ -384,7 +387,8 @@ function push() {
 const CONFIG = {
   type: "custom:station-cadence-tablet", idle_minutes: IDLE, section_gap: 8,
   zones: { type: "grid", columns: 2, square: false, cards: ZONES.map(([t]) => zone(t, "tile")) },
-  ...(BOTH ? { name: "Station", storylines: [{ id: "exterior", show: TRACK ? "track" : scene === "both-lines" ? "lines" : "lane" }, ...(TWO ? [{ id: "garden", show: "track" }] : [])] } : {}),
+  ...(BOTH ? { name: "Station", storylines: [{ id: "exterior", show: TRACK ? "track" : scene === "both-lines" ? "lines" : "lane", ...(HIDE && Q.get("words") !== "0" ? { hide_text: ["unoccupied", "occupied"] } : {}) }, ...(TWO ? [{ id: "garden", show: "track" }] : [])] } : {}),
+  ...(HIDE && Q.get("words") !== "0" ? { hide_text: "guests" } : {}),
 };
 let smallEls = [];
 push();
@@ -509,12 +513,6 @@ if (CHECK) {
       card.setConfig(CONFIG);
       ok("with an older station-cadence-view the card says once, on the console, that it cannot show the others; the panel is there all the same", mark === true && now === 0 && none === 0 && drawn.every(Boolean) && said.length === 1 && /station-cadence-view 1\.14\.0 or newer/.test(said[0]), [mark, now, none, drawn, said]);
     }
-    {   // the panel is handed `zone_prefix`, and none when there is none
-      const of = async (over) => { const c = document.createElement("station-cadence-tablet"); c.setConfig({ ...CONFIG, ...over }); c.hass = card.hass; document.body.append(c); await wait(300); const v = c._viewEl?._config; c.remove(); return v && ("zone_prefix" in v ? v.zone_prefix : "none"); };
-      const got = [await of({}), await of({ zone_prefix: "Living Audio" })];
-      card.setConfig(CONFIG);
-      ok("the panel is told what to leave off the audio zones' names", same(got, ["none", "Living Audio"]), got);
-    }
     ok("a storyline that cannot be one is refused, in words, and the card keeps what it had", words.every((w) => w !== "taken" && w.length > 20) && card._config.storylines === CONFIG.storylines, words);
     await settle();
   }
@@ -572,6 +570,28 @@ if (CHECK) {
     X.gone = true; await setScene({});
     const gone = [head(), $$(".on-track").length, $$(".brace").length, $$(".tl .k-ch").length]; X.gone = false; await setScene({});
     ok("Exterior not running: no track of its own and no name; with no other track the brace is back", same(gone, TWO ? [["Garden"], 6, 0, CHAPTERS.length] : [null, 0, 1, CHAPTERS.length]), gone);
+    window.clock.thaw(); await wait(300);
+  }
+
+  /* words left out of names */
+  async function hideChecks() {
+    const V = () => view()?.shadowRoot, t = (e) => (e?.textContent || "").replace(/\s+/g, " ").trim(), same = (a, b) => JSON.stringify(a) === JSON.stringify(b), re = /guests|occupied/i;
+    const said = () => [V(), btn.shadowRoot].flatMap((r) => [t(r), ...[...r.querySelectorAll("[aria-label], [title]")].flatMap((e) => [e.getAttribute("aria-label") || "", e.title || ""])]).filter((s) => re.test(s));
+    const seen = () => [t(V()?.querySelector(".h-name")), t(V()?.querySelector(".tl .chap.cur .b-name")), ...[...(V()?.querySelectorAll(".tk-n") || [])].map(t).slice(2, 4)], toggle = async () => { tap(btn.shadowRoot.querySelector("ha-card")); await settle(); };
+    const give = async (over) => { card.setConfig({ ...CONFIG, ...over }); await wait(200); await settle(); };
+    window.clock.freeze(); X.hold = false; await setScene({ hold: false });
+    ok("the panel says Station's and Exterior's names without the words, each by its own, to a screen reader too", same(seen(), ["Evening", "Evening", "Dusk", "Dark"]) && !said().length, [seen(), said()]);
+    ok("... tomorrow's as well", [...V().querySelectorAll(".chap.tmr .b-name")].map(t).join() === "Night,Morning,Open,Afternoon", [...V().querySelectorAll(".chap.tmr .b-name")].map(t));
+    await toggle(); const one = [txt(".sub"), btn.shadowRoot.querySelector("ha-card").getAttribute("aria-label")];
+    await give({ hide_text: "evening" }); one.push(txt(".sub"));
+    await give({ hide_text: undefined, storylines: [{ id: "exterior", show: "track", hide_text: "dusk" }] }); one.push(txt(".sub")); await toggle();
+    const two = seen(); await give({});
+    ok("the toggle names the chapter as the panel does, also when the config changes while the zone tiles show", same(one, ["Evening", "Show Cadence: Evening", "guests", "Evening, guests"]), one);
+    ok("... and the panel follows: Station whole, Exterior by other words", same(two, ["Evening, guests", "Evening, guests", "unoccupied", "Dark, unoccupied"]), two);
+    const bad = (over) => { try { card.setConfig({ ...CONFIG, ...over }); return "taken"; } catch (e) { return e.message; } }, View = customElements.get("station-cadence-view"), only = View.panelOnly; View.panelOnly = false;   // (as with no panel there yet: the card judges by itself)
+    const words = [bad({ hide_text: "/(un/" }), bad({ hide_text: ["x", 4] }), bad({ storylines: [{ id: "exterior", hide_text: "/(un/" }] })]; View.panelOnly = only;
+    ok("a pattern that cannot be read, and what is not text, are refused in words, before the panel is there too, and the card keeps what it had", same(words, ['"hide_text" has a pattern that cannot be read: /(un/', '"hide_text" is text, or a list of texts, not 4: put it in quotes', '"hide_text" of "exterior" has a pattern that cannot be read: /(un/']) && card._config.hide_text === CONFIG.hide_text, words);
+    const v = view()._config; ok("the panel is handed both settings as they are given", v.hide_text === "guests" && same(v.storylines[0].hide_text, ["unoccupied", "occupied"]), [v.hide_text, v.storylines]);
     window.clock.thaw(); await wait(300);
   }
 
@@ -640,7 +660,7 @@ if (CHECK) {
     ok("the tiles fill the block, as they do without this card", tr.length === 8 && Math.abs(tr.at(-1).bottom - cr2.bottom) <= 1 && Math.abs(tr[0].height - (cr2.height - 24) / 4) <= 1, tr.length ? [tr[0].height, tr.at(-1).bottom, cr2.bottom] : "no tiles");
     ok("tap: Cadence and the rows are gone", !view() && zc("row").length === 0, [!!view(), zc("row").length]);
     ok("the host says mode=zones", card.getAttribute("mode") === "zones", card.getAttribute("mode"));
-    ok("button names Cadence while the zones show", txt(".name") === "Cadence" && !!txt(".sub") && txt(".sub") === hass.states["sensor.cadence_status"].attributes.chapter.name + (scene === "away" ? " · away" : ""), `${txt(".name")} / ${txt(".sub")}`);
+    ok("button names Cadence while the zones show", txt(".name") === "Cadence" && !!txt(".sub") && txt(".sub") === (HIDE ? "Evening" : hass.states["sensor.cadence_status"].attributes.chapter.name) + (scene === "away" ? " · away" : ""), `${txt(".name")} / ${txt(".sub")}`);
     ok("the swap has no animation", deep(card.shadowRoot, "*").filter((e) => e.getRootNode() === card.shadowRoot).every((e) => parseFloat(getComputedStyle(e).transitionDuration) === 0 && getComputedStyle(e).animationName === "none"), "a transition or animation");
 
     // only the visible set is kept up to date
@@ -775,7 +795,7 @@ if (CHECK) {
     const nowInCur = (state) => {
       ok(`${state}: one Now row, inside the running chapter's group`, nows().length === 1 && !!nows()[0].closest(".chap.cur") && vs().querySelectorAll(".tl .chap.cur").length === 1,
         [nows().length, nows()[0]?.closest(".chap")?.className]);
-      ok(`${state}: the running chapter is still marked`, curName() === hass.states["sensor.cadence_status"].attributes.chapter?.name, curName());
+      ok(`${state}: the running chapter is still marked`, curName() === (HIDE ? "Evening" : hass.states["sensor.cadence_status"].attributes.chapter?.name), curName());
       ok(`${state}: no quiet margin and no old now line`, !vs().querySelector(".tl .mg, .tl .nowline"), "found one");
     };
     await setScene({ pres: null });
@@ -812,6 +832,7 @@ if (CHECK) {
     ok("the fade over: no ring, the kicker as before", !vs()?.querySelector(".h-ring") && kick() === (away ? "Auto mode · away" : "Auto mode"), kick());
 
     if (BOTH) await (TRACK ? trackChecks() : storylineChecks());
+    if (HIDE) await hideChecks();
 
     // the page's own column gap
     ok("section_gap sets the page's column gap", document.getElementById("view").style.getPropertyValue("--ha-view-sections-column-gap") === "8px", document.getElementById("view").style.cssText);

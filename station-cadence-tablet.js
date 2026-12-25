@@ -35,7 +35,10 @@
  *       name: Exterior     (default: as its entity is called, "Cadence (Exterior)")
  *       show: lane         (lane: its day as a column beside the first one's; lines, the default: its chapters' starts as thin rows; track: a
  *                           thin line of its own on the right, a row to itself for each start, needs station-cadence-view 1.16.0; none)
- *   zone_prefix: Living Audio   (optional: left off the front of the audio zones' names in the panel; needs station-cadence-view 1.15.0)
+ *       hide_text: [unoccupied, occupied]   (optional: as below, for this storyline's names: "Dusk, unoccupied" reads "Dusk")
+ *   hide_text: Living Audio   (optional: words to leave out of names, one text or a list: of the first storyline's chapters and looks, in the panel
+ *                              and on the toggle, and of the audio zones. Found whole, in large or small letters; between slashes it is a pattern:
+ *                              /, un.*$/. Names in Cadence do not change. Needs station-cadence-view 1.16.0)
  *   idle_minutes: 5        (zone tiles go back to Cadence after this long untouched; 0 = they stay)
  *   row: { ... }           (optional: keys laid over every generated row, after `layout: row`)
  *   section_gap: 8         (optional: the sections page's own gap between its columns, in px or a
@@ -61,9 +64,10 @@
  *   from station-cadence-view 1.13.0, says what was changed; this version needs no new view).
  * 1.2.0: `name` and `storylines`: another storyline beside the first in the panel, as a lane or as lines, and a line with its
  *   own Resume while it is on hold (Cadence 0.27.0+, station-cadence-view 1.14.0).
- * 1.3.0: `zone_prefix`, handed to the panel: what to leave off the front of the audio zones' names (station-cadence-view 1.15.0).
+ * 1.3.0: goes with station-cadence-view 1.15.0, whose panel gives the audio zones' names in full.
  * 1.3.1: `show: track` for a storyline, drawn by the panel: a thin line on the right with a row to itself for each start. Needs
- *   station-cadence-view 1.16.0, and an older one refuses it: name it once every screen has that file.
+ *   station-cadence-view 1.16.0, and an older one refuses it: name it once every screen has that file. `hide_text`: words to leave out of
+ *   names, in the panel and on the toggle.
  */
 (async () => {
   if (window.__stationCadenceTablet) return;
@@ -86,10 +90,78 @@
   let oldView = false;   // said once: the station-cadence-view on this page draws no other storyline
   const len = (v) => (typeof v === "number" || /^\d+(\.\d+)?$/.test(String(v)) ? `${v}px` : String(v));
 
+  /* ---------- hide_text: words a card leaves out of names. This part is written alike in station-cadence-view.js, station-cadence-tablet.js
+     and cadence-card.js: keep the three identical ---------- */
+  const LETTER = /^[\p{L}\p{N}\p{M}]/u;   // (of any script: \b knows a to z alone)
+  const lastChar = (s) => (s.codePointAt(s.length - 2) > 0xffff ? s.slice(-2) : s.slice(-1));
+  // whether a word goes on there: the text before a place, and the text after it (Night's is one word)
+  const wordBefore = (s) => LETTER.test(lastChar(s.replace(/['\u2019]$/, ""))), wordAfter = (s) => LETTER.test(s.replace(/^['\u2019]/, ""));
+  const TAKEN = "\u0000";   // stands where something was taken out, until what is left is tidied
+  // what stands between a name's words: spaces, commas, dashes, dots and their like
+  const BETWEEN = "\\s,.:;|/_\\-\u00b7\u2022\u2010-\u2015\u3001\u3002\uff0c", OPENS = "([{\u3010\uff08", CLOSES = ")]}\u3011\uff09";
+  const EMPTY_PAIR = new RegExp(`[(\\[{\u3010\uff08][${BETWEEN}${TAKEN}]*${TAKEN}[${BETWEEN}${TAKEN}]*[)\\]}\u3011\uff09]`, "g");
+  const GAP = new RegExp(`[${BETWEEN}]*${TAKEN}[${BETWEEN}${TAKEN}]*`, "g");
+  /* a name with holes in it, closed up: at an end nothing is left hanging, in the middle one separator stands, and no empty brackets */
+  function closeUp(s) {
+    for (let was = ""; was !== s;) { was = s; s = s.replace(EMPTY_PAIR, TAKEN); }
+    return s.replace(GAP, (gap, at) => {
+      const before = s[at - 1], after = s[at + gap.length];
+      if (!before || !after || OPENS.includes(before) || CLOSES.includes(after)) return "";
+      const right = gap.slice(gap.lastIndexOf(TAKEN) + 1), keep = right || gap.slice(0, gap.indexOf(TAKEN)), mark = keep.trim();
+      if (!mark) return /\s/.test(gap) ? " " : "";
+      return `${/^\s/.test(keep) && !/^[,.:;]/.test(mark) ? " " : ""}${mark}${/\s$/.test(keep) ? " " : ""}`;
+    }).replace(/\s{2,}/g, " ").trim();
+  }
+  /* one text of the setting as (name) => the name with a hole for each place it is found. Between slashes it is a pattern; else it is found
+     whole, in large or small letters, never inside a longer word */
+  function takerOf(text, key) {
+    const pattern = text.trim().match(/^\/([\s\S]+)\/([gimsuy]*)$/);
+    if (pattern) {
+      let re;
+      try { re = new RegExp(pattern[1], `g${pattern[2].replace("g", "")}`); }
+      catch (err) { throw new Error(`${key} has a pattern that cannot be read: ${text.trim()}`); }
+      return (s) => s.replace(re, (found) => (found ? TAKEN : ""));
+    }
+    const plain = text.normalize("NFC").trim(), re = new RegExp(plain.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&").replace(/\s+/g, "\\s+"), "giu");
+    const starts = LETTER.test(plain), ends = LETTER.test(lastChar(plain));
+    return (s) => {
+      let out = "", from = 0;
+      re.lastIndex = 0;
+      for (let f; (f = re.exec(s));) {
+        const to = f.index + f[0].length;
+        if ((starts && wordBefore(s.slice(0, f.index))) || (ends && wordAfter(s.slice(to)))) { re.lastIndex = f.index + (s.codePointAt(f.index) > 0xffff ? 2 : 1); continue; }
+        out += s.slice(from, f.index) + TAKEN;
+        from = to;
+      }
+      return out + s.slice(from);
+    };
+  }
+  /* The setting, read: null when it leaves nothing out, else {raw: as given, key: to tell two apart, look(s): what is left of a name, "" when
+     that is nothing, name(s): the same, but all of it when nothing would be left}. Throws, in words, on what cannot be read */
+  function hiding(setting, key = '"hide_text"') {
+    if (setting == null) return null;
+    const list = Array.isArray(setting) ? setting : [setting], bad = list.findIndex((t) => typeof t !== "string");
+    if (bad >= 0) throw new Error(`${key} is text, or a list of texts, not ${JSON.stringify(list[bad])}${/number|boolean/.test(typeof list[bad]) ? ": put it in quotes" : ""}`);
+    const takers = list.filter((t) => t.trim()).map((t) => takerOf(t, key)), known = new Map();
+    if (!takers.length) return null;
+    const look = (s) => {
+      if (typeof s !== "string" || !s) return s;
+      if (!known.has(s)) {
+        let left = s;
+        for (const take of takers) { const cut = take(left.normalize("NFC")); if (cut.includes(TAKEN)) left = closeUp(cut); }
+        if (known.size > 500) known.clear();
+        known.set(s, left === s || /[\p{L}\p{N}\p{S}]/u.test(left) ? left : "");
+      }
+      return known.get(s);
+    };
+    return { raw: setting, key: JSON.stringify(setting), look, name: (s) => look(s) || s };
+  }
+  /* ---------- end of hide_text ---------- */
+
   /* ---------- which of the two shows: one answer for the page ---------- */
   const onTouch = () => { store.touchAt = Date.now(); };
   const store = {
-    mode: "cadence", touchAt: 0, idleMs: DEF.idle * 60000, lightIds: [], subs: new Set(), timer: null,
+    mode: "cadence", touchAt: 0, idleMs: DEF.idle * 60000, lightIds: [], hide: null, subs: new Set(), timer: null,
     tell() { this.subs.forEach((f) => f()); },
     set(mode) {
       if (mode === this.mode) return;
@@ -144,11 +216,11 @@
     else if (cfg && typeof cfg === "object") out.push(cfg);
     return out;
   }
-  /* what the borrowed panel is told: view-only, which storylines it shows, and what to leave off the audio zones' names */
+  /* what the borrowed panel is told: view-only, which storylines it shows, and which words to leave out of names */
   const panelConfig = (c) => ({
     type: "custom:station-cadence-view", entity: c.entity || DEF.entity, script: c.script || DEF.script, panel_only: true, readonly: true, height: "100%",
     ...(c.name != null ? { name: c.name } : {}), ...(c.storylines != null ? { storylines: c.storylines } : {}),
-    ...(c.zone_prefix != null ? { zone_prefix: c.zone_prefix } : {}),
+    ...(c.hide_text != null ? { hide_text: c.hide_text } : {}),
   });
   const lightIds = (cfg) => leaves(cfg).map((c) => c.lightcount_entity || c.light_count_entity).filter((e) => typeof e === "string");
   const isLit = (s) => !["lights off", "unavailable", "unknown", "off", "0", "null", ""].includes(String(s ?? "").toLowerCase().trim());
@@ -170,11 +242,14 @@
       if (!config.zones || typeof config.zones !== "object") throw new Error("zones is required: the card that holds the zone tiles");
       // (blank too: only an emptied field of an editor, undefined, is no such key)
       if (config.storyline !== undefined) throw new Error('"storyline" is for a phone view or a tile: this card shows the first storyline, and others beside it with "storylines"');
+      const hide = hiding(config.hide_text);
+      if (Array.isArray(config.storylines)) config.storylines.forEach((s) => hiding(s?.hide_text, `"hide_text" of "${s?.id}"`));
       // the panel judges its own part, in words: at once when it is loaded, as it is when a dashboard is edited
       if (config.storylines != null && customElements.get("station-cadence-view")?.panelOnly) document.createElement("station-cadence-view").setConfig(panelConfig(config));
       const same = this._config && JSON.stringify(this._config) === JSON.stringify(config);
       this._config = { ...config };
       store.lightIds = lightIds(config.zones);
+      store.hide = hide;   // the toggle names the chapter too
       const idle = config.idle_minutes == null ? DEF.idle : Number(config.idle_minutes);
       store.idleMs = (idle > 0 ? idle : 0) * 60000;
       store.watch();
@@ -370,7 +445,7 @@
           : c.state === "off" ? "Auto off"
           : c.state === "idle" ? "Nothing scheduled"
           : c.state === "hold" ? pausedText(c)
-          : `${c.chapter}${c.away ? " · away" : ""}`;
+          : `${store.hide ? store.hide.name(c.chapter) : c.chapter}${c.away ? " · away" : ""}`;
       }
       const label = auto ? `Show ${store.mode === "cadence" ? name : "Cadence"}: ${sub}` : `${name}: ${sub}`;
       return html`

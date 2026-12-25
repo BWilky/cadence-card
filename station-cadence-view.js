@@ -56,11 +56,14 @@
  *                                                      line of its own on the right with their names beside it, each in a row of its
  *                                                      own; none)
  *       controls: full                                (as above)
+ *       hide_text: [unoccupied, occupied]             (as below, for this storyline's names: "Dusk, unoccupied" reads "Dusk")
  *   script: script.cadence_command                    (default)
  *   height: calc(100dvh - 262px)                      (area it fills; default)
  *   zones_title: Light Zones                          (default)
- *   zone_prefix: Living Audio                         (left off the front of the audio zones' names in the timeline: "Living Audio
- *                                                      Porch 30%" reads "Porch 30%"; default: names in full)
+ *   hide_text: Living Audio                           (words to leave out of names, one text or a list: of the chapters and looks of the
+ *                                                      card's own storyline, and of the audio zones: "Living Audio Porch 30%" reads "Porch 30%".
+ *                                                      Found whole, in large or small letters; between slashes it is a pattern: /, un.*$/.
+ *                                                      Names in Cadence do not change)
  *   panel_gap: 16                                     (space under the Cadence card; px or a CSS length)
  *   zones_gap: 16                                     (space under the zone list)
  *   zones_footer: true                                (stamped line at the end of the zone list: lights on, zones lit,
@@ -130,9 +133,10 @@
  *   What a day can hold since Cadence 0.23.0 is drawn, for any storyline: a chapter's own end, the default beneath the day (a
  *   quiet row where it takes over), a chapter that starts after midnight (before "Tomorrow", and from its own time once it runs),
  *   and a start by the sun that may come sooner by light.
- * 1.15.0: `zone_prefix`: what to leave off the front of the audio zones' names. Until now one brand's name was left off by itself.
+ * 1.15.0: the audio zones' names stand in full: no brand's name is left off by itself any more.
  * 1.16.0: `show: track` for an entry of `storylines`: a thin line down the right of the first one's timeline, in the colours of what that
  *   storyline runs, a dot and a row for each start (never on a line with the first one's words), its name once above. No brace beside it.
+ *   `hide_text`: words to leave out of names, for the first one, and for each entry of `storylines` its own. They are handed on to the pop-up.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -235,6 +239,112 @@
   const len = (v) => (v == null || v === "" ? "0px" : typeof v === "number" ? `${v}px` : String(v));
   const tone = (c) => (!c ? "var(--primary-color)" : /^(#|rgb|hsl|var\()/.test(c) ? c : `var(--${c}-color)`);
 
+  /* ---------- hide_text: words a card leaves out of names. This part is written alike in station-cadence-view.js, station-cadence-tablet.js
+     and cadence-card.js: keep the three identical ---------- */
+  const LETTER = /^[\p{L}\p{N}\p{M}]/u;   // (of any script: \b knows a to z alone)
+  const lastChar = (s) => (s.codePointAt(s.length - 2) > 0xffff ? s.slice(-2) : s.slice(-1));
+  // whether a word goes on there: the text before a place, and the text after it (Night's is one word)
+  const wordBefore = (s) => LETTER.test(lastChar(s.replace(/['\u2019]$/, ""))), wordAfter = (s) => LETTER.test(s.replace(/^['\u2019]/, ""));
+  const TAKEN = "\u0000";   // stands where something was taken out, until what is left is tidied
+  // what stands between a name's words: spaces, commas, dashes, dots and their like
+  const BETWEEN = "\\s,.:;|/_\\-\u00b7\u2022\u2010-\u2015\u3001\u3002\uff0c", OPENS = "([{\u3010\uff08", CLOSES = ")]}\u3011\uff09";
+  const EMPTY_PAIR = new RegExp(`[(\\[{\u3010\uff08][${BETWEEN}${TAKEN}]*${TAKEN}[${BETWEEN}${TAKEN}]*[)\\]}\u3011\uff09]`, "g");
+  const GAP = new RegExp(`[${BETWEEN}]*${TAKEN}[${BETWEEN}${TAKEN}]*`, "g");
+  /* a name with holes in it, closed up: at an end nothing is left hanging, in the middle one separator stands, and no empty brackets */
+  function closeUp(s) {
+    for (let was = ""; was !== s;) { was = s; s = s.replace(EMPTY_PAIR, TAKEN); }
+    return s.replace(GAP, (gap, at) => {
+      const before = s[at - 1], after = s[at + gap.length];
+      if (!before || !after || OPENS.includes(before) || CLOSES.includes(after)) return "";
+      const right = gap.slice(gap.lastIndexOf(TAKEN) + 1), keep = right || gap.slice(0, gap.indexOf(TAKEN)), mark = keep.trim();
+      if (!mark) return /\s/.test(gap) ? " " : "";
+      return `${/^\s/.test(keep) && !/^[,.:;]/.test(mark) ? " " : ""}${mark}${/\s$/.test(keep) ? " " : ""}`;
+    }).replace(/\s{2,}/g, " ").trim();
+  }
+  /* one text of the setting as (name) => the name with a hole for each place it is found. Between slashes it is a pattern; else it is found
+     whole, in large or small letters, never inside a longer word */
+  function takerOf(text, key) {
+    const pattern = text.trim().match(/^\/([\s\S]+)\/([gimsuy]*)$/);
+    if (pattern) {
+      let re;
+      try { re = new RegExp(pattern[1], `g${pattern[2].replace("g", "")}`); }
+      catch (err) { throw new Error(`${key} has a pattern that cannot be read: ${text.trim()}`); }
+      return (s) => s.replace(re, (found) => (found ? TAKEN : ""));
+    }
+    const plain = text.normalize("NFC").trim(), re = new RegExp(plain.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&").replace(/\s+/g, "\\s+"), "giu");
+    const starts = LETTER.test(plain), ends = LETTER.test(lastChar(plain));
+    return (s) => {
+      let out = "", from = 0;
+      re.lastIndex = 0;
+      for (let f; (f = re.exec(s));) {
+        const to = f.index + f[0].length;
+        if ((starts && wordBefore(s.slice(0, f.index))) || (ends && wordAfter(s.slice(to)))) { re.lastIndex = f.index + (s.codePointAt(f.index) > 0xffff ? 2 : 1); continue; }
+        out += s.slice(from, f.index) + TAKEN;
+        from = to;
+      }
+      return out + s.slice(from);
+    };
+  }
+  /* The setting, read: null when it leaves nothing out, else {raw: as given, key: to tell two apart, look(s): what is left of a name, "" when
+     that is nothing, name(s): the same, but all of it when nothing would be left}. Throws, in words, on what cannot be read */
+  function hiding(setting, key = '"hide_text"') {
+    if (setting == null) return null;
+    const list = Array.isArray(setting) ? setting : [setting], bad = list.findIndex((t) => typeof t !== "string");
+    if (bad >= 0) throw new Error(`${key} is text, or a list of texts, not ${JSON.stringify(list[bad])}${/number|boolean/.test(typeof list[bad]) ? ": put it in quotes" : ""}`);
+    const takers = list.filter((t) => t.trim()).map((t) => takerOf(t, key)), known = new Map();
+    if (!takers.length) return null;
+    const look = (s) => {
+      if (typeof s !== "string" || !s) return s;
+      if (!known.has(s)) {
+        let left = s;
+        for (const take of takers) { const cut = take(left.normalize("NFC")); if (cut.includes(TAKEN)) left = closeUp(cut); }
+        if (known.size > 500) known.clear();
+        known.set(s, left === s || /[\p{L}\p{N}\p{S}]/u.test(left) ? left : "");
+      }
+      return known.get(s);
+    };
+    return { raw: setting, key: JSON.stringify(setting), look, name: (s) => look(s) || s };
+  }
+  /* ---------- end of hide_text ---------- */
+  /* A status with those words left out of its names: chapters', looks', and those of a look's scenes. Copies: Home Assistant's own objects stay
+     as they are. A chapter always keeps a name; a look with nothing left is not there at all (`looks`: how many the chapter has), and a change
+     between two that read the same is `unsaid`. Written alike in station-cadence-view.js and cadence-card.js */
+  function shorter(a, hide) {
+    if (!hide) return a;
+    const { name, look } = hide, is = (x) => !!x && typeof x === "object", list = (l, f) => (Array.isArray(l) ? l.map((x) => (is(x) ? f(x) : x)) : l);
+    const named = (x) => (is(x) ? { ...x, name: name(x.name) } : x);
+    const looks = (l) => l.filter((v) => !is(v) || !v.label || look(v.label)).map((v) => (is(v) ? { ...v, label: look(v.label) } : v));
+    const row = (r) => {
+      if (!Array.isArray(r.variants)) return named(r);
+      const variants = looks(r.variants), gone = r.variants.some((v) => v?.key === r.forced) && !variants.some((v) => v?.key === r.forced);
+      return { ...named(r), variants, looks: r.variants.length, words: hide.key, ...(gone ? { forced: null } : {}) };
+    };
+    // a hold's reason names a look's scenes in one way: "The lights of <them> were changed by hand"
+    const reason = (s) => (typeof s === "string" ? s.replace(/^(The lights of )([\s\S]+)( were changed by hand)/, (all, to, them, end) => to + name(them) + end) : s);
+    const event = (e) => {
+      if (e.type === "hold") return { ...e, reason: reason(e.reason) };
+      if (e.type === "variant") { const from = look(e.from), to = look(e.to); return { ...e, from, to, unsaid: (from !== e.from || to !== e.to) && (from || "") === (to || "") }; }
+      return /^(chapter|applied|chapter_hold_released)$/.test(e.type) ? { ...named(e), ...(e.variant ? { variant: look(e.variant) } : {}) } : e;
+    };
+    try {
+      return { ...a, chapter: named(a.chapter), next: named(a.next), carry_over: named(a.carry_over), beneath: named(a.beneath),
+        variant: is(a.variant) ? looks([a.variant])[0] || null : a.variant, timeline: list(a.timeline, row), after_midnight: list(a.after_midnight, row),
+        scenes: Array.isArray(a.scenes) ? a.scenes.map(look).filter(Boolean) : a.scenes, hold: is(a.hold) ? { ...a.hold, reason: reason(a.hold.reason) } : a.hold, events: list(a.events, event),
+        transition: is(a.transition) ? { ...a.transition, label: (a.transition.what === "variant" ? look : name)(a.transition.label) } : a.transition,
+        tomorrow: is(a.tomorrow) ? { ...a.tomorrow, beneath: named(a.tomorrow.beneath), chapters: list(a.tomorrow.chapters, row) } : a.tomorrow };
+    } catch (err) { return a; }   // a status that cannot be read through: its names as they are
+  }
+  /* What the cards on this page leave out of names, for a pop-up of cadence-card's: card -> {storyline ("" for the first): its hide_text, null
+     when it has none}. `left`: what those said that have gone. Written alike in both files too */
+  const hidden = window.__cadenceHideText || (window.__cadenceHideText = Object.assign(new Map(), { left: {} }));
+  function sayHidden(card, words) {   // words null: the card has gone
+    const had = hidden.get(card), said = (w) => JSON.stringify(w || null);
+    hidden.delete(card);   // (the one that came last stands at the end)
+    if (words) hidden.set(card, words);
+    else if (had) Object.assign(hidden.left, had);
+    if (said(had) !== said(words)) window.dispatchEvent(new Event("cadence-data"));   // an open pop-up reads it again
+  }
+
   /* ---------- storylines: Cadence can run several days beside each other (0.27.0+). null is the first, which needs no naming ---------- */
   const statusOf = (sid) => (sid ? `sensor.cadence_${sid}_status` : DEF.entity);
   const oneOf = (key, v, words) => {
@@ -242,13 +352,14 @@
     if (!words.includes(v)) throw new Error(`"${key}" is ${words.slice(0, -1).join(", ")} or ${words[words.length - 1]}, not "${v}"`);
     return v;
   };
-  /* one storyline as a config gives it, checked: {id, name, show, controls}; name is null when it is not given */
-  function storyOf(key, { id, name, show, controls }) {
+  /* one storyline as a config gives it, checked: {id, name, show, controls, hide}; name is null when it is not given, and hide not there */
+  function storyOf(key, { id, name, show, controls, hide_text }) {
     const sid = String(id ?? "");
     if (!sid) throw new Error(`"${key}" does not say which storyline: give it as Cadence has it, such as "exterior"`);
     if (!/^[a-z0-9_]{1,32}$/.test(sid)) throw new Error(`"${key}" is small letters, digits and _, at most 32 of them, not "${sid}"`);
     if (sid === "main") throw new Error(`"${key}" is for the others: the first storyline is shown without being named`);
-    return { id: sid, name: name ? String(name) : null, show: oneOf("show", show, ["lines", "lane", "track", "none"]), controls: oneOf("controls", controls, ["full", "basic", "none"]) };
+    const hide = hiding(hide_text, `"hide_text" of "${sid}"`);
+    return { id: sid, name: name ? String(name) : null, show: oneOf("show", show, ["lines", "lane", "track", "none"]), controls: oneOf("controls", controls, ["full", "basic", "none"]), ...(hide ? { hide } : {}) };
   }
   /* The storylines beside the first that a config names: [{id, name, show, controls}]. With `storyline` that one alone, with the
      card's own `name` and `controls`; or the list in `storylines`. Throws, in words, on one that cannot be. */
@@ -478,13 +589,13 @@
     applied: ["mdi:check-circle-outline", (h, e) => ["Applied", [e.name, e.variant].filter(Boolean).join(" · ")]],
     template: ["mdi:calendar-sync-outline", (h, e) => ["Template changed", `${e.name || ""}${e.when === "next_chapter" ? " from the next chapter" : ""}`.trim()]],
     auto: ["mdi:robot-outline", (h, e) => [e.on ? "Auto mode on" : "Auto mode off", whyText(h, e.why)]],
-    music_failed: ["mdi:music-note-off-outline", (h, e) => ["Music did not start", [e.label || (e.entity_id && friendly(h, e.entity_id)), e.error && musicError(e.error)].filter(Boolean).join(": ")]],
+    music_failed: ["mdi:music-note-off-outline", (h, e, zone) => ["Music did not start", [e.label || (e.entity_id && zone(e.entity_id)), e.error && musicError(e.error)].filter(Boolean).join(": ")]],
     away: [AWAY_ICON, (h, e) => { const [lead, rest] = AWAY_WORDS[e.what] || ["Away"]; return [lead, rest || e.cause]; }],
     sensor: ["mdi:radar", (h, e) => [e.down ? "Sensors unavailable" : "Sensors back", e.which === "away" ? "away mode" : "presence"]],
   };
-  const evWords = (hass, e) => {
+  const evWords = (hass, e, zone = (id) => friendly(hass, id)) => {
     const [icon, fn] = Object.prototype.hasOwnProperty.call(EVENT, e.type) ? EVENT[e.type] : ["mdi:circle-small", () => [cap(String(e.type).replace(/_/g, " "))]];
-    const [lead, rest, own] = fn(hass, e);
+    const [lead, rest, own] = fn(hass, e, zone);
     return [own || icon, lead, rest || ""];
   };
   const BY = { motion: "on motion", asleep: "once asleep", "hard start": "hard start", light: "by light" };
@@ -665,7 +776,7 @@
     let band = evs ? null : "lit", prev = null, seenState = false, ahead = false;
     for (const x of items) {
       if (x.e) {
-        const shown = x.e.type !== "state" || (seenState && x.e.band !== prev);
+        const shown = !x.e.unsaid && (x.e.type !== "state" || (seenState && x.e.band !== prev));
         if (x.e.type === "state") seenState = true;
         if (/^(lit|hold|fading|empty|off|away)$/.test(x.e.band)) band = x.e.band;
         if (!shown) continue;
@@ -856,15 +967,6 @@
     });
   }
   const musicError = (e) => String(e || "").replace(/^\w+_error:\s*/i, "").replace(/^Validation error:\s*/i, "");
-  /* a zone by its name, without the words `zone_prefix` leaves off: large or small letters alike, never the whole name, and not
-     in the middle of a word. Anything but text there is as none */
-  const zoneName = (hass, eid, prefix) => {
-    const name = String(friendly(hass, eid)), p = ["string", "number"].includes(typeof prefix) ? String(prefix).trim() : "";
-    const after = p && name.toLowerCase().startsWith(p.toLowerCase()) ? name.slice(p.length) : "";
-    const rest = /^\p{Ll}/u.test(after) ? "" : after.replace(/^[\s_-]+/, "").trim();
-    return (rest || name).replace(/([a-z])([A-Z])/g, "$1 $2");
-  };
-
   /* Zones summary from the lightcount sensors in the zones config */
   function countEntities(cfg, out = []) {
     if (Array.isArray(cfg)) cfg.forEach((c) => countEntities(c, out));
@@ -1539,12 +1641,13 @@
 
     setConfig(config) {
       if (!config || typeof config !== "object") throw new Error("Invalid configuration");
-      const old = this._config, others = STORY(config), alone = config.storyline != null;
+      const old = this._config, hide = hiding(config.hide_text), others = STORY(config), alone = config.storyline != null;
       // the storyline of the card's own keys: `storyline`, else the one its `entity` is named for, else null, the first
       const named = sidOf(config.entity), own = alone ? others[0].id : named ?? null;
       if (alone && named !== undefined && named !== own) throw new Error("entity and storyline name two different storylines");
       if (!own && config.controls != null) throw new Error('"controls" is for another storyline, or for each in "storylines"; for the first one use "readonly: true"');
       this._config = { ...config };
+      this._hide = hide;
       this._others = others.filter((s) => s.id !== own);   // the ones beside the card's own: on the switch, and in its timeline
       this._stories = new Map(others.map((s) => [s.id, s]));
       if (own && !this._stories.has(own)) this._stories.set(own, storyOf("entity", { id: own, name: config.name, controls: config.controls }));   // (what the list says of it holds)
@@ -1555,6 +1658,14 @@
       this._motionIds = this._zoneInfo.map((z) => z.motion).filter(Boolean);
       this._actIds = (Array.isArray(config.actions) ? config.actions : []).map((a) => this._actScript(a)).filter(Boolean);
       if (!old || JSON.stringify(old.zones) !== JSON.stringify(config.zones)) this._buildZones();
+      this._sayHidden(this.isConnected);
+    }
+    /* the words left out of a storyline's names: its entry's in `storylines`; for the card's own, the card's */
+    _hides(sid = this._sid) { return (sid && this._stories.get(sid)?.hide) || (sid === this._own ? this._hide : null); }
+    _sayHidden(here) {
+      const words = Object.fromEntries([this._own, ...this._others.map((s) => s.id)].map((sid) => [sid || "", this._hides(sid)?.raw ?? null]));
+      if (here || hidden.has(this)) sayHidden(this, here ? words : null);
+      else Object.entries(words).forEach(([sid, w]) => { if (w != null) hidden.left[sid] = w; });   // it may never be shown: said all the same
     }
     getCardSize() { return 12; }
 
@@ -1590,7 +1701,7 @@
 
     connectedCallback() {
       super.connectedCallback();
-      if (this._config) this._sid = this._own;   // opened again: the card's own storyline
+      if (this._config) { this._sid = this._own; this._sayHidden(true); }   // opened again: the card's own storyline
       this._t = setInterval(() => this._onTick(), 30000);
       if (this._zonesEl && this._zonesEl.hass !== this._hass) this._zonesEl.hass = this._hass;
       this._wantScroll = true;
@@ -1598,6 +1709,7 @@
       this.requestUpdate();
     }
     disconnectedCallback() {
+      if (this._config) this._sayHidden(false);
       clearInterval(this._t);
       clearInterval(this._cw);
       this._busy = false;   // nobody waits for the answer any more
@@ -1643,7 +1755,7 @@
       const st = this._hass?.states?.[this._eid(sid)];
       if (!st || DEAD.includes(st.state)) return { m: null, missing: !st };
       let had = this._seen.get(sid);
-      if (had?.st !== st) this._seen.set(sid, (had = { st, m: norm(st.state, st.attributes || {}) }));
+      if (had?.st !== st) this._seen.set(sid, (had = { st, m: norm(st.state, shorter(st.attributes || {}, this._hides(sid))) }));
       return { m: had.m };
     }
     /* the storylines beside the card's own whose starts its timeline shows: [{sid, who, lane, track, off, dry, held, heads}]. Their rows are
@@ -1818,13 +1930,14 @@
       e?.stopPropagation();
       if (this._ro) return;
       haptic("light");
+      const raw = this._hides(sid)?.raw, words = raw == null ? {} : { hide_text: raw };   // the pop-up leaves out the same
       if (sid) {
         const entity = this._eid(sid);   // told when it is a renamed one: the pop-up would look for it by the id
         if (!this._sheetTakes) this._toast(`cadence-card does not open ${this._who(sid)} yet: see the README`, 6000);
-        else window.openCadenceSheet({ tab, from: this, storyline: sid, name: this._who(sid), controls: this._stories.get(sid)?.controls || "none", ...(entity === statusOf(sid) ? {} : { entity }) });
+        else window.openCadenceSheet({ tab, from: this, storyline: sid, name: this._who(sid), controls: this._stories.get(sid)?.controls || "none", ...(entity === statusOf(sid) ? {} : { entity }), ...words });
         return;
       }
-      if (typeof window.openCadenceSheet === "function") window.openCadenceSheet({ tab, from: this });
+      if (typeof window.openCadenceSheet === "function") window.openCadenceSheet({ tab, from: this, ...words });
       else window.location.hash = tab === "today" ? "#cadence-today" : "#cadence";
     }
     _setZones(open) {
@@ -2119,10 +2232,12 @@
         </ha-card>`;
     }
 
+    /* an audio zone by its name, without the words the card leaves out, nor those of the storyline shown */
+    _zone(id) { return [...new Set([this._hide, this._hides()])].reduce((name, hide) => (hide ? hide.name(name) : name), String(friendly(this._hass, id))); }
     _music(mi) {
       if (!mi) return "";
       const h = this._hass;
-      const zones = (mi.fades || []).map((a) => `${zoneName(h, a.entity_id, this._config?.zone_prefix)} ${Math.round(a.volume * 100)}%`).join(" · ");
+      const zones = (mi.fades || []).map((a) => `${this._zone(a.entity_id).replace(/([a-z])([A-Z])/g, "$1 $2")} ${Math.round(a.volume * 100)}%`).join(" · ");
       if (mi.type === "start") {
         return html`
           <div class="mus start">
@@ -2216,7 +2331,7 @@
           </div>`;
       }
       if (x.k !== "ch" && x.k !== "tch") {
-        const [icon, lead, rest] = x.k === "sun" ? [`mdi:weather-sunset-${x.which === "sunrise" ? "up" : "down"}`, "", cap(x.which)] : evWords(h, x.e);
+        const [icon, lead, rest] = x.k === "sun" ? [`mdi:weather-sunset-${x.which === "sunrise" ? "up" : "down"}`, "", cap(x.which)] : evWords(h, x.e, (id) => this._zone(id));
         return html`
           <div class=${cls} role="listitem" data-t=${x.t}>
             <div class="gutter"><span class="t">${fmtT(h, x.t)}</span></div>
@@ -2238,7 +2353,7 @@
       else if (r.kind === "clock") meta = `${long || kText}${r.fade >= 1 ? ` · ${Math.round(r.fade)} min fade` : ""}`;
       else meta = sooner || `${kText}${long ? ` · ${long}` : ""}`;
       if (r.by) meta += ` · ${BY[r.by] || `on ${r.by}`}`;
-      const forced = r.forced ? r.variants.find((v) => v.key === r.forced)?.label || r.forced : null;
+      const forced = r.forced && r.variants.find((v) => v.key === r.forced);   // (by its key: two labels may read alike with words left out)
       const vars = r.variants.length > 1 && !past ? r.variants : cur && m.variant ? [m.variant] : [];
       return html`
         <div class="${cls} ${past ? "past" : ""} ${r.pending ? "wait" : ""}" role="listitem" data-t=${x.t} style=${x.k === "tch" ? `--c:${r.color}` : ""}>
@@ -2253,7 +2368,7 @@
             ${this._music(mi)}
             ${vars.length ? html`
               <div class="vars">${vars.map((v) => {
-                const on = (cur && m.variant?.key === v.key) || forced === v.label;
+                const on = (cur && m.variant?.key === v.key) || (!!r.forced && (forced ? v === forced : v.label === r.forced));
                 return html`<span class="var ${on ? "on" : ""}">${v.label}</span>`;
               })}</div>` : ""}
           </div>${this._tracks(x)}
