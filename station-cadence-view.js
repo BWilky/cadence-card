@@ -242,8 +242,9 @@
     return { id: sid, name: name ? String(name) : null, show: oneOf("show", show, ["lines", "lane", "none"]), controls: oneOf("controls", controls, ["full", "basic", "none"]) };
   }
   /* The storylines beside the first that a config names: [{id, name, show, controls}]. With `storyline` that one alone, with the
-     card's own `name` and `controls`; else the list in `storylines`. Throws, in words, on one that cannot be. */
+     card's own `name` and `controls`; or the list in `storylines`. Throws, in words, on one that cannot be. */
   function STORY(config) {
+    if (config.storyline != null && config.storylines != null) throw new Error('give "storyline" for one alone, or "storylines" for others beside the first, not both');
     if (config.storyline != null) return [storyOf("storyline", { id: config.storyline, name: config.name, controls: config.controls })];
     if (config.storylines == null) return [];
     if (!Array.isArray(config.storylines)) throw new Error('"storylines" is a list: one "- id: ..." for each');
@@ -678,13 +679,14 @@
      what runs on from yesterday, which has no row of its own (else null) */
   function headsOf(hass, m) {
     const list = rowsOf(hass, m).filter(isHead), ch = m.chapter;
-    const from = ch && !list.some((h) => h.cur) && String(ch.start) < String(m.date) ? { k: isDefault(ch.id) ? "dfl" : "ch", x: 0, r: ch } : null;
+    const co = m.carry_over, ends = co?.chapter_id === ch?.id && String(co?.until).slice(0, 10) === m.date ? minOf(co.until) : null;
+    const from = ch && !list.some((h) => h.cur) && String(ch.start) < String(m.date) ? { k: isDefault(ch.id) ? "dfl" : "ch", x: 0, stop: ends, r: ch } : null;
     return { list, from };
   }
   /* The other storylines' starts among the first one's rows: thin rows {k: "mk", t, x, band, parts: [{sid, who, off, hs}]}, those
      within 10 minutes on one, but never one that has been with one still to come. A storyline with a lane has its day in every row
      up to Tomorrow (up to Now while its auto mode is off): `ln`, one for each lane: null, or {c: colour, top: it begins here, low:
-     the default}.
+     the default, part: how much of the way to the next row, when it ends before that}.
      others: [{sid, who, lane, off, heads}] (headsOf). The first one's rows are not changed, but for `ln`. */
   function weave(rows, others) {
     const nowAt = rows.find((x) => x.k === "now")?.x ?? null, marks = [];
@@ -706,7 +708,7 @@
         const h = x.k === "mk" ? x.parts.find((p) => p.sid === o.sid)?.hs.slice(-1)[0] : null;
         if (h) run[i] = h;
         else if (tmr || (run[i]?.stop != null && x.x >= run[i].stop)) run[i] = null;
-        return run[i] && !(o.off && (x.k === "now" || x.band === "ahead")) ? { c: run[i].r.color, top: !!h, low: run[i].k === "dfl" } : null;
+        return run[i] && !(o.off && (x.k === "now" || x.band === "ahead")) ? { c: run[i].r.color, top: !!h, low: run[i].k === "dfl", stop: run[i].stop } : null;
       });
       out.push(x);
       band = x.k === "now" ? "ahead" : x.band;
@@ -716,6 +718,11 @@
       add(x);
     }
     marks.forEach(add);
+    // an end that no row stands at: the rows are not to scale, so the stretch goes its share of the way, short of the next one
+    out.forEach((x, i) => x.ln?.forEach((l) => {
+      const n = out[i + 1], to = n?.k === "day" ? 1440 : n?.x;
+      if (l?.stop != null && l.stop < to) l.part = Math.max(0.15, Math.min(0.8, (l.stop - x.x) / (to - x.x)));
+    }));
     return out;
   }
   const RING = 2 * Math.PI * 20;
@@ -1531,6 +1538,7 @@
     disconnectedCallback() {
       clearInterval(this._t);
       clearInterval(this._cw);
+      this._busy = false;   // nobody waits for the answer any more
       clearTimeout(this._tt);
       clearTimeout(this._actT);
       clearTimeout(this._trT);
@@ -1599,6 +1607,9 @@
       this._wasAuto = auto;
       const chKey = m?.chapter ? `${m.chapter.id}@${m.chapter.start}` : "";
       if (chKey !== this._chKey) { this._chKey = chKey; this._wantScroll = true; }
+      // the switch is drawn anew where its panel is another one: which half the keyboard is on (see updated)
+      const at = [...(this.renderRoot?.querySelectorAll(".seg") || [])].indexOf(this.renderRoot?.activeElement);
+      if (at >= 0) this._segAt = at;
       clearTimeout(this._trT);
       const tr = transOf(m);
       this._trT = tr ? setTimeout(() => this.requestUpdate(), Math.min(15000, tr.left + 100)) : null;
@@ -1606,6 +1617,10 @@
 
     // keep Now in the middle of the timeline's box, unless the user has scrolled it in the last RECENTRE_MS
     updated() {
+      if (this._segAt != null) {
+        if (!this.renderRoot.activeElement) this.renderRoot.querySelectorAll(".seg")[this._segAt]?.focus({ preventScroll: true });
+        this._segAt = null;
+      }
       const tl = this.renderRoot?.querySelector(".tl");
       if (!tl) return;
       if (tl !== this._tlEl) {
@@ -1760,8 +1775,9 @@
     /* a marker line: that storyline's Today page, or its panel here while the pop-up cannot open on it */
     _openMark(sid, e) {
       if (this._ro) return;
-      if (this._sheetTakes) this._openSheet("today", e, sid);
-      else this._show(sid);
+      if (this._sheetTakes) return this._openSheet("today", e, sid);
+      this._segAt = 1 + this._others.findIndex((s) => s.id === sid);   // the line goes with its timeline: the keyboard comes to the switch
+      this._show(sid);
     }
     _openTemplates(e) {
       e?.stopPropagation();
@@ -1952,6 +1968,7 @@
       const tr = off ? null : transOf(m), trTo = tr && (m.transition.label || m.chapter?.name);
       const kick = st === "hold" ? "paused" : aw ? "away" : tr ? "transitioning" : "";
       const inp = (this._inp ||= { handleEvent: () => { this._prog = false; this._mark = null; }, passive: true });
+      const dry = m.dry_run ? html`<span class="dry" title="Cadence logs what it would do and leaves the building alone">Dry run</span>` : "";
       const resume = html`<button class="h-resume" ?disabled=${this._busy} @click=${(e) => this._resume(e)}><ha-icon icon="mdi:play"></ha-icon>Resume</button>`;
       return html`
         <ha-card class="panel ${this._ro ? "ro" : ""}" style="--sc:${color}${tl.lanes ? `;--lw:${tl.lanes * 22}px` : ""}">
@@ -1963,12 +1980,12 @@
                 ${tr ? html`<svg class="h-ring" viewBox="0 0 44 44" style="--c:${m.chapter?.color || cur?.r.color || "var(--sc)"}"><circle cx="22" cy="22" r="20"/><circle class="h-arc" cx="22" cy="22" r="20" stroke-dasharray=${RING} stroke-dashoffset=${RING * (1 - tr.done)}/></svg>` : ""}
                 <ha-icon .icon=${STATE_ICON[st]}></ha-icon>
               </button>
-              ${off ? html`<div class="h-text"><span class="h-name">Auto off</span><span class="h-why">${reasonText(h, m)}</span></div>` : html`<div class="h-text">
+              ${off ? html`<div class="h-text"><span class="h-line"><span class="h-name">Auto off</span>${dry}</span><span class="h-why">${reasonText(h, m)}</span></div>` : html`<div class="h-text">
                 <span class="h-kicker">${kick ? html`<span class="k-pre">Auto mode · </span><span class="k-st">${kick}</span>` : html`<span class="k-st">Auto mode</span>`}</span>
                 <span class="h-line">
                   <span class="h-name">${m.chapter ? m.chapter.name : "Nothing scheduled now"}</span>
                   ${m.variant && m.chapter ? html`<span class="h-var"><i class="dot" style="--c:${m.chapter.color || cur?.r.color || "var(--sc)"}"></i>${m.variant.label}</span>` : ""}
-                  ${m.dry_run ? html`<span class="dry" title="Cadence logs what it would do and leaves the building alone">Dry run</span>` : ""}
+                  ${dry}
                 </span>
               </div>`}
               ${off ? (this._may("basic") ? html`
@@ -2045,21 +2062,21 @@
 
     /* the lanes beside a row's band: what each runs from this row's time to the next one's */
     _lanes(x) {
-      return !x.ln ? "" : html`<div class="lanes">${x.ln.map((l) => html`<div class="lane">${l ? html`<i class="${l.top ? "top" : ""} ${l.low ? "low" : ""}" style="--l:${l.c || "var(--rail-done)"}"></i>` : ""}</div>`)}</div>`;
+      return !x.ln ? "" : html`<div class="lanes">${x.ln.map((l) => html`<div class="lane">${l ? html`<i class="${l.top ? "top" : ""} ${l.low ? "low" : ""} ${l.part ? "ends" : ""}" style="--l:${l.c || "var(--rail-done)"}${l.part ? `;--part:${l.part}` : ""}"></i>` : ""}</div>`)}</div>`;
     }
     /* other storylines' starts at one time: a dot for each, whose they are and their names; a press opens that storyline */
     _markRow(x) {
-      const h = this._hass, r = x.parts[0].hs[0].r, ahead = x.band === "ahead", when = x.top ? "" : startOf(h, x.parts[0].hs[0]);
+      const h = this._hass, ahead = x.band === "ahead", when = (s) => (x.top ? "" : startOf(h, s));
       return html`
         <div class="row k-mk b-${x.band}" role="listitem" data-t=${x.t}>
-          <div class="gutter"><span class="t">${when}</span></div>
+          <div class="gutter"><span class="t">${when(x.parts[0].hs[0])}</span></div>
           <div class="band"><span class="node"></span></div>${this._lanes(x)}
           <div class="blk">${x.parts.map((p) => {
             const names = p.hs.map((s) => s.r.name).join(", "), off = p.off && ahead ? " · auto off" : "";
             const body = html`<span class="dots">${p.hs.map((s) => html`<i class="dot" style="--c:${s.r.color || "var(--rail-done)"}"></i>`)}</span><span class="mk-t"><span class="mk-w">${p.who}</span><span class="mk-n"> · ${names}${off}</span></span>`;
             const cls = `mk ${p.hs.some((s) => s.cur) ? "on" : ""}`;   // what it runs now
             return this._ro ? html`<span class=${cls}>${body}</span>`
-              : html`<button class=${cls} @click=${(e) => this._openMark(p.sid, e)} aria-label=${`${p.who}: ${names}${when ? `, ${when}` : ""}${off}. Open ${p.who}`}>${body}</button>`;
+              : html`<button class=${cls} @click=${(e) => this._openMark(p.sid, e)} aria-label=${`${p.who}: ${p.hs.map((s) => [s.r.name, when(s)].filter(Boolean).join(", ")).join("; ")}${off}. Open ${p.who}`}>${body}</button>`;
           })}</div>
         </div>`;
     }
@@ -2215,7 +2232,8 @@
           ${acts.map((a, i) => this._actTile(a, i))}
         </div>`;
     }
-    /* names what is hidden: Light Zones while Cadence shows, Cadence while the zones show */
+    /* names what is hidden: Light Zones while Cadence shows, Cadence while the zones show; and Cadence all the time while the card's own
+       storyline has no panel to swap with: a press opens its pop-up then, and it is the switch that brings the zones back */
     _zoneTile(m, st, zopen, missing) {
       const h = this._hass;
       const { lit, lights, n } = this._lit();
@@ -2235,7 +2253,7 @@
       }
       const color = m ? STATE_COLOR[st] : "var(--cad-off)";
       const icon = m ? STATE_ICON[st] : "mdi:robot-off-outline";
-      const showCad = zopen;
+      const showCad = zopen || !auto;
       const tap = () => (auto ? this._setZones(!zopen) : this._openSheet("now", null, own));
       const label = showCad ? (auto ? `Show Cadence: ${cName}, ${cSub}` : `${cName}, ${cSub}. Open Cadence`) : `Show ${zTitle}: ${zSub}`;
       return html`
@@ -2532,6 +2550,7 @@
         .k-day { min-height: 44px; }
         .k-ev, .k-sun, .k-dfl { min-height: 40px; }
         .k-mk { min-height: 28px; }
+        .k-mk > .blk { z-index: 1; }   /* its words over the next row, so that their press target is not covered there; its band stays behind */
         .k-now { min-height: 36px; }
         .chap > .row:not(.k-ch):last-child { --air: 8px; padding-bottom: var(--air); }
         .tl > .chap:last-child > .row:last-child > .band { align-self: start; height: 0; margin-bottom: 0; }
@@ -2539,7 +2558,7 @@
         .k-mk .node { visibility: hidden; }
         .k-mk .t { font-size: 10px; font-weight: 400; }
         .k-mk.b-lit > .band::before { content: ""; position: absolute; left: calc(-1 * var(--bw)); top: -1px; width: var(--bw); height: 2px; background: var(--c); }   /* no node covers the seam here */
-        .k-mk .blk { flex-flow: row wrap; gap: 8px 12px; margin: 0 0 0 4px; padding: 10px 10px 0; }
+        .k-mk .blk { flex-flow: row wrap; gap: 12px; margin: 0 0 0 4px; padding: 10px 10px 0; }
         .mk { position: relative; max-width: 100%; display: flex; align-items: center; gap: 6px; padding: 0; border: none; background: none; font-size: 11.5px; line-height: 16px; text-align: left;
           color: var(--secondary-text-color); }
         button.mk { cursor: pointer; }
@@ -2557,6 +2576,7 @@
         .lane i { width: 12px; margin: 17px 0 calc(-18px - var(--air, 0px)); background: var(--l); }   /* (1 px over the row above: no seam where a screen's pixels fall between) */
         .lane i.low { width: 3px; }
         .lane i.top { margin-top: 20px; border-radius: 6px 6px 0 0; }
+        .lane i.ends { align-self: flex-start; height: calc(100% * var(--part)); margin-bottom: 0; border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; }
         .b-ahead .lane i { background: color-mix(in srgb, var(--l) 60%, var(--bg)); }
         .tl > .chap:last-child > .row:last-child .lane i { margin-bottom: 0; }
         .laned .mk { font-size: 13.5px; color: var(--primary-text-color); }
