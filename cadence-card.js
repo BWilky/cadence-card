@@ -17,6 +17,7 @@
  *   - Hash:   #cadence  #cadence-today  #cadence-away  #cadence-screen  (#pop-up-cadence too)
  *             e.g. any tile/button with tap_action: navigate, navigation_path: "#cadence"
  *   - JS:     window.openCadenceSheet({ tab: "today" })
+ *             window.openCadenceSheet({ tab: "today", storyline: "exterior", controls: "full", name: "Exterior" })
  *             window.dispatchEvent(new CustomEvent("cadence-sheet-open", { detail: { tab: "now" } }))
  *             (browser_mod.javascript can call this on chosen browsers)
  *
@@ -46,6 +47,13 @@
  * script.cadence_command must pass on action, start, end and period_id.
  * On an older Cadence none of this shows.
  *
+ * Another storyline (Cadence 0.27.0+ can run several days beside each other): `storyline: exterior` on the tile, or
+ * in openCadenceSheet, reads sensor.cadence_exterior_status and sends its commands there; so does an `entity:` of that
+ * name alone. `controls` says what may be done to it: full (all there is for the first one), basic (Resume, and auto off
+ * and back on for today; the default) or none. script.cadence_command must pass `storyline` on: without that
+ * field nothing is sent. The pop-ups by themselves, "This screen", a card's `popup:`, the page a screen remembers and the
+ * ingress API are the first storyline's; Away is offered for another one only where it is set up there.
+ *
  * Source: https://github.com/BWilky/cadence-card. Added 26 Oct 2026.
  * 1.1.0 (14 Dec 2026): Away mode.
  * 1.1.1 (14 Dec 2026): tablets no longer pop up by default when auto mode
@@ -60,6 +68,9 @@
  *   that waits on a condition shows when it starts at the latest (Cadence 0.9.1+).
  * 1.3.0 (22 Dec 2026): a hold reads "paused", not "holding": the chip, the hero ("Paused · 32 min left") and
  *   the line on the Now page, the same words as station-cadence-view 1.13.0 and the tablet toggle.
+ * 1.4.0 (24 Dec 2026): `storyline` and `controls`: the tile and its pop-up can show and command another storyline. For every
+ *   storyline: a chapter's own end, the default beneath the day, chapters that start after midnight (the ribbon runs on to the
+ *   end of the night), and a start that light can bring forward.
  */
 (async () => {
   if (window.__cadenceCard) return;
@@ -75,7 +86,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.3.0";
+  const VERSION = "1.4.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -89,6 +100,37 @@
   const isTablet = () => Math.min(window.screen.width, window.screen.height) >= 600;
   const PALETTE = ["#f2b24a", "#6fa8dc", "#93c47d", "#e06666", "#8e7cc3", "#f6b26b", "#76a5af", "#c27ba0"];
   const STATE_COLOR = { auto: "var(--cad-auto)", hold: "var(--cad-hold)", off: "var(--cad-off)", idle: "var(--cad-idle)" };
+
+  /* ---------- storylines: Cadence can run several days beside each other (0.27.0+). null is the first, which needs no naming ---------- */
+  const CONTROLS = ["full", "basic", "none"];
+  const entities = new Map(); // storyline -> its status entity, where a card's `entity` gives it another name
+  const eidOf = (sid) => entities.get(sid) || (sid ? `sensor.cadence_${sid}_status` : DEF.entity);
+  /* the storyline an entity is the status of, by its name: null for the first, undefined for any other name */
+  function sidOf(entity) {
+    if (entity === DEF.entity) return null;
+    const sid = String(entity || "").match(/^sensor\.cadence_([a-z0-9_]{1,32})_status$/)?.[1];
+    return sid === "main" ? null : sid;
+  }
+  /* Which storyline a card's config or a call of openCadenceSheet is about, and what may be done to it: {sid, name, controls}.
+     Throws, in words, on one that cannot be: it must never turn into the first storyline, or into more controls. */
+  function storyOf({ storyline, entity, name, controls }) {
+    const named = sidOf(entity), sid = storyline == null ? named ?? null : String(storyline);
+    if (storyline != null) {
+      if (!sid) throw new Error('"storyline" does not say which storyline: give it as Cadence has it, such as "exterior"');
+      if (!/^[a-z0-9_]{1,32}$/.test(sid)) throw new Error(`"storyline" is small letters, digits and _, at most 32 of them, not "${sid}"`);
+      if (sid === "main") throw new Error('"storyline" is for the others: the first storyline is shown without being named');
+      if (named !== undefined && named !== sid) throw new Error("entity and storyline name two different storylines");
+    }
+    if (controls != null && !CONTROLS.includes(controls)) throw new Error(`"controls" is full, basic or none, not "${controls}"`);
+    if (!sid && controls != null) throw new Error('"controls" is for another storyline: for the first one there are none');
+    return { sid, name: sid && name ? String(name) : null, controls: sid ? controls ?? "basic" : "full" };
+  }
+  /* what a storyline is called: as given, else as its entity is named ("Cadence (Exterior)"), else by its id; "" for the first */
+  function whoOf(hass, { sid, name }) {
+    if (!sid) return "";
+    const fn = String(hass?.states?.[eidOf(sid)]?.attributes?.friendly_name || "");
+    return name || fn.match(/^Cadence \((.+)\)$/)?.[1] || cap(sid.replace(/_+/g, " ").trim());
+  }
 
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -178,10 +220,13 @@
   const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
   /* ---------- the model (one shape for both data sources) ---------- */
-  function norm(state, a) {
+  const isDefault = (id) => String(id ?? "").startsWith("default:"); // the chapter that runs beneath the day, while no other does
+  function norm(state, a, sid = null) {
     // copies: never touch Home Assistant's own state objects
-    const tl = (a.timeline || []).filter((r) => r && r.enabled !== false)
-      .map((r, i) => ({ ...r, color: r.color || PALETTE[i % PALETTE.length], variants: r.variants || [] }));
+    const rows = (list, from) => list.filter((r) => r && r.enabled !== false)
+      .map((r, i) => ({ ...r, color: r.color || PALETTE[(from + i) % PALETTE.length], variants: r.variants || [] }));
+    const tl = rows(a.timeline || [], 0), after = rows(Array.isArray(a.after_midnight) ? a.after_midnight : [], tl.length);
+    const beneath = a.beneath?.name ? { id: `default:${a.beneath.id}`, name: a.beneath.name, color: a.beneath.color || null } : null;
     return {
       state, version: a.version, date: a.date, dry_run: !!a.dry_run, ha_connected: a.ha_connected !== false,
       auto_active: !!a.auto_active, auto_reason: a.auto_reason || "", auto_override: a.auto_override || "none",
@@ -195,6 +240,10 @@
       away: normAway(a.away),
       // run only when occupied: where the building stands (null on other days)
       presence: a.presence && typeof a.presence === "object" ? a.presence : null,
+      // Cadence 0.23.0+: the default beneath the day {id, name, color}; 0.24.0+: tonight's chapters that start after midnight
+      beneath, after, tomorrow: a.tomorrow && typeof a.tomorrow === "object" ? a.tomorrow : null,
+      // whether the day says how its night goes and when its chapters end (dayOf)
+      nights: !!(sid || beneath || after.length || a.carry_over?.since || tl.some((r) => r.end || r.end_pending)),
     };
   }
   /* Away mode: undefined on Cadence older than 0.9.0, and then no Away UI shows anywhere */
@@ -203,9 +252,13 @@
     const periods = (Array.isArray(w.periods) ? w.periods : []).filter((p) => p && p.start && p.end);
     return { ...w, configured: !!w.configured, active: !!w.active, state: w.active ? w.state || "away" : null, periods, problem: w.problem || null };
   }
+  /* whether there is a day to draw: chapters, or the default alone */
+  const hasDay = (m) => !!(m.timeline.length || m.after.length || m.beneath);
+  /* a chapter of today or tonight, by its id */
+  const rowOf = (m, id) => m.timeline.find((r) => r.id === id) || m.after.find((r) => r.id === id);
   const stateOf = (s) => (!s.auto_active ? "off" : s.hold?.active ? "hold" : !s.chapter ? "idle" : "auto");
 
-  /* ---------- fallback: the app's ingress API (admins only) ---------- */
+  /* ---------- fallback: the app's ingress API (admins only, and the first storyline only) ---------- */
   const Ingress = {
     status: "idle", // idle | finding | ready | failed
     url: null, slug: null, version: null, model: null, err: null,
@@ -275,6 +328,12 @@
           this.settingsAt = Date.now();
         }
         const day = (days || [])[0] || {};
+        const row = (r) => ({
+          id: r.chapter_id, name: r.name, color: r.color, kind: r.kind, start: r.start, nominal: r.nominal, latest: r.latest,
+          end: r.end, end_pending: r.end_pending, light_from: r.light_from,
+          pending: r.pending_condition, enabled: r.enabled, fade: r.fade_minutes, held_by: r.held_by, forced: r.forced_variant,
+          variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label })),
+        });
         this.model = norm(stateOf(s), {
           version: this.version, date: s.date, dry_run: s.dry_run, ha_connected: s.ha_connected,
           auto_active: s.auto_active, auto_reason: s.auto_reason, auto_override: s.auto_override,
@@ -287,11 +346,7 @@
           chapter_hold: s.chapter_hold ? { chapter: s.chapter_hold.chapter_id, label: s.chapter_hold.label, until: s.chapter_hold.until } : null,
           carry_over: s.carry_over, sky: s.sky?.state, weather: s.sky?.weather, motion: s.motion?.active,
           occupied: s.occupied, asleep: s.asleep, sunrise: s.sun?.sunrise, sunset: s.sun?.sunset, away: s.away, presence: s.presence,
-          timeline: (s.timeline || []).map((r) => ({
-            id: r.chapter_id, name: r.name, color: r.color, kind: r.kind, start: r.start, nominal: r.nominal, latest: r.latest,
-            pending: r.pending_condition, enabled: r.enabled, fade: r.fade_minutes, held_by: r.held_by, forced: r.forced_variant,
-            variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label })),
-          })),
+          timeline: (s.timeline || []).map(row), after_midnight: (s.after_midnight || []).map(row), beneath: s.beneath, tomorrow: s.tomorrow,
         });
         window.dispatchEvent(new Event("cadence-data"));
       } catch (e) {
@@ -322,15 +377,15 @@
     },
   };
 
-  let entityId = DEF.entity;
-  /* { m, via }: via = entity | ingress | loading | offline | missing */
-  function current(hass) {
-    const st = hass?.states?.[entityId];
+  const seen = new Map(); // storyline -> {st, m}: its state as last read, and the model made of it
+  /* { m, via }: via = entity | ingress | loading | offline | missing. sid: which storyline, null for the first */
+  function current(hass, sid = null) {
+    const st = hass?.states?.[eidOf(sid)];
     if (st && !DEAD.includes(st.state)) {
-      if (st !== current._st) { current._st = st; current._m = norm(st.state, st.attributes || {}); }
-      return { m: current._m, via: "entity" };
+      if (st !== seen.get(sid)?.st) seen.set(sid, { st, m: norm(st.state, st.attributes || {}, sid) });
+      return { m: seen.get(sid).m, via: "entity" };
     }
-    if (hass?.user?.is_admin) {
+    if (!sid && hass?.user?.is_admin) {
       Ingress.touch(hass);
       if (Ingress.model) return { m: Ingress.model, via: "ingress" };
       if (Ingress.status === "finding" || (Ingress.status === "ready" && !Ingress.model)) return { m: null, via: "loading" };
@@ -338,13 +393,86 @@
     return { m: null, via: st ? "offline" : "missing" };
   }
 
-  async function command(hass, data, via) {
-    if (via === "ingress") return Ingress.command(hass, data);
+  /* A command for the first storyline goes out as it is given. One for another names it, and only a script that has a
+     `storyline` field passes that on: one without would hand the command to the first, so then nothing is sent. */
+  async function command(hass, data, via, sid = null) {
     const script = DEF.script;
+    if (sid) {
+      data = { ...data, storyline: sid };
+      if (hass.states[script] && !hass.services?.script?.[script.split(".")[1]]?.fields?.storyline) throw new Error(`${script} does not pass "storyline" on yet: see the README`);
+    } else if (via === "ingress") return Ingress.command(hass, data);
     if (hass.states[script]) {
       return hass.callService("script", script.split(".")[1], Object.fromEntries(Object.entries(data).filter(([, v]) => v != null && v !== "")));
     }
     return hass.callWS({ type: "fire_event", event_type: DEF.event, event_data: data });
+  }
+
+  /* ---------- the day in pieces ----------
+     {nowMin, pieces, rows}. pieces, in time order: {k, r, a, b, cur, past, open, own, pre}; a and b: from and to, in minutes since the
+     day's midnight (a: null for a chapter with no time at all). Today's chapters are pieces, each to the next one's start. Where the
+     day says more (Cadence 0.23.0+):
+     - a chapter ends at its own `end`, unless the next one comes before it: `own`. open: nobody can say yet when it ends.
+     - k "dfl" is the default beneath the day, where it runs; "ch" is a chapter.
+     - tonight's chapters after midnight come last, from 1440 on. Last night's comes first, from its own time (`carry_over.since`).
+     - pre: what runs on from before midnight. The ribbon draws it, but it is no row of the list: rows are the pieces without it.
+     Worked out once a minute, or when the status changes. */
+  function dayOf(hass, m) {
+    const minute = Math.floor(Date.now() / 60000);
+    if (m.day?.minute === minute) return m.day;
+    const np = nowParts(hass), nowMin = np.date === m.date ? np.min : null, ch = m.chapter;
+    const at = (iso) => { const t = minOf(iso); return t == null ? null : daysBetween(m.date, String(iso).slice(0, 10)) * 1440 + t; };
+    const heads = m.timeline.map((r) => ({ k: "ch", r, a: minOf(r.start || r.nominal) }));
+    let bound = Infinity;
+    if (m.nights) bound = theNight(m, nowMin, at, heads);
+    heads.sort((x, y) => (x.a ?? 9999) - (y.a ?? 9999));
+    const endOf = (h) => { const e = at(h.r.end); return e > h.a ? e : null; }; // a chapter's own end
+    if (m.beneath) { // where a chapter ends and none starts, the default takes over
+      for (let i = heads.length - 1; i >= 0; i--) {
+        const e = endOf(heads[i]), n = heads[i + 1];
+        if (e != null && n?.k !== "dfl" && e < (n?.a ?? 1440)) heads.splice(i + 1, 0, { k: "dfl", r: { ...m.beneath, start: heads[i].r.end }, a: e });
+      }
+    }
+    // the default, while it runs: where it last took over (a chapter that waits may have been due since)
+    let dfl = -1;
+    if (isDefault(ch?.id) && nowMin != null) heads.forEach((h, i) => { if (h.k === "dfl" && !h.r.pending && h.a <= nowMin) dfl = i; });
+    const pieces = heads.map((h, i) => {
+      const n = heads[i + 1], e = endOf(h), own = e != null && e <= (n?.a ?? Infinity);
+      const b = own ? e : n ? n.a ?? 1440 : h.a >= 1440 ? (isFinite(bound) ? bound : null) : 1440;
+      // which one runs: by its start. (On a day that says nothing of its night, by the time of day alone, as always)
+      const cur = !ch ? false : h.k === "dfl" ? i === dfl
+        : h.pre ? ch.id === h.r.id && at(ch.start) < 0
+        : ch.id === h.r.id && (m.nights ? at(ch.start) === at(h.r.start) : minOf(ch.start) === minOf(h.r.start));
+      return { ...h, b, cur, own: own ? h.r.end : null, open: h.open || (!own && !!h.r.end_pending),
+        past: !cur && nowMin != null && h.a != null && b != null && b <= nowMin && !h.r.pending };
+    });
+    m.day = { minute, nowMin, pieces, rows: pieces.filter((x) => !x.pre) };
+    return m.day;
+  }
+  /* What the day says of its night and of the default, beside today's own chapters: added to the heads. Gives back when tomorrow's
+     first chapter starts: tonight's last one runs until then, and one that would start after it does not run at all */
+  function theNight(m, nowMin, at, heads) {
+    const ch = m.chapter, co = m.carry_over, nx = m.next, sinceYesterday = isDefault(ch?.id) && at(ch.start) < 0;
+    const add = (k, r, a, more) => heads[more?.pre ? "unshift" : "push"]({ k, r: { variants: [], kind: "clock", ...r }, a, ...more });
+    const same = (id) => { const { start, nominal, latest, end, end_pending, light_from, pending, day, ...r } = m.after.find((x) => x.id === id) || {}; return r; }; // a chapter's looks and colour, none of its times
+    const runsOn = !!co && ch?.id === co.chapter_id && (co.since ? at(ch.start) === at(co.since) : at(ch.start) < 0);
+    const waits = isDefault(nx?.id) && nx.pending; // the end of the chapter running, which nobody can say yet
+    const ends = runsOn && waits ? { end: null, end_pending: true } : { end: co?.until };
+    if (co && !(sinceYesterday && !isDefault(co.chapter_id))) add(isDefault(co.chapter_id) ? "dfl" : "ch", { ...same(co.chapter_id), id: co.chapter_id, name: co.name, ...(co.color ? { color: co.color } : {}), start: co.since || null, ...ends }, co.since ? at(co.since) : 0, { pre: !co.since });
+    else if (isDefault(ch?.id) || (m.beneath && !(at(ch?.start) < 0))) add("dfl", { ...(m.beneath || ch), start: null }, 0, { pre: true }); // nothing ran over midnight: the default did
+    if (nowMin != null && isDefault(ch?.id) && at(ch.start) >= 0 && !heads.some((h) => h.k === "dfl" && !h.pre && h.a === at(ch.start))) add("dfl", ch, at(ch.start));
+    const na = at(nx?.at); // what comes next, where no list has it: the default after an end that waits, or last night's chapter still to come
+    if (nowMin != null && nx?.name && na >= 0 && na < 1440 && (nx.pending || na > nowMin)) {
+      const r = { id: nx.id, name: nx.name, start: nx.pending ? null : nx.at, nominal: nx.at, pending: !!nx.pending };
+      if (isDefault(nx.id)) { if (nx.pending) add("dfl", { ...(m.beneath || {}), ...r }, na); }
+      else if ((!ch || isDefault(ch.id) || runsOn) && !heads.some((h) => h.r.id === nx.id && Math.abs(h.a - na) < 720)) add("ch", { ...same(nx.id), ...r }, na, { open: true });
+    }
+    const list = m.tomorrow && (Array.isArray(m.tomorrow.chapters) ? m.tomorrow.chapters : []).filter((c) => at(c?.nominal) != null);
+    const bound = Math.min(Infinity, ...(list || []).filter((c) => !c.latest && !/^(motion|asleep|sensor)$/.test(c.kind)).map((c) => at(c.nominal)));
+    for (const r of m.after) {
+      const a = at(r.start || r.nominal);
+      if (a >= 1440 && a < bound && (!list || list.length || r.end || r.end_pending)) heads.push({ k: "ch", r, a });
+    }
+    return bound;
   }
 
   /* ---------- words ---------- */
@@ -460,14 +588,19 @@
   function nextText(hass, m) {
     const n = m.next;
     if (!n) return "";
-    const ch = m.timeline.find((r) => r.id === n.id);
+    const ch = rowOf(m, n.id);
     if (n.pending) {
+      if (isDefault(n.id)) return "when it is ready"; // after a chapter whose end waits
       const k = ch?.kind;
       return (k === "motion" ? "waiting for motion" : k === "asleep" ? "when the building falls asleep" : k === "sensor" ? "waiting for its sensor" : "waiting")
         + (ch?.latest ? ` · by ${fmtT(hass, ch.latest)}` : "");   // Cadence 0.9.1+ says when it starts at the latest
     }
+    if (ch && soonerBy(ch) && Date.parse(ch.start) === Date.parse(n.at)) return sooner(hass, ch);
     return n.at ? `${fmtT(hass, n.at)} · ${until(n.at)}` : "";
   }
+  /* a start by the sun that light can bring forward (Cadence 0.25.0+), until it has started: "5:33 PM, or sooner from 2:33 PM" */
+  const soonerBy = (r) => !!r.light_from && Date.parse(r.start || r.nominal) > Date.now();
+  const sooner = (hass, r) => `${fmtT(hass, r.start || r.nominal)}, or sooner from ${fmtT(hass, r.light_from)}`;
 
   /* ---------- away mode (Cadence 0.9.0+): the same words on the tile, Now and the Away page ---------- */
   const AWAY_ICON = "mdi:home-export-outline";
@@ -502,7 +635,7 @@
     if (p.current) return `Away until ${fmtDay(hass, p.end)} · ${m.auto_active ? "not running yet" : "waiting for auto mode"}`;
     return awaySpan(hass, p);
   }
-  const lastCommand = (hass) => hass?.states?.[entityId]?.attributes?.last_command || null;
+  const lastCommand = (hass, sid = null) => hass?.states?.[eidOf(sid)]?.attributes?.last_command || null;
 
   /* ---------- pop-up preferences (per screen) ---------- */
   // nothing opens on its own unless Home Assistant asks; a screen opts in to the rest under "This screen"
@@ -567,6 +700,12 @@
     .blk.cur { background: color-mix(in srgb, var(--c) 52%, transparent); }
     .blk.wait { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 22%, transparent) 0 5px, transparent 5px 10px); }
     .blk.past { opacity: 0.55; }
+    /* the default beneath the day; a chapter nobody can say the end of yet; one that is not pressed */
+    .blk.dfl { background: color-mix(in srgb, var(--c) 12%, transparent); border-left-color: color-mix(in srgb, var(--c) 45%, transparent); font-weight: 500; color: var(--secondary-text-color); }
+    .blk.dfl.cur { background: color-mix(in srgb, var(--c) 24%, transparent); }
+    .blk.dfl.wait { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 14%, transparent) 0 5px, transparent 5px 10px); }
+    .blk.open { background: linear-gradient(90deg, color-mix(in srgb, var(--c) 40%, transparent), color-mix(in srgb, var(--c) 8%, transparent)); }
+    .blk.still, .blk.dfl { cursor: default; }
     .rb.mini .blk { padding: 0; font-size: 0; cursor: inherit; }
     .band { position: absolute; top: 0; bottom: 0; background: var(--cad-auto); opacity: 0.85; }
     .band.entity { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--cad-auto) 70%, transparent) 0 3px, transparent 3px 7px); opacity: 1; }
@@ -598,6 +737,8 @@
     .fc .blk.cur { background: color-mix(in srgb, var(--c) 30%, transparent); }
     .fc .done { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--c) 34%, transparent); pointer-events: none; }
     .fc.gap .blk { cursor: default; font-weight: 500; }
+    .fc .blk.dfl.cur { background: color-mix(in srgb, var(--c) 12%, transparent); }
+    .fc.tail .fa { visibility: hidden; }
     .fc:first-child .blk { border-radius: 8px 0 0 8px; }
     .fc:last-child .blk { border-radius: 0 8px 8px 0; }
     .fc:first-child:last-child .blk { border-radius: 8px; }
@@ -617,50 +758,49 @@
     .legend i.none { background: var(--soft2); }
   `;
 
-  /* Draw the day: chapters on top, auto-mode band underneath, sun and now */
+  /* Draw the day: chapters on top, auto-mode band underneath, sun and now. With chapters after midnight it runs on to the end of the
+     night, until noon at the latest; the band is today's only: what auto mode does tomorrow is not known here */
   function ribbon(hass, m, { mini = false, fit = false, onPick } = {}) {
-    const now = nowParts(hass);
-    const today = now.date === m.date;
-    const nowMin = today ? now.min : null;
-    const pct = (min) => `${(Math.max(0, Math.min(1440, min)) / 1440) * 100}%`;
-    const rows = m.timeline
-      .map((r) => ({ r, a: minOf(r.start || r.nominal) }))
-      .filter((x) => x.a != null)
-      .sort((x, y) => x.a - y.a);
-    const blocks = rows.map((x, i) => ({ ...x, b: i + 1 < rows.length ? rows[i + 1].a : 1440 })).filter((x) => x.b > x.a);
+    const { nowMin, pieces } = dayOf(hass, m), timed = pieces.filter((x) => x.a != null);
+    const total = Math.min(2160, Math.max(1440, ...timed.map((x) => x.b ?? x.a + 120)));
+    const pct = (min) => `${(Math.max(0, Math.min(total, min)) / total) * 100}%`;
+    const blocks = timed.map((x) => ({ ...x, b: Math.min(total, x.b ?? total) })).filter((x) => x.b > x.a);
     const sr = minOf(m.sunrise), ss = minOf(m.sunset);
     const band = autoBand(m);
     if (fit && !mini && blocks.length) return ribbonFit(hass, m, { blocks, band, nowMin, onPick });
     const nearSun = (min) => [sr, ss].some((x) => x != null && Math.abs(x - min) < 80);
-    const hours = mini ? [] : [0, 6, 12, 18, 24].filter((h) => h === 0 || h === 24 || !nearSun(h * 60));
+    const hours = mini ? [] : [0, 6, 12, 18, 24, 30, 36].filter((h) => h === 0 || h === 24 || (h * 60 <= total && !nearSun(h * 60)));
+    const bands = band.map((x) => html`<div class="band ${x.kind}" style="left:${(x.a / 1440) * 100}%;width:${((x.b - x.a) / 1440) * 100}%"></div>`);
     return html`
       <div class="rb ${mini ? "mini" : ""} ${m.auto_active ? "" : "off"}" role="img"
-        aria-label=${`Today: ${blocks.map((x) => `${x.r.name} ${minLabel(hass, x.a)}`).join(", ")}`}>
+        aria-label=${`Today: ${blocks.map((x) => `${x.r.name} ${fromWhen(hass, x)}`).join(", ")}`}>
         <div class="rb-row rb-ch">
           ${sr != null ? html`<div class="night" style="left:0;width:${pct(sr)}"></div>` : ""}
-          ${ss != null ? html`<div class="night" style="left:${pct(ss)};right:0"></div>` : ""}
+          ${ss != null ? html`<div class="night" style="left:${pct(ss)};right:${sr != null && total > 1440 + sr ? pct(total - 1440 - sr) : 0}"></div>` : ""}
           ${blocks.map((x) => {
-            const cur = m.chapter && m.chapter.id === x.r.id && minOf(m.chapter.start) === minOf(x.r.start);
             const past = nowMin != null && x.b <= nowMin;
-            const w = ((x.b - x.a) / 1440) * 100;
-            return html`<div class="blk ${cur ? "cur" : ""} ${x.r.pending ? "wait" : ""} ${past ? "past" : ""}"
-              style="--c:${x.r.color};left:${pct(x.a)};width:${w}%"
-              title="${x.r.name} · ${minLabel(hass, x.a)}"
-              @click=${onPick ? () => onPick(x.r) : null}>${!mini && w > 7 ? x.r.name : ""}</div>`;
+            const w = ((x.b - x.a) / total) * 100;
+            return html`<div class="${blkClass(x, past)} ${mini || pickable(x, onPick) ? "" : "still"}"
+              style="--c:${x.r.color || "var(--cad-idle)"};left:${pct(x.a)};width:${w}%"
+              title="${x.r.name} · ${fromWhen(hass, x)}"
+              @click=${pickable(x, onPick) ? () => onPick(x.r) : null}>${!mini && w > 7 ? x.r.name : ""}</div>`;
           })}
         </div>
-        <div class="rb-row rb-auto">
-          ${band.map((x) => html`<div class="band ${x.kind}" style="left:${pct(x.a)};width:${((x.b - x.a) / 1440) * 100}%"></div>`)}
-        </div>
+        ${total > 1440 ? html`<div class="rb-row rb-auto" style="width:${pct(1440)}">${bands}</div>` : html`<div class="rb-row rb-auto">${bands}</div>`}
         ${nowMin != null ? html`<div class="now" style="left:${pct(nowMin)}"></div>` : ""}
         ${hours.length ? html`
           <div class="hours">
-            ${hours.map((h) => html`<span style="left:${pct(h * 60)}">${h === 24 ? "" : minLabel(hass, h * 60).replace(":00", "")}</span>`)}
+            ${hours.map((h) => html`<span style="left:${pct(h * 60)}">${h * 60 === total ? "" : minLabel(hass, h * 60).replace(":00", "")}</span>`)}
             ${sr != null ? html`<span class="sun" style="left:${pct(sr)}"><ha-icon icon="mdi:weather-sunset-up"></ha-icon></span>` : ""}
             ${ss != null ? html`<span class="sun" style="left:${pct(ss)}"><ha-icon icon="mdi:weather-sunset-down"></ha-icon></span>` : ""}
           </div>` : ""}
       </div>`;
   }
+
+  /* a block of either ribbon: its classes, whether it can be pressed (what runs from yesterday and the default cannot), and since when it runs */
+  const blkClass = (x, past) => `blk ${x.k === "dfl" ? "dfl" : ""} ${x.cur ? "cur" : ""} ${x.r.pending ? "wait" : ""} ${x.open ? "open" : ""} ${past ? "past" : ""}`;
+  const pickable = (x, onPick) => !!onPick && x.k === "ch" && !x.pre;
+  const fromWhen = (hass, x) => (x.pre ? "from yesterday" : minLabel(hass, x.a));
 
   /* The fitted ribbon scrolls: fade the side that has more, and keep now in the middle until someone moves it
      (then leave it alone for a minute). Called by the sheet after each render. */
@@ -681,9 +821,11 @@
   /* The fitted day: one column per chapter (its name, the auto band under it, its start time). Each piece
      of the band and the now line is placed inside its own column, so they stay true to the chapter they
      fall in while the columns themselves are not to scale. A chapter is one plain block: no coloured edge
-     and no night tint, which both read as another chapter starting. */
+     and no night tint, which both read as another chapter starting. Where nothing runs there is a plain column with no name. */
   function ribbonFit(hass, m, { blocks, band, nowMin, onPick }) {
-    const cols = blocks[0].a > 0 ? [{ gap: true, a: 0, b: blocks[0].a, r: { name: m.carry_over?.name || "", color: "var(--cad-idle)" } }, ...blocks] : blocks;
+    const cols = [], gap = (a, b, name = "") => { if (b > a) cols.push({ gap: true, a, b, r: { name, color: "var(--cad-idle)" } }); };
+    gap(0, blocks[0].a, m.nights ? "" : m.carry_over?.name);
+    blocks.forEach((x, i) => { cols.push(x); gap(x.b, blocks[i + 1]?.a ?? 1440); });
     const time = (x) => `${x.r.pending ? "~" : ""}${minLabel(hass, x.a).replace(":00", "")}`;
     // the parts of spans that fall inside one column, as left / width in percent of it
     const inside = (spans, x) => spans
@@ -692,18 +834,17 @@
       .map((n) => ({ ...n, style: `left:${((n.a - x.a) / (x.b - x.a)) * 100}%;width:${((n.b - n.a) / (x.b - x.a)) * 100}%` }));
     return html`
       <div class="rb ${m.auto_active ? "" : "off"}" role="img"
-        aria-label=${`Today: ${blocks.map((x) => `${x.r.name} ${minLabel(hass, x.a)}`).join(", ")}`}>
+        aria-label=${`Today: ${blocks.map((x) => `${x.r.name} ${fromWhen(hass, x)}`).join(", ")}`}>
         <div class="rb-fit" @scroll=${(e) => fitEdges(e.currentTarget)}
           @pointerdown=${fitTouched} @touchstart=${fitTouched} @wheel=${fitTouched}>
           ${cols.map((x) => {
-            const cur = !x.gap && m.chapter && m.chapter.id === x.r.id && minOf(m.chapter.start) === minOf(x.r.start);
             const past = nowMin != null && x.b <= nowMin;
             const here = nowMin != null && nowMin >= x.a && nowMin < x.b;
             const nowAt = here ? ((nowMin - x.a) / (x.b - x.a)) * 100 : 0;
             return html`
-              <div class="fc ${x.gap ? "gap" : ""} ${cur ? "cur" : ""}" style="--c:${x.r.color};--d:${x.b - x.a};flex-grow:${x.b - x.a}">
-                <div class="blk ${cur ? "cur" : ""} ${x.r.pending ? "wait" : ""} ${past ? "past" : ""}"
-                  title="${x.r.name} · ${minLabel(hass, x.a)}" @click=${onPick && !x.gap ? () => onPick(x.r) : null}>
+              <div class="fc ${x.gap ? "gap" : ""} ${x.cur ? "cur" : ""} ${x.a >= 1440 ? "tail" : ""}" style="--c:${x.r.color || "var(--cad-idle)"};--d:${x.b - x.a};flex-grow:${x.b - x.a}">
+                <div class="${blkClass(x, past)} ${x.gap || pickable(x, onPick) ? "" : "still"}"
+                  title="${x.r.name} · ${fromWhen(hass, x)}" @click=${pickable(x, onPick) ? () => onPick(x.r) : null}>
                   ${here ? html`<div class="done" style="width:${nowAt}%"></div>` : ""}
                   <span>${x.r.name}</span>
                 </div>
@@ -726,7 +867,7 @@
         _tab: { state: true }, _dialog: { state: true }, _closing: { state: true },
         _sheetY: { state: true }, _subY: { state: true }, _sub: { state: true }, _subClosing: { state: true },
         _confirm: { state: true }, _toastMsg: { state: true }, _pend: { state: true }, _tick: { state: true }, _reason: { state: true },
-        _aw: { state: true }, _awayBusy: { state: true }, _awayErr: { state: true },
+        _aw: { state: true }, _awayBusy: { state: true }, _awayErr: { state: true }, _busy: { state: true }, _story: { state: true },
       };
     }
 
@@ -747,6 +888,21 @@
       this._aw = {}; // away time being added: { start: "" = today | date, days: n | 0, end: date | "" }
       this._awayBusy = null; // the away action Cadence has not answered yet
       this._awayErr = null; // why Cadence refused the last away command
+      this._story = storyOf({}); // whose this is: {sid, name, controls}, for as long as it is open (openSheet)
+      this._busy = false; // another storyline's command waits for its answer
+      this._deaf = 0; // just changed over from another storyline: no press until then, it was meant for what was there
+      this.addEventListener("click", (e) => { if (performance.now() < this._deaf) { e.stopPropagation(); e.preventDefault(); } }, true);
+    }
+    /* the storyline's state: { m, via } */
+    _read() { return this._story.bad ? { m: null, via: "bad" } : current(this.hass, this._story.sid); }
+    get _who() { return whoOf(this.hass, this._story); }
+    get _title() { return this._who ? `Cadence · ${this._who}` : "Cadence"; }
+    /* what may be done, by its `controls`: "all", or "basic" (Resume, and auto off and on for today) */
+    _may(what) { const c = this._story.controls; return c === "full" || (what === "basic" && c === "basic"); }
+    /* whether it has a page: for another storyline there is no This screen, and Away only where it is set up there */
+    _has(tab, m) {
+      const { sid, bad } = this._story;
+      return tab === "now" || (!bad && (tab === "today" || (tab === "away" ? !!m?.away && (!sid || m.away.configured) : !sid)));
     }
 
     connectedCallback() {
@@ -805,7 +961,7 @@
     }
     openTab(tab) {
       if (!TABS.includes(tab)) return;
-      if (tab === "away" && !current(this.hass).m?.away) tab = "now"; // Cadence older than 0.9.0
+      if (!this._has(tab, this._read().m)) tab = "now"; // (Away too, on a Cadence older than 0.9.0)
       if (!this._dialog && (tab === "screen" || tab === "away")) { this._sub = { kind: tab }; return; }
       this._setTab(tab, false);
     }
@@ -813,7 +969,7 @@
       if (tab === this._tab) return;
       if (feel) haptic("selection");
       this._tab = tab;
-      if (tab !== "away") store.set(TAB_KEY, tab); // a screen never opens on Away by itself
+      if (tab !== "away" && !this._story.sid) store.set(TAB_KEY, tab); // a screen never opens on Away by itself
       this.renderRoot?.querySelector(".body")?.scrollTo?.({ top: 0 });
     }
     _openSub(sub) { haptic("light"); this._subClosing = false; this._subY = 0; this._sub = sub; }
@@ -835,7 +991,8 @@
 
     /* ---------- actions ---------- */
     _send(data, okMsg) {
-      const { via } = current(this.hass);
+      if (this._story.sid) return this._sendOther(data, okMsg);
+      const { via } = this._read();
       return Promise.resolve(command(this.hass, data, via)).then(
         () => { if (okMsg) this._toast(okMsg); return true; },
         (err) => {
@@ -846,9 +1003,33 @@
           return false;
         });
     }
+    /* another storyline's: like station-cadence-view, wait for Cadence's own answer and show it as it is, a refusal too */
+    async _sendOther(data, okMsg) {
+      if (this._busy) return false;
+      this._busy = true;
+      const res = await this._asked(data);
+      this._busy = false;
+      if (!res.ok) this._pend = null;
+      if (!this.isConnected) return res.ok; // closed meanwhile, or another storyline's now
+      haptic(res.ok ? "success" : "failure");
+      this._toast(res.message || (res.ok ? okMsg || "Done" : "Cadence refused that"), true);
+      return res.ok;
+    }
+    /* send, then wait for Cadence's own answer (last_command, of the storyline addressed): {ok, message} */
+    async _asked(data) {
+      const { sid } = this._story, { via } = this._read();
+      const before = Date.parse(lastCommand(getHass() || this.hass, sid)?.at) || 0;
+      try {
+        const r = await command(this.hass, data, via, sid);
+        return (via === "ingress" ? r : await this._answer(data.command, before, sid)) || { ok: false, message: "Cadence did not answer" };
+      } catch (err) {
+        console.warn("[cadence-card]", data, err);
+        return { ok: false, message: err?.message || "Cadence did not answer" };
+      }
+    }
     _setAuto(mode, m) {
-      const cur = this._shownAuto(m);
-      if (mode === cur) return;
+      const cur = this._shownAuto(m), who = this._who;
+      if (mode === cur || !this._may(mode === "none" ? "all" : "basic")) return;
       const run = () => {
         this._pend = { mode, ts: Date.now() };
         setTimeout(() => { this._pend = null; }, 6000);
@@ -857,19 +1038,21 @@
       };
       if (mode === "none") { haptic("medium"); run(); return; }
       this._ask(mode === "on"
-        ? { icon: "mdi:robot-outline", tone: "auto", title: "Turn auto mode on for today?", text: "Cadence starts driving the lights and music right away and keeps the chapters going until midnight.", go: "Turn on" }
-        : { icon: "mdi:robot-off-outline", tone: "danger", title: "Turn auto mode off for today?", text: "Cadence stops changing lights and music until midnight. Everything stays as it is now.", go: "Turn off" },
+        ? { icon: "mdi:robot-outline", tone: "auto", title: `Turn auto mode on for ${who ? `${who} ` : ""}today?`, text: who ? `Cadence starts driving ${who} right away and keeps its chapters going until midnight.` : "Cadence starts driving the lights and music right away and keeps the chapters going until midnight.", go: "Turn on" }
+        : { icon: "mdi:robot-off-outline", tone: "danger", title: `Turn auto mode off for ${who ? `${who} ` : ""}today?`, text: `Cadence stops changing ${who || "lights and music"} until midnight. Everything stays as it is now.`, go: "Turn off" },
       run);
     }
     _resume() {
+      if (!this._may("basic")) return;
       haptic("medium");
       this._send({ command: "resume" }, "Back on the schedule");
     }
     _apply(r, variant) {
-      const name = r ? r.name : "the current chapter";
+      if (!this._may("all")) return;
+      const name = r ? r.name : "the current chapter", who = this._who;
       this._ask({
         icon: "mdi:play-circle-outline", tone: "auto",
-        title: `Start ${name}${variant ? ` · ${variant.label}` : ""} now?`,
+        title: `Start ${name}${variant ? ` · ${variant.label}` : ""}${who ? ` for ${who}` : ""} now?`,
         text: "Its scenes and music start right away. Cadence carries on from there at the next chapter.",
         go: "Start",
       }, () => {
@@ -879,21 +1062,12 @@
     }
     /* Away: send, then wait for Cadence's own answer (last_command) and show it as it is */
     async _awayCmd(data) {
-      if (this._awayBusy) return false;
-      const { via } = current(this.hass);
-      const before = Date.parse(lastCommand(getHass() || this.hass)?.at) || 0;
+      if (this._awayBusy || !this._may("all")) return false;
       this._awayBusy = data.action;
       this._awayErr = null;
-      let res;
-      try {
-        const r = await command(this.hass, { command: "away", ...data }, via);
-        res = via === "ingress" ? r : await this._answer("away", before);
-      } catch (err) {
-        console.warn("[cadence-card]", data, err);
-        res = { ok: false, message: err?.message || "Cadence did not answer" };
-      }
+      const res = await this._asked({ command: "away", ...data });
       this._awayBusy = null;
-      if (!res) res = { ok: false, message: "Cadence did not answer" };
+      if (!this.isConnected) return !!res.ok; // closed meanwhile, or another storyline's now
       const text = res.message || (res.ok ? "Done" : "Cadence refused");
       haptic(res.ok ? "success" : "failure");
       if (!res.ok) this._awayErr = text; // stays until dismissed or the next try
@@ -901,11 +1075,11 @@
       return !!res.ok;
     }
     /* the outcome of a command: a last_command of that kind, newer than what was there before; null after 6 s */
-    _answer(cmd, before) {
+    _answer(cmd, before, sid) {
       return new Promise((resolve) => {
         const t0 = Date.now();
         const look = () => {
-          const lc = lastCommand(getHass() || this.hass);
+          const lc = lastCommand(getHass() || this.hass, sid);
           if (lc && lc.command === cmd && (Date.parse(lc.at) || 0) > before) resolve(lc);
           else if (Date.now() - t0 >= 6000 || !this.isConnected) resolve(null);
           else setTimeout(look, 200);
@@ -922,10 +1096,10 @@
       this._awayCmd({ action: "now" });
     }
     _awayEnd(m) {
-      const own = m.away?.normal_template;
+      const own = m.away?.normal_template, who = this._who;
       this._ask({
-        icon: "mdi:home-import-outline", title: "End away now?",
-        text: `Away mode stops and today runs ${own || "its own template"} again. Away time scheduled for later stays.`,
+        icon: "mdi:home-import-outline", title: "End away now?", // (Away times are the whole site's: another storyline's ends the first one's too)
+        text: `${who ? `Away mode stops for the whole site, and ${who} runs ${own || "its own template"} again today.` : `Away mode stops and today runs ${own || "its own template"} again.`} Away time scheduled for later stays.`,
         go: "End away",
       }, () => this._awayCmd({ action: "end" }));
     }
@@ -949,9 +1123,11 @@
       haptic("heavy");
       c.run();
     }
+    /* what the auto switch shows: "none" (the schedule), "on" or "off"; with basic controls, which leave the schedule alone, on or off */
     _shownAuto(m) {
-      if (this._pend && Date.now() - this._pend.ts < 6000 && this._pend.mode !== m.auto_override) return this._pend.mode;
-      return m.auto_override || "none";
+      const real = this._may("all") ? m.auto_override || "none" : m.auto_active ? "on" : "off";
+      if (this._pend && Date.now() - this._pend.ts < 6000 && this._pend.mode !== real) return this._pend.mode;
+      return real;
     }
 
     /* ---------- swipe to close ---------- */
@@ -973,7 +1149,7 @@
     /* ---------- render ---------- */
     render() {
       if (!this.hass) return html``;
-      const { m, via } = current(this.hass);
+      const { m, via } = this._read();
       return this._dialog ? this._renderDialog(m, via) : this._renderSheet(m, via);
     }
 
@@ -982,15 +1158,15 @@
       const st = m?.state;
       return html`
         <div class="backdrop ${this._closing ? "closing" : ""}" @click=${() => this.close()}></div>
-        <div class="sheet ${this._closing ? "closing" : ""} ${this._sub ? "behind" : ""}" style=${style} role="dialog" aria-label="Cadence">
+        <div class="sheet ${this._closing ? "closing" : ""} ${this._sub ? "behind" : ""}" style=${style} role="dialog" aria-label=${this._title}>
           <div class="header" @pointerdown=${this._hDown} @pointermove=${this._hMove} @pointerup=${this._hUp} @pointercancel=${this._hUp}>
             <div class="grabber"></div>
             <div class="title-row">
               <ha-icon icon="mdi:movie-open-play" class="brand"></ha-icon>
-              <span class="title">Cadence</span>
+              <span class="title">${this._title}</span>
               ${m ? html`<span class="chip st" style="--sc:${STATE_COLOR[st]}"><ha-icon .icon=${STATE_ICON[st]}></ha-icon>${SHORT[st]}</span>` : ""}
-              <button class="close" @pointerdown=${(e) => e.stopPropagation()} @click=${() => this._openSub({ kind: "screen" })} aria-label="Pop-ups on this phone">
-                <ha-icon icon="mdi:cog-outline"></ha-icon></button>
+              ${this._has("screen") ? html`<button class="close" @pointerdown=${(e) => e.stopPropagation()} @click=${() => this._openSub({ kind: "screen" })} aria-label="Pop-ups on this phone">
+                <ha-icon icon="mdi:cog-outline"></ha-icon></button>` : ""}
             </div>
             ${m ? html`
               <div class="seg tabs" role="tablist" @pointerdown=${(e) => e.stopPropagation()}>
@@ -1011,16 +1187,16 @@
 
     _renderDialog(m, via) {
       const st = m?.state;
-      const tab = this._tab === "away" && !m?.away ? "now" : this._tab;
+      const tab = this._has(this._tab, m) ? this._tab : "now", who = this._who;
       const nav = [["now", "mdi:robot-outline", "Now"], ["today", "mdi:timeline-clock-outline", "Today"],
-        m?.away ? ["away", AWAY_ICON, "Away"] : null, ["screen", "mdi:tablet-dashboard", "This screen"]].filter(Boolean);
+        ["away", AWAY_ICON, "Away"], ["screen", "mdi:tablet-dashboard", "This screen"]].filter(([k]) => this._has(k, m));
       return html`
         <div class="backdrop ${this._closing ? "closing" : ""}" @click=${() => this.close()}></div>
-        <div class="dialog ${this._closing ? "closing" : ""}" role="dialog" aria-label="Cadence">
+        <div class="dialog ${this._closing ? "closing" : ""}" role="dialog" aria-label=${this._title}>
           <aside class="side">
             <div class="side-head">
               <ha-icon icon="mdi:movie-open-play" class="brand"></ha-icon>
-              <span class="side-title">Cadence</span>
+              <span class="side-title">Cadence${who ? html`<span class="side-who">${who}</span>` : ""}</span>
             </div>
             <nav role="tablist">
               ${nav.map(([k, icon, label]) => html`
@@ -1053,14 +1229,15 @@
     }
 
     _empty(via) {
-      const admin = this.hass?.user?.is_admin;
-      const msg = {
+      const admin = this.hass?.user?.is_admin, { bad } = this._story;
+      const msg = bad ? ["mdi:help-circle-outline", "This cannot be opened", bad]
+        : this._who ? ["mdi:lan-disconnect", `${this._who} is not running`, "Cadence is stopped, or does not run this one. Check it in the Cadence app under Settings → Storylines."] : {
         loading: ["mdi:progress-clock", "Asking Cadence…", "Reading the schedule from the Cadence app."],
         offline: ["mdi:lan-disconnect", "Cadence is not running", "The Cadence app stopped publishing its status. Check the app in Settings → Apps."],
         missing: ["mdi:help-circle-outline", "Cadence status not found",
           admin
-            ? `No ${entityId} yet and the Cadence app's ingress API did not answer${Ingress.err ? ` (${Ingress.err})` : ""}. Update Cadence to 0.5.0 or later.`
-            : `No ${entityId} yet. Cadence 0.5.0 or later publishes it; ask an admin to update the app.`],
+            ? `No ${eidOf(null)} yet and the Cadence app's ingress API did not answer${Ingress.err ? ` (${Ingress.err})` : ""}. Update Cadence to 0.5.0 or later.`
+            : `No ${eidOf(null)} yet. Cadence 0.5.0 or later publishes it; ask an admin to update the app.`],
       }[via] || ["mdi:help-circle-outline", "Cadence status not found", ""];
       return html`<div class="empty-state"><ha-icon .icon=${msg[0]}></ha-icon><div class="es-t">${msg[1]}</div><div class="es-x">${msg[2]}</div></div>`;
     }
@@ -1072,32 +1249,41 @@
       const ch = m.chapter;
       const chColor = (ch && (m.timeline.find((r) => r.id === ch.id)?.color || ch.color)) || "var(--cad-idle)";
       const nxt = m.next;
-      const nxtR = nxt && m.timeline.find((r) => r.id === nxt.id);
-      const progress = ch?.start && nxt?.at && !nxt.pending
-        ? Math.min(1, Math.max(0, (Date.now() - Date.parse(ch.start)) / (Date.parse(nxt.at) - Date.parse(ch.start)))) : null;
-      const shown = this._shownAuto(m);
+      const nxtR = nxt && rowOf(m, nxt.id);
+      const nxtColor = nxtR?.color || (isDefault(nxt?.id) && m.beneath?.color) || "var(--cad-idle)";
+      // the chapter runs to its own end, else to the next one; no bar for the default, nor while nobody can say when it ends
+      const run = dayOf(this.hass, m).pieces.find((x) => x.cur), waits = !!run?.r.end_pending && run.open;
+      const ends = !ch || isDefault(ch.id) || waits ? null : run?.own || (nxt?.at && !nxt.pending ? nxt.at : null);
+      const progress = ch?.start && ends
+        ? Math.min(1, Math.max(0, (Date.now() - Date.parse(ch.start)) / (Date.parse(ends) - Date.parse(ch.start)))) : null;
+      // its own end, said where nothing takes over from it then
+      const stops = waits ? (isDefault(nxt?.id) ? "" : " · ends when it is ready") : run?.own && Date.parse(run.own) !== Date.parse(nxt?.at) ? ` · until ${fmtT(this.hass, run.own)}` : "";
+      const shown = this._shownAuto(m), all = this._may("all"), who = this._who;
+      const byHand = all ? shown !== "none" : !!this._pend || m.auto_override !== "none";
+      const next = nxt ? html`<span class="nx-dot" style="background:${nxtColor}"></span>
+              <span class="nx-k">Next</span><span class="nx-n">${nxt.name}</span><span class="nx-t">${nextText(this.hass, m)}</span>` : "";
       return html`
         ${this._reason ? html`<div class="why"><ha-icon icon="mdi:bell-ring-outline"></ha-icon>${this._reason}
           <button class="why-x" @click=${() => (this._reason = null)} aria-label="Dismiss"><ha-icon icon="mdi:close"></ha-icon></button></div>` : ""}
         <section class="hero" style="--sc:${STATE_COLOR[st]}">
           <div class="hero-ic"><ha-icon .icon=${STATE_ICON[st]}></ha-icon></div>
           <div class="hero-t">
-            <div class="hero-title">${st === "hold" ? holdPaused(m) : TITLES[st]}</div>
+            <div class="hero-title">${st === "hold" ? holdPaused(m) : st === "auto" && who ? `Running ${who}` : TITLES[st]}</div>
             <div class="hero-sub">${reason}</div>
             ${m.dry_run && !this._dialog ? html`<span class="chip warn hero-dry" title="Cadence logs what it would do and leaves the lights alone"><ha-icon icon="mdi:test-tube"></ha-icon>Dry run · logging only</span>` : ""}
           </div>
         </section>
-        ${m.away?.active ? html`${this._awayNote()}${this._awayStatus(m, true)}` : ""}
+        ${m.away?.active && this._has("away", m) ? html`${this._awayNote()}${this._awayStatus(m, true)}` : ""}
         ${st === "hold" ? html`
           <section class="banner hold">
             <ha-icon icon="mdi:hand-back-left-outline"></ha-icon>
             <div class="b-t"><b>Someone changed things by hand</b><span>${m.hold.since ? `${since(m.hold.since)} · ` : ""}${holdText(this.hass, m)}</span></div>
-            <button class="pill strong" @click=${() => this._resume()}>Resume</button>
+            ${this._may("basic") ? html`<button class="pill strong" ?disabled=${this._busy} @click=${() => this._resume()}>Resume</button>` : ""}
           </section>` : ""}
         ${m.chapter_hold ? html`
           <section class="banner">
             <ha-icon icon="mdi:timer-sand"></ha-icon>
-            <div class="b-t"><b>${m.timeline.find((r) => r.id === m.chapter_hold.chapter)?.name || "This chapter"} is holding</b>
+            <div class="b-t"><b>${rowOf(m, m.chapter_hold.chapter)?.name || "This chapter"} is holding</b>
               <span>while ${m.chapter_hold.label || "its sensor"} stays on${m.chapter_hold.until ? ` · at most until ${fmtT(this.hass, m.chapter_hold.until)}` : ""}</span></div>
           </section>` : ""}
 
@@ -1106,22 +1292,21 @@
             <div class="ch-top">
               <span class="ch-label">Now</span>
               ${m.variant ? html`<span class="chip vchip">${m.variant.label}</span>` : ""}
-              <span class="ch-since">since ${fmtT(this.hass, ch.start)}</span>
+              <span class="ch-since">since ${fmtT(this.hass, ch.start)}${stops}</span>
             </div>
             <div class="ch-name">${ch.name}</div>
             ${m.scenes?.length ? html`<div class="ch-scenes">${m.scenes.join(" · ")}</div>` : ""}
             ${progress != null ? html`<div class="prog"><i style="width:${progress * 100}%"></i></div>` : ""}
           ` : html`<div class="ch-top"><span class="ch-label">Now</span></div><div class="ch-name dim">${m.template ? "Between chapters" : "No template runs today"}</div>`}
-          ${nxt ? html`
+          ${!nxt ? "" : all && (nxtR || !isDefault(nxt.id)) ? html`
             <div class="ch-next" role="button" tabindex="0" @click=${() => nxtR && this._pick(nxtR)}>
-              <span class="nx-dot" style="background:${nxtR?.color || "var(--cad-idle)"}"></span>
-              <span class="nx-k">Next</span><span class="nx-n">${nxt.name}</span><span class="nx-t">${nextText(this.hass, m)}</span>
-            </div>` : ""}
+              ${next}
+            </div>` : html`<div class="ch-next still">${next}</div>`}
         </section>
 
         <section class="section">
           <div class="sec-head"><span>Today</span><span class="sec-sub" title=${m.template_reason || ""}>${m.template || "Nothing runs"}</span></div>
-          ${m.timeline.length ? ribbon(this.hass, m, { fit: !this._dialog, onPick: (r) => this._pick(r) }) : html`<div class="muted">No chapters today.</div>`}
+          ${hasDay(m) ? ribbon(this.hass, m, { fit: !this._dialog, onPick: this._picks }) : html`<div class="muted">No chapters today.</div>`}
           <div class="legend">
             <span><i></i>Auto on</span>
             ${autoBand(m).some((x) => x.kind === "entity") ? html`<span><i class="entity"></i>${m.auto_entity ? `When ${friendly(this.hass, m.auto_entity)} is on` : "Follows the auto entity"}</span>` : ""}
@@ -1129,23 +1314,23 @@
           </div>
         </section>
 
-        <section class="section">
-          <div class="sec-head"><span>Auto mode today</span><span class="sec-sub">${shown === "none" ? "Following the schedule" : "Until midnight"}</span></div>
+        ${this._may("basic") ? html`<section class="section">
+          <div class="sec-head"><span>Auto mode today</span><span class="sec-sub">${byHand ? "Until midnight" : "Following the schedule"}</span></div>
           <div class="seg big" role="radiogroup" aria-label="Auto mode today">
-            ${[["none", "mdi:calendar-clock", "Schedule"], ["on", "mdi:robot-outline", "On"], ["off", "mdi:robot-off-outline", "Off"]].map(([k, icon, l]) => html`
-              <button role="radio" aria-checked=${shown === k ? "true" : "false"} class="${shown === k ? "on" : ""} k-${k}" @click=${() => this._setAuto(k, m)}>
+            ${[["none", "mdi:calendar-clock", "Schedule"], ["on", "mdi:robot-outline", "On"], ["off", "mdi:robot-off-outline", "Off"]].filter(([k]) => all || k !== "none").map(([k, icon, l]) => html`
+              <button role="radio" aria-checked=${shown === k ? "true" : "false"} class="${shown === k ? "on" : ""} k-${k}" ?disabled=${this._busy} @click=${() => this._setAuto(k, m)}>
                 <ha-icon .icon=${icon}></ha-icon>${l}</button>`)}
           </div>
-        </section>
+        </section>` : ""}
 
-        ${m.away && !m.away.active ? html`
+        ${this._has("away", m) && !m.away.active ? html`
           <button class="row aw-link" @click=${() => this._openAway()}>
             <ha-icon class="aw-ic" .icon=${AWAY_ICON}></ha-icon>
             <span class="r-main"><span class="r-name">Away</span><span class="r-sub">${awayNext(this.hass, m)}</span></span>
             <ha-icon class="r-go" icon="mdi:chevron-right"></ha-icon>
           </button>` : ""}
         ${this._dialog ? this._upcoming(m) : html`<div class="senses">${this._senses(m)}</div>`}
-        ${via === "ingress" ? html`<div class="muted small">Read from the Cadence app directly (admin). Cadence 0.5.0+ publishes ${entityId} for every account.</div>` : ""}
+        ${via === "ingress" ? html`<div class="muted small">Read from the Cadence app directly (admin). Cadence 0.5.0+ publishes ${eidOf(null)} for every account.</div>` : ""}
       `;
     }
 
@@ -1178,46 +1363,42 @@
     }
 
     /* Today: every chapter with its start, tap to start it */
-    _rows(m) {
-      const now = nowParts(this.hass);
-      const nowMin = now.date === m.date ? now.min : null;
-      const rows = m.timeline
-        .map((r) => ({ r, a: minOf(r.start || r.nominal) }))
-        .sort((x, y) => (x.a ?? 9999) - (y.a ?? 9999));
-      return rows.map((x, i) => {
-        const cur = !!(m.chapter && m.chapter.id === x.r.id && minOf(m.chapter.start) === minOf(x.r.start));
-        const nextA = rows[i + 1]?.a ?? 1440;
-        const past = !cur && nowMin != null && x.a != null && nextA <= nowMin && !x.r.pending;
-        return { ...x, cur, past, nowMin };
-      });
-    }
-
-    _row({ r, cur, past }) {
+    _row({ k, r, cur, past, own, open }) {
+      const h = this.hass;
       const [kIcon, kText] = KIND[r.kind] || KIND.clock;
       const tag = cur ? "Now" : r.pending ? (r.held_by ? `Held by ${r.held_by}` : "Waiting") : past ? "Done" : "";
-      return html`
-        <button class="row ${cur ? "cur" : ""} ${past ? "past" : ""}" style="--c:${r.color}" @click=${() => this._pick(r)}>
-          <span class="r-time">${r.start ? fmtT(this.hass, r.start) : html`<span class="approx">${fmtT(this.hass, r.nominal)}</span>`}</span>
+      const time = html`<span class="r-time">${r.start ? fmtT(h, r.start) : html`<span class="approx">${fmtT(h, r.nominal)}</span>`}</span>`;
+      const tagEl = tag ? html`<span class="r-tag ${cur ? "is-now" : ""}">${tag}</span>` : "";
+      // the default beneath the day, where it takes over: its name, and nothing to start (Cadence takes it only while it runs)
+      if (k === "dfl") return html`<div class="row dfl ${cur ? "cur" : ""} ${past ? "past" : ""}" style="--c:${r.color || "var(--cad-idle)"}">
+          ${time}<span class="r-bar"></span><span class="r-main"><span class="r-name">${r.name}</span></span>${tagEl}</div>`;
+      const early = !cur && !past && soonerBy(r), stops = own ? ` · until ${fmtT(h, own)}` : open && r.end_pending ? " · ends when it is ready" : "";
+      const all = this._may("all"), cls = `row ${cur ? "cur" : ""} ${past ? "past" : ""}`;
+      const body = html`
+          ${time}
           <span class="r-bar"></span>
           <span class="r-main">
             <span class="r-name">${r.name}</span>
-            <span class="r-sub"><ha-icon .icon=${kIcon}></ha-icon>${r.pending ? `${kText}${r.latest ? ` · by ${fmtT(this.hass, r.latest)}` : ""}` : r.kind === "clock" ? (r.fade >= 1 ? `fades over ${Math.round(r.fade)} min` : "at a set time") : kText}
+            <span class="r-sub ${early || stops ? "whole" : ""}"><ha-icon .icon=${kIcon}></ha-icon>${r.pending ? `${kText}${r.latest ? ` · by ${fmtT(h, r.latest)}` : ""}` : r.kind === "clock" ? (r.fade >= 1 ? `fades over ${Math.round(r.fade)} min` : "at a set time") : early ? sooner(h, r) : kText}${stops}
               ${r.forced ? html` · <b>${r.variants.find((v) => v.key === r.forced)?.label || r.forced}</b> forced` : ""}</span>
           </span>
-          ${tag ? html`<span class="r-tag ${cur ? "is-now" : ""}">${tag}</span>` : ""}
-          <ha-icon class="r-go" icon="mdi:chevron-right"></ha-icon>
-        </button>`;
+          ${tagEl}`;
+      return all ? html`<button class=${cls} style="--c:${r.color}" @click=${() => this._pick(r)}>${body}<ha-icon class="r-go" icon="mdi:chevron-right"></ha-icon></button>`
+        : html`<div class="${cls} still" style="--c:${r.color}">${body}</div>`;
     }
 
     _today(m) {
-      const rows = this._rows(m);
-      const nowMin = rows[0]?.nowMin ?? null;
+      const { rows, pieces, nowMin: min } = dayOf(this.hass, m), nowMin = rows.length ? min : null;
+      const on = m.nights ? pieces.find((x) => x.pre && x.cur) : null; // what runs on from yesterday
+      const nx = m.next, till = !on ? "" : isDefault(nx?.id) && nx.pending ? `${nx.name} starts` : on.b < 1440 ? minLabel(this.hass, on.b) : "";
       return html`
-        ${m.timeline.length ? html`<section class="section">${ribbon(this.hass, m, { fit: !this._dialog, onPick: (r) => this._pick(r) })}</section>` : ""}
-        ${m.away?.active ? html`<div class="muted small aw-why"><ha-icon .icon=${awayIcon(m.away)}></ha-icon><span>${m.template_kind === "away"
+        ${hasDay(m) ? html`<section class="section">${ribbon(this.hass, m, { fit: !this._dialog, onPick: this._picks })}</section>` : ""}
+        ${m.away?.active && this._has("away", m) ? html`<div class="muted small aw-why"><ha-icon .icon=${awayIcon(m.away)}></ha-icon><span>${m.template_kind === "away"
           ? `${m.template_reason || "Away mode"}${m.template ? ` · ${m.template} runs while the building is empty` : ""}`
           : `Away mode · someone is here${m.template ? `, so ${m.template} runs` : ""}`}</span></div>` : ""}
-        ${m.carry_over && m.carry_over.until && nowMin != null && minOf(m.carry_over.until) > nowMin ? html`
+        ${on ? html`
+          <div class="muted small">← ${on.r.name} from yesterday${till ? ` runs until ${till}` : ""}</div>`
+          : !m.nights && m.carry_over && m.carry_over.until && nowMin != null && minOf(m.carry_over.until) > nowMin ? html`
           <div class="muted small">← ${m.carry_over.name} from yesterday runs until ${fmtT(this.hass, m.carry_over.until)}</div>` : ""}
         <div class="list">
           ${rows.length ? rows.map((x) => this._row(x)) : html`<div class="muted">No chapters today${m.template ? "" : ": no template runs"}.</div>`}
@@ -1226,7 +1407,7 @@
 
     /* Next few chapters, for the roomy tablet Now page */
     _upcoming(m) {
-      const rows = this._rows(m);
+      const { rows } = dayOf(this.hass, m);
       const i = rows.findIndex((x) => x.cur);
       const next = rows.filter((x, j) => j > i && !x.past).slice(0, 4);
       if (!next.length) return "";
@@ -1238,35 +1419,42 @@
         </section>`;
     }
 
+    /* a press on a chapter: it opens, to be started. Only with full controls; the ribbon takes it from _picks */
+    get _picks() { return this._may("all") ? (r) => this._pick(r) : null; }
     _pick(r) {
-      if (!r) return;
+      if (!r || !this._may("all")) return;
       this._openSub({ kind: "chapter", r });
     }
 
     _chapterBody(m, r) {
-      const cur = m?.chapter && m.chapter.id === r.id;
+      // last night's chapter and tonight's can carry the same id: then its start tells which one runs
+      const cur = m?.chapter && m.chapter.id === r.id && (!m.nights || Date.parse(m.chapter.start) === Date.parse(r.start));
       const [kIcon, kText] = KIND[r.kind] || KIND.clock;
+      const when = !r.start ? `from ${fmtT(this.hass, r.nominal)}` : soonerBy(r) ? sooner(this.hass, r) : fmtT(this.hass, r.start);
+      const what = `${when} · ${kText}${r.end ? ` · until ${fmtT(this.hass, r.end)}` : ""}`;
       return html`
         <div class="cd-meta">
-          <span class="chip"><ha-icon .icon=${kIcon}></ha-icon>${r.start ? `${fmtT(this.hass, r.start)} · ${kText}` : `from ${fmtT(this.hass, r.nominal)} · ${kText}`}</span>
+          <span class="chip"><ha-icon .icon=${kIcon}></ha-icon>${what}</span>
           ${cur ? html`<span class="chip st" style="--sc:var(--cad-auto)">Running now${m.variant ? ` · ${m.variant.label}` : ""}</span>` : ""}
           ${r.held_by ? html`<span class="chip">Held by ${r.held_by}</span>` : ""}
         </div>
         ${!m?.auto_active ? html`<div class="muted small">Auto mode is off. Starting a chapter fires its scenes once; Cadence won't follow up until auto mode is on.</div>` : ""}
         ${m?.dry_run ? html`<div class="muted small">Dry run: Cadence logs what it would do and leaves the building alone.</div>` : ""}
-        <button class="act" @click=${() => this._apply(r, null)}><ha-icon icon="mdi:play"></ha-icon>Start ${r.name} now</button>
+        <button class="act" ?disabled=${this._busy} @click=${() => this._apply(r, null)}><ha-icon icon="mdi:play"></ha-icon>Start ${r.name} now</button>
         ${r.variants.length > 1 ? html`
           <div class="sec-head"><span>Or start as</span></div>
           <div class="vgrid">
-            ${r.variants.map((v) => html`<button class="vbtn ${cur && m.variant?.key === v.key ? "on" : ""}" @click=${() => this._apply(r, v)}>${v.label}</button>`)}
+            ${r.variants.map((v) => html`<button class="vbtn ${cur && m.variant?.key === v.key ? "on" : ""}" ?disabled=${this._busy} @click=${() => this._apply(r, v)}>${v.label}</button>`)}
           </div>` : ""}`;
     }
 
+    /* a sub-sheet's title: with whose it is, unless that is the first storyline */
+    _named(title) { return this._who ? `${title} · ${this._who}` : title; }
     _chapterDialog(m, r) {
       return html`
         <div class="cf-scrim" @click=${() => this._closeSub()}></div>
         <div class="cd" style="--c:${r.color}" role="dialog" aria-label=${r.name}>
-          <div class="cd-head"><span class="cd-dot"></span><span class="cd-title">${r.name}</span>
+          <div class="cd-head"><span class="cd-dot"></span><span class="cd-title">${this._named(r.name)}</span>
             <button class="close" @click=${() => this._closeSub()} aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></div>
           ${this._chapterBody(m, r)}
         </div>`;
@@ -1275,7 +1463,7 @@
     _subSheet(m) {
       const s = this._sub;
       const style = this._subY > 0 ? `transform:translateY(${this._subY}px);transition:none;` : "";
-      const title = s.kind === "screen" ? "Pop-ups on this phone" : s.kind === "away" ? "Away" : s.r.name;
+      const title = s.kind === "screen" ? "Pop-ups on this phone" : this._named(s.kind === "away" ? "Away" : s.r.name);
       return html`
         <div class="backdrop sub-bd ${this._subClosing ? "closing" : ""}" @click=${() => this._closeSub()}></div>
         <div class="sheet sub ${this._subClosing ? "closing" : ""}" style="${style}${s.kind === "chapter" ? `--c:${s.r.color}` : ""}" role="dialog" aria-label=${title}>
@@ -1312,10 +1500,10 @@
           ${link ? html`<button class="aw-head" @click=${() => this._openAway()} aria-label="Away: schedule and queue">${head}</button>` : html`<div class="aw-head">${head}</div>`}
           ${!m.auto_active ? html`<div class="muted small">Auto mode is off, so Cadence is not changing the lights. Away keeps its place until auto mode is back on.</div>`
             : m.hold?.active ? html`<div class="muted small">Cadence is paused after a change by hand. ${holdLeft(m) == null ? holdText(this.hass, m) : holdLeft(m) <= 0 ? "Carries on any moment" : `Carries on in ${holdSpan(holdLeft(m))}`}.</div>` : ""}
-          <div class="aw-btns">
+          ${this._may("all") ? html`<div class="aw-btns">
             ${a.state === "visit" ? html`<button class="pill" ?disabled=${busy} @click=${() => this._awayNow()}><ha-icon icon="mdi:exit-run"></ha-icon>Away lights now</button>` : ""}
             <button class="pill" ?disabled=${busy} @click=${() => this._awayEnd(m)}>End away</button>
-          </div>
+          </div>` : ""}
         </section>`;
     }
 
@@ -1383,7 +1571,7 @@
                 <span class="r-main"><span class="r-name">${cap(awayRange(this.hass, p))}</span>
                   <span class="r-sub">${n === 1 ? "1 day" : `${n} days`}${p.current && !a.active ? " · not running" : ""}${p.note ? ` · ${p.note}` : ""}</span></span>
                 ${p.current ? html`<span class="r-tag is-now">Now</span>` : ""}
-                ${running ? "" : html`<button class="close" ?disabled=${!!this._awayBusy} @click=${() => this._awayRemove(p)}
+                ${running || !this._may("all") ? "" : html`<button class="close" ?disabled=${!!this._awayBusy} @click=${() => this._awayRemove(p)}
                   aria-label="Remove ${awayRange(this.hass, p)}"><ha-icon icon="mdi:trash-can-outline"></ha-icon></button>`}
               </div>`;
           })}</div>` : html`<div class="muted">No away time is scheduled.</div>`}
@@ -1395,11 +1583,12 @@
       const a = m?.away;
       if (!a) return html`<div class="muted">Away mode needs Cadence 0.9.0 or later.</div>`;
       const fields = this.hass.states?.[DEF.script] && this.hass.services?.script?.[DEF.script.split(".")[1]]?.fields;
-      const oldScript = fields && Object.keys(fields).length && !("action" in fields);
+      const all = this._may("all"), who = this._who, oldScript = all && fields && Object.keys(fields).length && !("action" in fields);
       return html`
         ${this._awayNote()}
         ${a.active ? this._awayStatus(m, false) : ""}
-        ${a.configured ? this._awayForm(m) : html`
+        ${who ? html`<div class="muted small">Away times are the whole site's, not ${who}'s alone.</div>` : ""}
+        ${a.configured ? (all ? this._awayForm(m) : "") : html`
           <section class="banner">
             <ha-icon icon="mdi:cog-off-outline"></ha-icon>
             <div class="b-t"><b>Away mode is not set up yet</b>
@@ -1499,6 +1688,7 @@
         .seg { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--soft); }
         .seg button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; border: none; border-radius: 9px; padding: 8px 6px;
           background: transparent; color: var(--secondary-text-color); font-size: 13px; font-weight: 600; cursor: pointer; transition: background .15s ease, color .15s ease; }
+        .seg button:disabled, .vbtn:disabled { opacity: .5; cursor: default; }
         .seg button.on { background: var(--bg); color: var(--primary-text-color); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
         .seg button ha-icon { --mdc-icon-size: 18px; }
         .seg.tabs { margin-top: 12px; }
@@ -1552,6 +1742,7 @@
         .prog { height: 4px; border-radius: 2px; background: var(--soft2); margin: 8px 0 2px; overflow: hidden; }
         .prog i { display: block; height: 100%; background: var(--c); border-radius: 2px; transition: width .4s ease; }
         .ch-next { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--soft2); font-size: 13px; cursor: pointer; min-width: 0; }
+        .ch-next.still { cursor: default; }
         .nx-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
         .nx-k { color: var(--secondary-text-color); }
         .nx-n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1617,6 +1808,15 @@
         .r-name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .r-sub { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .r-sub ha-icon { --mdc-icon-size: 14px; flex-shrink: 0; }
+        .r-sub.whole { white-space: normal; }
+        .row.still, .row.dfl { cursor: default; }
+        .row.still:active { transform: none; }
+        /* the default beneath the day: quieter than a chapter */
+        .row.dfl, .section .row.dfl { background: none; padding-top: 5px; padding-bottom: 5px; }
+        .row.dfl .r-name { font-size: 13px; font-weight: 500; color: var(--secondary-text-color); }
+        .row.dfl .r-bar { opacity: .5; }
+        .row.dfl.cur, .section .row.dfl.cur { background: color-mix(in srgb, var(--c) 14%, transparent); }
+        .row.dfl.cur .r-name { font-weight: 600; color: var(--primary-text-color); }
         .r-tag { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: var(--soft2); color: var(--secondary-text-color); white-space: nowrap; }
         .r-tag.is-now { background: var(--c); color: #000; }
         .r-go { --mdc-icon-size: 20px; color: var(--secondary-text-color); flex-shrink: 0; }
@@ -1692,7 +1892,8 @@
         .side { width: 236px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; padding: 22px 14px 16px; overflow-y: auto;
           background: var(--secondary-background-color, rgba(120,120,120,.08)); }
         .side-head { display: flex; align-items: center; gap: 8px; padding: 0 8px 14px; }
-        .side-title { flex: 1; font-size: 22px; font-weight: 600; }
+        .side-title { flex: 1; min-width: 0; font-size: 22px; font-weight: 600; }
+        .side-who { display: block; margin-top: 2px; font-size: 16px; line-height: 1.25; overflow-wrap: anywhere; color: var(--accent); }
         nav { display: flex; flex-direction: column; gap: 4px; }
         .nav-item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: none; border-radius: 12px; background: transparent; text-align: left;
           font-weight: 500; font-size: 15px; color: var(--secondary-text-color); cursor: pointer; min-width: 0; }
@@ -1732,7 +1933,7 @@
     }
 
     updated() {
-      const { m } = current(this.hass);
+      const { m } = this._read();
       const st = m?.state || "none";
       if (this.getAttribute("state") !== st) this.setAttribute("state", st);
       fitCentre(this.renderRoot);
@@ -1742,9 +1943,15 @@
 
   /* ---------- opener ---------- */
   let lastClosed = 0;
-  const openSheet = ({ tab, reason, from, auto } = {}) => {
-    const existing = document.body.querySelector("cadence-sheet");
-    if (existing && !existing._closing) {
+  /* One pop-up for the page. Open already on the same storyline, with the same controls, it is that one; on another it is
+     put away with all it held (a half-typed date, a question, an answer waited for) and a new one takes its place. */
+  const openSheet = ({ tab, reason, from, auto, storyline, controls, name } = {}) => {
+    let story;
+    try { story = storyOf({ storyline, controls, name }); }
+    catch (err) { console.warn("[cadence-card]", err.message); story = { sid: null, name: null, controls: "none", bad: err.message }; }
+    const existing = document.body.querySelector("cadence-sheet"), open = existing && !existing._closing;
+    if (open && ["sid", "controls", "bad"].every((k) => existing._story[k] === story[k])) {
+      existing._story = { ...story, name: story.name || existing._story.name };
       if (tab) existing.openTab(tab);
       if (reason) existing._reason = reason;
       return existing;
@@ -1756,6 +1963,9 @@
     el._themeSrc = src;
     el._themeSig = themeSig(el.hass);
     el._auto = !!auto;
+    el._story = story;
+    if (story.sid || story.bad) el._tab = "now"; // the page a screen remembers is the first storyline's
+    if (open) el._deaf = performance.now() + 400;
     applyTheme(el, src);
     document.body.appendChild(el);
     if (tab) el.openTab(tab);
@@ -1763,6 +1973,7 @@
     return el;
   };
   window.openCadenceSheet = (opts = {}) => openSheet(opts || {});
+  window.openCadenceSheet.storylines = true; // it takes `storyline`, `controls` and `name`: station-cadence-view looks for this
   window.addEventListener("cadence-sheet-open", (e) => openSheet(e.detail || {}));
 
   /* #cadence, #cadence-today, #cadence-away, #cadence-screen, #pop-up-cadence */
@@ -1857,15 +2068,20 @@
           { name: "vertical", selector: { boolean: {} } },
           { name: "tab", selector: { select: { mode: "dropdown", options: [{ value: "now", label: "Now" }, { value: "today", label: "Today" }, { value: "away", label: "Away" }, { value: "screen", label: "This screen" }] } } },
           { name: "entity", selector: { entity: { domain: "sensor" } } },
+          { name: "storyline", selector: { text: {} } },
+          { name: "controls", selector: { select: { mode: "dropdown", options: [{ value: "basic", label: "Resume, and auto off or on for today" }, { value: "full", label: "Everything" }, { value: "none", label: "Nothing, it only shows" }] } } },
         ],
-        computeLabel: (s) => ({ name: "Name", icon: "Icon", ribbon: "Show today's ribbon", vertical: "Vertical", tab: "Opens on", entity: "Cadence status entity" })[s.name],
+        computeLabel: (s) => ({ name: "Name", icon: "Icon", ribbon: "Show today's ribbon", vertical: "Vertical", tab: "Opens on", entity: "Cadence status entity",
+          storyline: "Another storyline, such as exterior (empty: the first)", controls: "What can be done to that storyline" })[s.name],
       };
     }
 
     setConfig(config) {
+      const story = storyOf(config || {});
       this._config = { ...(config || {}) };
-      if (config?.entity) entityId = config.entity;
-      if (config?.popup && typeof config.popup === "object") cardPopup = { ...(cardPopup || {}), ...config.popup };
+      this._story = story; // whose tile it is, and what its pop-up may do: {sid, name, controls}
+      if (config?.entity) entities.set(story.sid, config.entity);
+      if (!story.sid && config?.popup && typeof config.popup === "object") cardPopup = { ...(cardPopup || {}), ...config.popup };
     }
     getCardSize() { return this._config?.ribbon ? 2 : 1; }
     getGridOptions() {
@@ -1886,32 +2102,35 @@
 
     _open() {
       haptic("light");
-      openSheet({ tab: this._config?.tab, from: this });
+      const { sid, name, controls } = this._story;
+      openSheet({ tab: this._config?.tab, from: this, ...(sid ? { storyline: sid, name, controls } : {}) });
     }
 
     render() {
       if (!this._config || !this.hass) return html``;
       const c = this._config;
-      const { m, via } = current(this.hass);
+      const { m, via } = current(this.hass, this._story.sid);
+      const name = whoOf(this.hass, this._story) || c.name; // another storyline's tile always says whose it is
       const st = m?.state;
       const color = !m ? "var(--disabled-color, #8a8a8a)" : STATE_COLOR[st];
       const aw = m?.away?.active ? m.away : null;
       const icon = c.icon || (m ? (aw ? awayIcon(aw) : STATE_ICON[st]) : "mdi:movie-open-play");
       let primary, secondary;
       if (!m) {
-        primary = c.name || "Cadence";
-        secondary = via === "loading" ? "Loading…" : via === "offline" ? "Not running" : "Status not found";
+        primary = name || "Cadence";
+        secondary = via === "loading" ? "Loading…" : via === "offline" || this._story.sid ? "Not running" : "Status not found";
       } else {
-        primary = c.name || (m.chapter ? m.chapter.name : "Cadence");
-        const bits = [st === "hold" ? holdPaused(m) : SHORT[st]];
-        if (m.variant && st !== "off") bits.push(m.variant.label);
+        primary = name || (m.chapter ? m.chapter.name : "Cadence");
+        const dry = this._story.sid && m.dry_run ? ["dry run"] : []; // early in the line, where it is not cut off; the first storyline has its badge
+        const bits = [st === "hold" ? holdPaused(m) : SHORT[st], ...dry];
+        if (m.variant && st !== "off" && !isDefault(m.chapter?.id)) bits.push(m.variant.label);
         if (m.next && st !== "off" && st !== "hold") bits.push(`next ${m.next.name}${m.next.at && !m.next.pending ? ` ${fmtT(this.hass, m.next.at)}` : ""}`);
         else if (st === "off") bits.push(reasonText(this.hass, m));
-        if (c.name && m.chapter) bits.splice(1, 0, m.chapter.name);
+        if (name && m.chapter) bits.splice(1 + dry.length, 0, m.chapter.name);
         secondary = bits.join(" · ");
-        if (st === "auto" && m.presence && m.presence.state !== "in_use") secondary = `${SHORT[st]} · ${presLine(this.hass, m, true)}`;   // nobody there: that, not what is next
+        if (st === "auto" && m.presence && m.presence.state !== "in_use") secondary = [SHORT[st], ...dry, presLine(this.hass, m, true)].join(" · ");   // nobody there: that, not what is next
         if (aw) { // away says more than the chapter clock does
-          secondary = [st === "hold" ? holdPaused(m) : st === "off" ? SHORT[st] : "", `Away until ${fmtDay(this.hass, awayEnd(this.hass, aw), "bare")}`, awayLine(this.hass, aw, true)]
+          secondary = [st === "hold" ? holdPaused(m) : st === "off" ? SHORT[st] : "", ...dry, `Away until ${fmtDay(this.hass, awayEnd(this.hass, aw), "bare")}`, awayLine(this.hass, aw, true)]
             .filter(Boolean).join(" · ");
         }
       }
@@ -1926,7 +2145,7 @@
               <span class="t-state">${secondary}</span>
             </div>
           </div>
-          ${c.ribbon && m && m.timeline.length ? html`<div class="t-feat">${ribbon(this.hass, m, { mini: true })}</div>` : ""}
+          ${c.ribbon && m && hasDay(m) ? html`<div class="t-feat">${ribbon(this.hass, m, { mini: true })}</div>` : ""}
         </ha-card>`;
     }
 
