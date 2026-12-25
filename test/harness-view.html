@@ -54,6 +54,20 @@
            hold-pending   ... the next chapter waits on a condition (6:30 PM at the earliest), a reason with no "holding until" clause
            hold-open      ... no end: it holds until the next chapter
            hold-ends      ... ends at 6:15 PM, before the next chapter: "Then Daytime ends at 6:15 PM"
+           ends           8:00 AM, chapters that end before the next one starts, with the default beneath them (Cadence 0.23.0:
+                          `beneath`, a row's `end` and `end_pending`): Morning ends at 9:30 AM, Dusk when the building is asleep
+         Another storyline, called Exterior (Cadence 0.27.0: sensor.cadence_exterior_status), on a card with `storyline: exterior`.
+         Its day: Dusk by the sun, or sooner by light; Dark; Late; Small hours, which starts at 1:00 AM, after midnight, and ends at
+         sunrise; by day the default beneath, "Daytime: all off". The first storyline's entity is there too, as on the "away" scene's.
+           ext-day        1:00 PM, the default is what runs; tonight's chapters ahead
+           ext-dusk       5:50 PM, Dusk runs, started by light at 5:21 PM
+           ext-late       11:10 PM, Late runs until Small hours starts at 1:00 AM
+           ext-small      2:00 AM, last night's Small hours runs, from 1:00 AM until sunrise
+           ext-hold       8:00 PM, Dark runs, on hold since 7:40 PM: the commands
+           ext-dry        5:50 PM, Exterior alone is in a dry run
+           ext-missing    1:00 PM, its entity is not there (&gone=unavailable: there, but unavailable)
+                          (&controls=basic or none: what the card may do; &by=entity: the card names its entity, not the storyline;
+                           &script=old: script.cadence_command has no `storyline` field; &script=none: there is no such script)
   &auto=off     auto mode turned off for today (strip layout, or the tile row with &tiles)
   &tiles=3      the tile row (config `actions`) with that many action tiles, 1 to 3, instead of the strip / switch card.
   &dark         dark theme
@@ -190,14 +204,16 @@ customElements.define("harness-zones", class extends HTMLElement {
 window.loadCardHelpers = async () => ({
   createCardElement(cfg) { const el = document.createElement("harness-zones"); el.setConfig(cfg); return el; },
 });
-window.openCadenceSheet = (o) => say(`openCadenceSheet({ tab: "${o?.tab}" })   (the cadence-card sheet is not part of this harness)`);
+const sheets = [];   // what window.openCadenceSheet was asked for
+window.openCadenceSheet = (o) => { sheets.push(o); say(`openCadenceSheet({ tab: "${o?.tab}"${o?.storyline ? `, storyline: "${o.storyline}", name: "${o.name}", controls: "${o.controls}"` : ""} })   (the cadence-card sheet is not part of this harness)`); };
 
 /* ---------- parameters ---------- */
 const Q = new URLSearchParams(location.search);
 const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active", "visit-quiet", "visit-down", "returning",
   "occ-here", "occ-quiet", "occ-fading", "occ-empty", "occ-down", "wait", "wait-early", "wait-open", "wait-tomorrow",
   "activity", "fading", "quiet", "old", "swap", "midnight", "odd", "change", "broken",
-  "hold-reason", "hold-long", "hold-timed", "hold-none", "hold-pending", "hold-open", "hold-ends"];
+  "hold-reason", "hold-long", "hold-timed", "hold-none", "hold-pending", "hold-open", "hold-ends", "ends",
+  "ext-day", "ext-dusk", "ext-late", "ext-small", "ext-hold", "ext-dry", "ext-missing"];
 /* the hold scenes: [the reason as Cadence sends it, when it ends ("HH:MM" or null), timed] */
 const HOLDS = {
   "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control: holding until 18:30", "18:30", false],
@@ -210,10 +226,14 @@ const HOLDS = {
 };
 // the activity scenes and the wall-clock time each one starts at, today
 const PINNED = { ...Object.fromEntries(Object.keys(HOLDS).map((k) => [k, "17:58"])), activity: "17:00", broken: "17:00", fading: "18:38", quiet: "17:00", old: "17:00", swap: "17:00", midnight: Q.has("early") ? "23:59:40" : "00:20", odd: "17:00",
-  change: Q.has("late") ? "18:30:40" : Q.has("missing") ? "18:35" : "18:29:30" };
+  change: Q.has("late") ? "18:30:40" : Q.has("missing") ? "18:35" : "18:29:30", ends: "08:00" };
 // and every scene whose clock is pinned (wait-tomorrow keeps the mock's own day)
-const CLOCK = { ...PINNED, "wait-tomorrow": "20:00" };
+const CLOCK = { ...PINNED, "wait-tomorrow": "20:00",
+  "ext-day": "13:00", "ext-dusk": "17:50", "ext-late": "23:10", "ext-small": "02:00", "ext-hold": "20:00", "ext-dry": "17:50", "ext-missing": "13:00" };
 const scene = SCENES.includes(Q.get("scene")) ? Q.get("scene") : "away";
+const EXT = scene.startsWith("ext-");
+const FIRST = "sensor.cadence_status", OTHER = "sensor.cadence_exterior_status";
+const EID = EXT ? OTHER : FIRST;   // the status entity the card of this scene reads
 const TZ = Q.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;
 const CHECK = Q.has("check");
 const flags = { auto: Q.get("auto") === "off", tiles: Q.has("tiles") ? Math.min(3, Math.max(1, +Q.get("tiles") || 3)) : 0, dark: Q.has("dark"), empty: Q.has("empty"), tall: Q.has("tall") };
@@ -272,6 +292,7 @@ function pinClock(at, runs) {
 const advance = CLOCK[scene] ? pinClock(Date.parse(wall(todayStr(), CLOCK[scene])), !CHECK) : null;
 
 /* ---------- mock Cadence ---------- */
+const lastOf = (a) => a[a.length - 1];
 const TEMPLATES = [
   { id: "away", name: "Away", color: "#5c6bc0", description: "A few lamps in the evening, off by day", default: false },
   { id: "event_evening", name: "Event Evening", color: "#8e7cc3", description: "Warm scenes, music from 5 PM", default: false },
@@ -380,6 +401,7 @@ function attributes() {
       chapters: [["nightlight", "Nightlight", "#7d8ea3", "00:00"], ["daytime", "Daytime", "#93c47d", "08:30"]].map(([id, name, color, t]) => ({ id, name, color, kind: "clock", nominal: wall(addDays(today, 1), t), latest: null, fade: 2 })) } } : {}),
     ...(scene === "away" && Q.has("fade") ? { transition: { since: inMin(-5), until: inMin(15), what: "chapter", label: ch?.name || null } } : {}),
   };
+  if (scene === "ends") return endsDay(attrs, today, now);
   return PINNED[scene] ? activityDay(attrs, scene === "midnight" && Q.has("early") ? addDays(today, 1) : today, now, autoOn) : attrs;
 }
 
@@ -502,12 +524,96 @@ function activityDay(a, today, now, autoOn) {
   if (Q.get("throw") === "all") out.timeline = [...tl, { ...tl[0], id: "unreadable", start: boom, nominal: boom }];
   return out;
 }
+/* ---------- a day whose chapters end, with the default beneath (Cadence 0.23.0), as sensor.cadence_status carries it ----------
+   Morning 7:00 to 9:30 AM; Dusk from 5:00 PM until the building is asleep, from 10:00 PM on (it was at 11:30 PM); between them, and
+   from last night on, the default. The journal has what the clock has passed. */
+const BENEATH = { id: "day_off", name: "Daytime: all off", color: "#7d8ea3" };
+const DEFAULT = { id: `default:${BENEATH.id}`, name: BENEATH.name, color: BENEATH.color };
+const row = (id, name, color, kind, start, more = {}) => ({ id, name, color, kind, start, nominal: start, pending: false, latest: null, enabled: true, fade: 2, held_by: null, forced: null, variants: [{ key: "on", label: "On" }], music: [], ...more });
+const sinceEv = (iso, r, more = {}) => ({ t: iso, type: "chapter", id: r.id, name: r.name, color: r.color, band: "lit", ...more });
+const chapterOf = (r, start) => ({ id: r.id, name: r.name, color: r.color, start, kind: r.kind || "clock" });
+function endsDay(a, today, now) {
+  const yday = addDays(today, -1), tmr = addDays(today, 1), at = (t, d = today) => wall(d, t), gone = (iso) => Date.parse(iso) <= now;
+  const ended = gone(at("23:30"));
+  const morning = row("morning", "Morning", "#f6b26b", "clock", at("07:00"), { end: at("09:30"), end_pending: false });
+  const dusk = row("dusk", "Dusk", "#e06666", "clock", at("17:00"), ended ? { end: at("23:30"), end_pending: false } : { end: null, end_pending: true });
+  // what ran today, newest last: [from, what, next]
+  const night = { id: DEFAULT.id, name: DEFAULT.name, at: at("22:00"), pending: true };
+  const ran = [[wall(yday, "23:30"), DEFAULT, { id: "morning", name: "Morning", at: at("07:00"), pending: false }],
+    [at("07:00"), morning, { id: DEFAULT.id, name: DEFAULT.name, at: at("09:30"), pending: false }], [at("09:30"), DEFAULT, { id: "dusk", name: "Dusk", at: at("17:00"), pending: false }],
+    [at("17:00"), dusk, night], [at("23:30"), DEFAULT, { id: "morning", name: "Morning", at: at("07:00", tmr), pending: false }]].filter(([t]) => gone(t));
+  const [start, cur, next] = lastOf(ran);
+  return { ...a, version: "0.27.0", template: "Mornings and evenings", template_id: "ends", template_kind: "default", template_reason: null, sunrise: at("07:42"), sunset: at("16:45"),
+    chapter: chapterOf(cur, start), variant: { key: "on", label: "On" }, next, carry_over: null, beneath: BENEATH, timeline: [morning, dusk], transition: null, events_dropped: 0,
+    events: [{ t: at("00:00"), type: "state", band: "lit" }, ...ran.slice(1).map(([t, r]) => sinceEv(t, r))],
+    tomorrow: { date: tmr, template: "Mornings and evenings", template_id: "ends", template_kind: "default", pending: false, away: false, beneath: BENEATH,
+      chapters: [{ id: "morning", name: "Morning", color: "#f6b26b", kind: "clock", nominal: at("07:00", tmr), latest: null, fade: 2, end: at("09:30", tmr), end_pending: false },
+        { id: "dusk", name: "Dusk", color: "#e06666", kind: "clock", nominal: at("17:00", tmr), latest: null, fade: 2, end: null, end_pending: true }] } };
+}
+
+/* ---------- another storyline, Exterior: its own entity, its own day, its own answers ---------- */
+const X = { hold: scene === "ext-hold", auto_override: flags.auto ? "off" : "none", template_id: "ext_evenings", last_command: null, mute: false };
+const EXT_TEMPLATES = [{ id: "ext_evenings", name: "Evenings", color: "#e06666", description: "On at dusk, down after 10:30 PM", default: true }, { id: "ext_dark", name: "Lights off tonight", color: "#7d8ea3", description: "", default: false }];
+const EXT_AWAY = { configured: false, active: false, state: null, periods: [], problem: "no Away template is chosen" };
+function exteriorDay() {
+  const now = Date.now(), today = todayStr(), yday = addDays(today, -1), tmr = addDays(today, 1), at = (t, d = today) => wall(d, t), gone = (iso) => Date.parse(iso) <= now;
+  const lit = gone(at("17:21"));   // Dusk started by light then, before its sun time
+  const ON = { variants: [{ key: "on", label: "On" }] };
+  const dusk = row("dusk", "Dusk", "#f2b24a", "sun", lit ? at("17:21") : at("17:33"), { nominal: at("17:33"), light_from: at("14:33"), fade: 10 });
+  const dark = row("dark", "Dark", "#e06666", "sun", at("18:13"), { fade: 20 });
+  const late = row("late", "Late", "#8e7cc3", "clock", at("22:30"), { fade: 15 });
+  const small = row("small", "Small hours", "#6fa8dc", "clock", at("01:00", tmr), { fade: 10, end: at("07:42", tmr), end_pending: false, day: today });
+  const is = (r, t, d) => ({ id: r.id, name: r.name, at: at(t, d), pending: false });
+  // what has run since last evening, newest last: [from, what, next, how]
+  const ran = [[wall(yday, "22:30"), late, is(small, "01:00")], [at("01:00"), small, is(DEFAULT, "07:42")], [at("07:42"), DEFAULT, is(dusk, "17:33")],
+    [at("17:21"), dusk, is(dark, "18:13"), "light"], [at("18:13"), dark, is(late, "22:30")], [at("22:30"), late, is(small, "01:00", tmr)]].filter(([t]) => gone(t));
+  const [start, cur, next] = lastOf(ran), night = ran.length < 2;
+  const autoOn = X.auto_override !== "off", tpl = EXT_TEMPLATES.find((t) => t.id === X.template_id);
+  const hold = X.hold ? { active: true, since: at("19:40"), until: at("22:30"), reason: "Lamp A changed at a wall control: holding until 22:30", timed: false } : { active: false, since: null, until: null, reason: null, timed: false };
+  return [!autoOn ? "off" : X.hold ? "hold" : "auto", {
+    friendly_name: "Cadence (Exterior)", icon: "mdi:robot-outline", version: "0.27.0", date: today, timezone: TZ, dry_run: scene === "ext-dry" || Q.has("dry"), ha_connected: true,
+    auto_active: autoOn, auto_reason: autoOn ? "always on" : "manual override: off", auto_override: X.auto_override, auto_mode: "windows", auto_source: "always", auto_entity: null, auto_windows: [],
+    template: tpl.name, template_kind: tpl.default ? "default" : "custom", template_reason: null,
+    chapter: chapterOf(cur, start), variant: { key: "on", label: "On" }, scenes: [], next, hold, chapter_hold: null,
+    carry_over: night ? { chapter_id: "late", name: "Late", color: late.color, until: at("01:00") } : { chapter_id: "small", name: "Small hours", color: small.color, until: at("07:42"), since: at("01:00") },
+    beneath: BENEATH, sky: "clear", sky_mode: "sun", sky_sensor: null, weather: "sunny", motion: null, presence: null, away: EXT_AWAY, occupied: null, occupied_reason: "none", asleep: false,
+    sunrise: at("07:42"), sunset: at("17:13"), timeline: [dusk, dark, late], after_midnight: [small], show: null,
+    template_id: tpl.id, templates: EXT_TEMPLATES, day_detached: false, last_command: X.last_command,
+    events: [{ t: at("00:00"), type: "state", band: "lit" }, ...ran.slice(1).map(([t, r, , by]) => sinceEv(t, r, by ? { by } : {})),
+      ...(X.hold ? [{ t: at("19:40"), type: "hold", band: "hold", reason: hold.reason, until: hold.until }] : [])],
+    events_dropped: 0, transition: null,
+    tomorrow: { date: tmr, template: "Evenings", template_id: "ext_evenings", template_kind: "default", pending: false, away: false, beneath: BENEATH,
+      chapters: [[dusk, "17:34", { light_from: at("14:34", tmr) }], [dark, "18:14"], [late, "22:30"]].map(([r, t, more]) => ({ id: r.id, name: r.name, color: r.color, kind: r.kind, nominal: at(t, tmr), latest: null, fade: r.fade, ...more })) },
+  }];
+}
+function exteriorCommand(data) {
+  if (X.mute) return;
+  let ok = true, message = "Done";
+  if (data.command === "auto") {
+    X.auto_override = data.mode === "off" ? "off" : data.mode === "on" ? "on" : "none";
+    message = { on: "Auto mode on for today", off: "Auto mode off for today", none: "Auto mode back on its schedule" }[X.auto_override];
+  } else if (data.command === "resume") { X.hold = false; message = "Exterior: hold released"; }
+  else if (data.command === "template") {
+    const t = EXT_TEMPLATES.find((e) => e.id === data.template_id);
+    if (t) { X.template_id = t.id; message = `Switched to ${t.name}`; } else [ok, message] = [false, "No such template"];
+  }
+  X.last_command = { command: data.command, ok, message, at: new Date().toISOString(), user_id: "harness" };
+  say(`  Exterior's last_command ${JSON.stringify(X.last_command)}`);
+  push();
+}
+/* what Home Assistant's frontend knows of the command script: its fields (`storyline` since Cadence 0.27.0's README) */
+const FIELDS = ["command", "mode", "chapter_id", "variant_key", "tab", "screens", "template_id", "when", "fade_minutes", "music", "replace_own", "date", "action", "start", "end", "days", "period_id", "note", "storyline"];
+const fieldsOf = (names) => ({ script: { cadence_command: { name: "Cadence command", description: "", fields: Object.fromEntries(names.map((f) => [f, { selector: { text: null } }])) } } });
+
 const ZONES = [["Lobby", "3", "on"], ["Hall", "0", "off"], ["Kitchen", "2", "off"], ["Workshop", "0", "off"], ["Loft", "0", "off"], ["Porch", "1", "off"]];
 let hass;
 const calls = [];   // what the card sent: { domain, service, data } or { ws }
 function push() {
   const at = new Date(Date.now() - 4 * 60000).toISOString();
+  const [xState, xAttrs] = EXT ? exteriorDay() : [];
   const states = {
+    ...(!EXT || scene === "ext-missing" && Q.get("gone") !== "unavailable" ? {} : { [OTHER]: scene === "ext-missing"
+      ? { entity_id: OTHER, state: "unavailable", attributes: { friendly_name: "Cadence (Exterior)" }, last_changed: at } : { entity_id: OTHER, state: xState, attributes: xAttrs, last_changed: at } }),
     "sensor.cadence_status": { entity_id: "sensor.cadence_status", state: S.auto_override === "off" ? "off" : "auto", attributes: attributes(), last_changed: at },
     "script.cadence_command": { entity_id: "script.cadence_command", state: "off", attributes: { friendly_name: "Cadence command" }, last_changed: at },
   };
@@ -516,7 +622,9 @@ function push() {
     states[`sensor.${k}_lightcount`] = hass?.states[`sensor.${k}_lightcount`] || { state: n, attributes: {}, last_changed: at };
     states[`binary_sensor.${k}_occupancy`] = hass?.states[`binary_sensor.${k}_occupancy`] || { state: occ, attributes: { friendly_name: `${t} Occupancy` }, last_changed: at };
   });
+  if (Q.get("script") === "none") delete states["script.cadence_command"];
   hass = {
+    services: Q.get("script") === "none" ? {} : fieldsOf(FIELDS.filter((f) => f !== "storyline" || Q.get("script") !== "old")),
     states, config: { time_zone: TZ }, locale: { language: "en" }, themes: { darkMode: flags.dark },
     callService(domain, service, data, target) {
       say(`callService ${domain}.${service} ${JSON.stringify(data)}${target ? ` target ${JSON.stringify(target)}` : ""}`);
@@ -538,6 +646,7 @@ function push() {
 /* what the engine does with a command: (ok, message) and the new state */
 function cadence(data) {
   if (Q.get("answer") === "none") { say("  (Cadence does not answer: &answer=none)"); return; }
+  if (data.storyline) { if (data.storyline === "exterior" && EXT) exteriorCommand(data); else say(`  (no storyline "${data.storyline}")`); return; }
   const today = todayStr();
   let ok = true, message = "Done";
   const running = () => (S.configured ? S.periods.find((p) => p.start <= today && today <= p.end) : null);
@@ -603,11 +712,13 @@ const cardErrors = [], logError = console.error;
 console.error = (...a) => { if (/station-cadence-view/.test(String(a[0]))) cardErrors.push(a.map(String).join(" ")); return logError.apply(console, a); };
 let card = null;
 push();
-await import(`../station-cadence-view.js?t=${Date.now()}`);
+await import(`../station-cadence-view.js?t=${Math.random()}`);   // (never a cached one: a pinned clock gives the same time at every load)
 await customElements.whenDefined("station-cadence-view");
 card = document.createElement("station-cadence-view");
-card.setConfig({
+const CONFIG = {
   type: "custom:station-cadence-view",
+  ...(!EXT ? {} : Q.get("by") === "entity" ? { entity: OTHER } : { storyline: "exterior" }),
+  ...(EXT && Q.has("controls") ? { controls: Q.get("controls") } : {}),
   height: flags.tall ? "1900px" : "600px",
   panel_gap: 16,
   zones_footer: true,
@@ -620,10 +731,11 @@ card.setConfig({
     { name: "Speak", icon: "mdi:microphone", color: "blue-grey", secondary: "Music 20%", tap_action: { action: "perform-action", perform_action: "script.harness_fade", data: { target: 20 } } },
     { name: "Music", icon: "mdi:music", color: "blue", secondary: "Music 100%", tap_action: { action: "perform-action", perform_action: "script.harness_fade", data: { target: 100 } } },
   ].slice(0, flags.tiles) } : {}),
-});
+};
+card.setConfig(CONFIG);
 card.hass = hass;
 document.getElementById("ha").appendChild(card);
-window.harness = { card, S, push, cadence, calls, get hass() { return hass; } };
+window.harness = { card, S, X, push, cadence, calls, get hass() { return hass; } };
 say(`scene ${scene}${flags.auto ? ", auto off" : ""}${flags.tiles ? `, ${flags.tiles} action tiles` : ""} · time zone ${TZ}` +
   (CLOCK[scene] ? ` · clock pinned at ${CLOCK[scene]} today${CHECK ? ", standing still" : ""}` : ""));
 setInterval(push, 30000); // the clock moves: chapters and "min left" follow
@@ -633,17 +745,19 @@ setInterval(push, 30000); // the clock moves: chapters and "min left" follow
    with t.empty true). A check is a function of the toolkit t, sync or async:
      t.ok(name, pass, got)  record one result (got is shown when it fails)
      t.panel                the card's shadow root;  t.$(sel) / t.$$(sel) query it
-     t.attrs                what sensor.cadence_status carries now
+     t.attrs                what the status entity of the scene's card carries now (Exterior's in an ext- scene)
      t.settle()             await the card's render and two animation frames (no real waiting)
      t.push()               publish the mock state again, then settle
      t.advance(ms)          move the pinned clock on (scenes with a pinned clock only)
      t.until(fn, ms)        wait, in short steps, until fn() is true or ms have gone by
      t.calls                what the card sent, oldest first: { domain, service, data } or { ws }
-     t.withAttrs(over)      show the card sensor.cadence_status with some attributes replaced, then settle
+     t.sheets               what the card asked window.openCadenceSheet for, oldest first
+     t.withHass(over)       show the card a `hass` with some of its keys replaced, then settle (t.push() puts it back)
+     t.withConfig(over)     give the card its config with some keys replaced (undefined: left out), then settle; {} puts it back
+     t.withAttrs(over)      show the card that status entity with some attributes replaced, then settle
                             (t.push() puts the scene's own state back)
-     t.scene, t.empty, t.card, t.S */
+     t.scene, t.empty, t.card, t.S, t.X (Exterior's side of the mock) */
 const txt = (el) => (el?.textContent || "").replace(/\s+/g, " ").trim();
-const lastOf = (a) => a[a.length - 1];
 const rows = (t, k = "") => t.$$(`.tl .row${k}`);
 const heads = (t) => rows(t, ".k-ch").map((r) => txt(r.querySelector(".b-name")));
 const evText = (t) => rows(t, ".k-ev").map((r) => txt(r.querySelector(".blk")));
@@ -805,7 +919,7 @@ const EVERY_SCENE = [
   (t) => t.ok("no quiet margin", !t.$(".mg, .nowline"), t.$(".mg, .nowline")?.className),
   (t) => {
     const bad = rows(t).filter((r) => !r.parentElement.classList.contains("chap") || !r.dataset.t || isNaN(Date.parse(r.dataset.t))
-      || !/(^| )k-(ch|ev|sun|now|day|tch)( |$)/.test(r.className) || !/(^| )b-(lit|hold|fading|empty|off|away|ahead)( |$)/.test(r.className) || !r.querySelector(":scope > .band"));
+      || !/(^| )k-(ch|dfl|ev|sun|now|day|tch)( |$)/.test(r.className) || !/(^| )b-(lit|hold|fading|empty|off|away|ahead)( |$)/.test(r.className) || !r.querySelector(":scope > .band"));
     t.ok("every row sits in a .chap, with data-t, k- and b- classes and a .band", rows(t).length > 0 && !bad.length, bad.map((r) => r.className));
   },
   (t) => {
@@ -1603,6 +1717,462 @@ BY_SCENE["hold-reason"] = [...holdScene,
     await t.push();
   },
 ];
+/* ---------- what a day can hold now, and another storyline ---------- */
+// the timeline as read, a line for each row: "10:30 PM | Late | at a set time · 2 h"; the default's rows with a star, tomorrow's with a >
+const lines = (t) => rows(t).map((r) => {
+  const is = (k) => r.classList.contains(k), name = is("k-day") ? "Tomorrow" : is("k-now") ? "Now" : txt(r.querySelector(".b-name") || r.querySelector(".blk"));
+  return [`${is("k-dfl") ? "*" : ""}${r.closest(".chap.tmr") && !is("k-day") ? ">" : ""}${txt(r.querySelector(".gutter .t"))}`, name, txt(r.querySelector(".b-meta"))].filter(Boolean).join(" | ");
+});
+const cut = (t, a, b) => { const l = lines(t), i = l.findIndex((x) => x.startsWith(a)); return i < 0 ? l : l.slice(i, b == null ? undefined : i + b); };
+const hero = (t) => ({ kick: txt(t.$(".h-kicker")), name: txt(t.$(".hero .h-name")), bar: t.$(".hero .prog") ? t.$$(".hero .p-t").map(txt).join(" to ") : null });
+const nextTag = (t) => rows(t).filter((r) => txt(r.querySelector(".tag")) === "Next").map((r) => `${txt(r.querySelector(".t"))} ${txt(r.querySelector(".b-name"))}`);
+const curRow = (t) => { const r = t.$(".tl .chap.cur > .row"); return r && `${r.classList.contains("k-dfl") ? "*" : ""}${txt(r.querySelector(".t"))} ${txt(r.querySelector(".b-name") || r.querySelector(".blk"))}`; };
+// move the pinned clock to a time today ("07:55") and publish the mock's day as it stands then
+const goTo = async (t, hhmm) => { t.advance(Date.parse(wall(today0, hhmm)) - Date.now()); await t.push(); };
+const eq = (t, name, got, want) => t.ok(name, same(got, want), got);
+BY_SCENE.ends = [
+  (t) => eq(t, "a chapter with an end: it runs to that end, not to the next chapter, in the hero's bar too", [hero(t), cut(t, "7:00 AM", 1), curRow(t)],
+    [{ kick: "Auto mode", name: "Morning", bar: "7:00 AM to 9:30 AM" }, ["7:00 AM | Morning | since 7:00 AM · 1 h 30 min left"], "7:00 AM Morning"]),
+  (t) => {
+    const f = t.$(".hero .p-fill");
+    t.ok("the bar is filled by the chapter's own end: 1 h of 2 h 30 min", Math.abs(parseFloat(f?.style.width) - 40) < 0.5, f?.style.width);
+  },
+  (t) => eq(t, "the whole day: where a chapter ends and none starts, a quiet row with the default's name; a chapter whose end waits gives no length; tomorrow the same", lines(t),
+    ["7:00 AM | Morning | since 7:00 AM · 1 h 30 min left", "7:42 AM | Sunrise", "Now", "*9:30 AM | Daytime: all off", "4:45 PM | Sunset", "5:00 PM | Dusk | ends when it is ready · 2 min fade",
+      "Tomorrow", ">7:00 AM | Morning | 2 h 30 min · 2 min fade", "*>9:30 AM | Daytime: all off", ">5:00 PM | Dusk | ends when it is ready · 2 min fade"]),
+  (t) => {
+    const r = t.$(".tl .row.k-dfl"), ch = headNamed(t, "Dusk");
+    t.ok("the default's row is quiet: no length, no music, no looks, no tag, smaller than a chapter, its name whole", !!r && !r.querySelector(".b-meta, .mus, .vars, .tag, .b-name") && r.getBoundingClientRect().height < ch.getBoundingClientRect().height
+      && parseFloat(look(r.querySelector(".ev-rest")).fontSize) < parseFloat(look(ch.querySelector(".b-name")).fontSize) && r.querySelector(".blk").scrollWidth <= r.querySelector(".blk").clientWidth, r?.outerHTML.replace(/\s+/g, " ").slice(0, 300));
+  },
+  async (t) => {
+    const got = {}, strip = [];
+    for (const at of ["06:00", "10:00", "18:00", "22:15", "23:45"]) { await goTo(t, at); got[at] = [hero(t).name, hero(t).bar, curRow(t) || null, txt(t.$(".tl > .carry"))]; strip.push(txt(t.$(".face.cad .s-sub"))); }
+    const pend = [];
+    await goTo(t, "18:00"); pend.push(cut(t, "5:00 PM", 4));
+    await goTo(t, "22:15"); pend.push(cut(t, "5:00 PM", 4));
+    await goTo(t, "23:45"); pend.push(cut(t, "5:00 PM", 4), cut(t, "7:00 AM", 2));
+    await goTo(t, "08:00");
+    eq(t, "round the day: the default running has no bar and is the running group, from last night with a line at the top; an end that waits has no bar", got, {
+      "06:00": ["Daytime: all off", null, null, "← Daytime: all off from yesterday runs until 7:00 AM"],
+      "10:00": ["Daytime: all off", null, "*9:30 AM Daytime: all off", ""],
+      "18:00": ["Dusk", null, "5:00 PM Dusk", ""],
+      "22:15": ["Dusk", null, "5:00 PM Dusk", ""],
+      "23:45": ["Daytime: all off", null, "*11:30 PM Daytime: all off", ""] });
+    if (!flags.tiles) eq(t, "... and what is next is said as ever", strip, ["Auto · next Morning 7:00 AM", "Auto · next Dusk 5:00 PM", "Auto · next Daytime: all off", "Auto · next Daytime: all off", "Auto · next Morning 7:00 AM"]);
+    eq(t, "Dusk waits to end: until the default starts, which may be from 10:00 PM on, then at any time; once ended, it was until then", pend, [
+      ["5:00 PM | Dusk | since 5:00 PM · until Daytime: all off starts", "Now", "*~10:00 PM | Daytime: all off", "Tomorrow"],
+      ["5:00 PM | Dusk | since 5:00 PM · until Daytime: all off starts", "Now", "*any time | Daytime: all off", "Tomorrow"],
+      ["5:00 PM | Dusk | until 11:30 PM", "*11:30 PM | Daytime: all off", "Now", "Tomorrow"], ["7:00 AM | Morning | until 9:30 AM", "*9:30 AM | Daytime: all off"]]);
+  },
+  async (t) => {   // shapes the mock's own day does not have
+    const a = t.attrs, got = {}, d = a.date;
+    await t.withAttrs({ beneath: undefined, tomorrow: { ...a.tomorrow, beneath: undefined }, next: { id: "dusk", name: "Dusk", at: wall(d, "17:00"), pending: false } });
+    got.none = [lines(t).filter((l) => l.startsWith("*")).length, cut(t, "7:00 AM", 1), hero(t).bar];
+    await goTo(t, "11:00");
+    await t.withAttrs({ beneath: undefined, chapter: null, variant: null, events: t.attrs.events.filter((e) => e.id !== DEFAULT.id) });
+    got.gap = [hero(t).name, cut(t, "7:00 AM", 1), curRow(t) || null, lines(t).filter((l) => /^\*[^>]/.test(l)).length];
+    await t.withAttrs({ events: [] });
+    got.noJournal = [cut(t, "7:00 AM", 2), curRow(t)];
+    await goTo(t, "08:00");
+    // the next chapter waits: this one ends by its own end when that comes before the next one's latest start
+    const waits = row("nap", "Nap", "#8e7cc3", "asleep", null, { nominal: wall(d, "09:00"), pending: true, latest: wall(d, "11:00") });
+    await t.withAttrs({ timeline: [a.timeline[0], waits, a.timeline[1]], next: { id: "nap", name: "Nap", at: wall(d, "09:00"), pending: true } });
+    got.waits = [cut(t, "7:00 AM", 1), hero(t).bar];
+    await t.withAttrs({ timeline: [a.timeline[0], { ...waits, latest: wall(d, "09:15") }, a.timeline[1]], next: { id: "nap", name: "Nap", at: wall(d, "09:00"), pending: true } });
+    got.waitsLess = [cut(t, "7:00 AM", 1), hero(t).bar];
+    // an end past midnight, tomorrow's default another one
+    const other = { id: "glow", name: "Glow", color: null };
+    await t.withAttrs({ timeline: [a.timeline[0], { ...a.timeline[1], end: wall(addDays(d, 1), "00:30"), end_pending: false }], tomorrow: { ...a.tomorrow, beneath: other } });
+    got.past12 = cut(t, "5:00 PM", 4);
+    await t.withAttrs({ timeline: [a.timeline[0], { ...a.timeline[1], end: wall(d, "23:00"), end_pending: false }], tomorrow: { ...a.tomorrow, beneath: other } });
+    got.at12 = cut(t, "5:00 PM", 5);
+    // a day with no chapters but its default
+    await t.withAttrs({ timeline: [], events: [], chapter: { ...DEFAULT, start: wall(d, "00:00"), kind: "clock" }, next: null, tomorrow: null });
+    got.only = [lines(t), txt(t.$(".tl > .empty")), curRow(t)];
+    await t.push();
+    eq(t, "no default beneath: the chapter still ends at its end and nothing is named after it", got.none, [0, ["7:00 AM | Morning | since 7:00 AM · 1 h 30 min left"], "7:00 AM to 9:30 AM"]);
+    eq(t, "nothing runs after an end with no default: Morning was until its end, no chapter is marked running", got.gap, ["Nothing scheduled now", ["7:00 AM | Morning | until 9:30 AM"], null, 0]);
+    eq(t, "with no journal at all the default still stands where Morning ended", got.noJournal, [["7:00 AM | Morning | until 9:30 AM", "*9:30 AM | Daytime: all off"], "*9:30 AM Daytime: all off"]);
+    eq(t, "the next chapter waits, and may start only after or before this one's own end: it ends by whichever is sure", [got.waits, got.waitsLess],
+      [[["7:00 AM | Morning | since 7:00 AM · ends by 9:30 AM"], "7:00 AM to 9:30 AM"], [["7:00 AM | Morning | since 7:00 AM · ends by 9:15 AM"], "7:00 AM to 9:15 AM"]]);
+    eq(t, "an end after midnight: until then, and tomorrow's default from there", got.past12, ["5:00 PM | Dusk | 7 h 30 min · 2 min fade", "Tomorrow", "*>12:30 AM | Glow", ">7:00 AM | Morning | 2 h 30 min · 2 min fade"]);
+    eq(t, "tomorrow picks another default: it takes over at midnight", got.at12, ["5:00 PM | Dusk | 6 h · 2 min fade", "*11:00 PM | Daytime: all off", "Tomorrow", "*>12:00 AM | Glow", ">7:00 AM | Morning | 2 h 30 min · 2 min fade"]);
+    eq(t, "a day of the default alone: its row from midnight, and no line that nothing is on", got.only, [["*12:00 AM | Daytime: all off", "7:42 AM | Sunrise", "Now", "4:45 PM | Sunset"], "", "*12:00 AM Daytime: all off"]);
+  },
+  async (t) => {   // an end that waits, with nothing beneath: nobody says when, or what comes then
+    await goTo(t, "18:00");
+    await t.withAttrs({ beneath: undefined, next: { id: "morning", name: "Morning", at: wall(addDays(today0, 1), "07:00"), pending: false } });
+    const got = [cut(t, "5:00 PM", 3), hero(t).bar, nextTag(t)];
+    await goTo(t, "08:00");
+    eq(t, "an end that waits and no default: it ends when it is ready, with no bar, and this morning's Morning is not the next one", got, [["5:00 PM | Dusk | since 5:00 PM · ends when it is ready", "Now", "Tomorrow"], null, []]);
+  },
+  async (t) => {   // ends that cannot be read: the rows an older Cadence gets
+    const a = t.attrs, boom = { toString() { throw new Error("an end that cannot be read"); } }, n = cardErrors.length;
+    await t.withAttrs({ timeline: [{ ...a.timeline[0], end: boom }, a.timeline[1]] });
+    const got = [heads(t), rows(t, ".k-ev").length + rows(t, ".k-dfl").length + rows(t, ".k-day").length, rows(t, ".k-now").length, hero(t).name, cardErrors.length - n];
+    await t.push();
+    eq(t, "an end that cannot be read: the hero draws, the timeline falls back to an older Cadence's rows, the error is logged once", got, [["Morning", "Dusk"], 0, 1, "Morning", 1]);
+  },
+];
+
+/* Exterior's card */
+const EXT_RESUME = { domain: "script", service: "cadence_command", data: { command: "resume", storyline: "exterior" } };
+const EXT_AUTO_OFF = { domain: "script", service: "cadence_command", data: { command: "auto", mode: "off", storyline: "exterior" } };
+const NO_FIELD = 'script.cadence_command does not pass "storyline" on yet: see the README';
+const extChecks = [
+  (t) => t.ok("the card reads Exterior's entity and is of that storyline", t.card._sid === "exterior" && t.card._eid() === OTHER && hero(t).name === t.attrs.chapter.name && txt(t.$(".tpl-name, .tl-tpl")) === t.attrs.template,
+    [t.card._sid, t.card._eid(), hero(t).name, txt(t.$(".tpl-name, .tl-tpl"))]),
+  (t) => {
+    const h = t.card.hass, other = (id) => ({ ...h, states: { ...h.states, [id]: { ...h.states[id] } } });
+    t.ok("it redraws for Exterior's entity and not for the first storyline's", t.card._relevant(h, other(OTHER)) === true && t.card._relevant(h, other(FIRST)) === false, [t.card._relevant(h, other(OTHER)), t.card._relevant(h, other(FIRST))]);
+  },
+  (t) => t.ok("no id, entity or \"main\" is ever shown", !/\bmain\b|\bexterior\b|storyline|entity|sensor\.|default:/.test(txt(t.panel)), txt(t.panel).match(/.{0,30}(\bmain\b|\bexterior\b|storyline|entity|sensor\.|default:).{0,30}/)?.[0]),
+  (t) => t.ok("Away is not set up for Exterior: it is not offered", !t.$(".awy, .awaybtn, .awayq, .awaybox"), t.$(".awy, .awaybtn, .awayq, .awaybox")?.className),
+];
+const TONIGHT = ["5:33 PM | Dusk | 5:33 PM, or sooner from 2:33 PM", "6:13 PM | Dark | with the sun · 4 h 17 min", "10:30 PM | Late | 2 h 30 min · 15 min fade", "1:00 AM | Small hours | 6 h 42 min · 10 min fade", "Tomorrow",
+  "*>7:42 AM | Daytime: all off", ">5:34 PM | Dusk | 5:34 PM, or sooner from 2:34 PM", ">6:14 PM | Dark | with the sun · 4 h 16 min", ">10:30 PM | Late | 1 h 30 min · 15 min fade"];
+BY_SCENE["ext-day"] = [...extChecks,
+  (t) => eq(t, "the hero names the default, with no bar", hero(t), { kick: "Auto mode", name: "Daytime: all off", bar: null }),
+  (t) => eq(t, "the day: last night's Small hours, the default from sunrise, tonight's chapters, the one after midnight before Tomorrow, and the default again", lines(t),
+    ["1:00 AM | Small hours | until 7:42 AM", "*7:42 AM | Daytime: all off", "7:42 AM | Sunrise", "Now", "5:13 PM | Sunset", ...TONIGHT]),
+  (t) => eq(t, "the default runs: its group has the brace, Now in it; Dusk is next, and it alone", [curRow(t), t.$$(".tl .chap.cur > .brace").length, !!t.$(".tl .chap.cur > .k-now"), nextTag(t)], ["*7:42 AM Daytime: all off", 1, true, ["5:33 PM Dusk"]]),
+  async (t) => {
+    const ha = document.getElementById("ha"), was = ha.style.cssText, got = {};
+    for (const w of [390, 360, 320]) {
+      Object.assign(ha.style, { width: `${w}px`, maxWidth: "none" });
+      await t.settle();
+      const m = rows(t, ".k-ch").find((x) => txt(x.querySelector(".t")) === "5:33 PM")?.querySelector(".b-meta");
+      got[w] = !!m && m.scrollWidth <= m.clientWidth && inside(m, m.closest(".blk"));
+    }
+    ha.style.cssText = was; await t.settle();
+    eq(t, "a start by light: its words are never cut, at 390, 360 and 320 px", got, { 320: true, 360: true, 390: true });
+  },
+  async (t) => {   // a restart: the journal does not name the default, the status says since when it runs
+    await t.withAttrs({ events: [{ t: wall(t.attrs.date, "12:50"), type: "state", band: "lit" }] });
+    const got = [cut(t, "*7:42 AM", 3), curRow(t)];
+    await t.withAttrs({ carry_over: null, timeline: t.attrs.timeline.map((r) => (r.id === "dark" ? { ...r, pending: true, start: null, kind: "asleep", latest: wall(t.attrs.date, "19:00") } : r)) });
+    const w = cut(t, "5:33 PM", 2);
+    await t.push();
+    eq(t, "the default is drawn from its own start when the journal has no word of it", got, [["*7:42 AM | Daytime: all off", "7:42 AM | Sunrise", "Now"], "*7:42 AM Daytime: all off"]);
+    eq(t, "a waiting chapter after Dusk is as it always was", w, ["5:33 PM | Dusk | 5:33 PM, or sooner from 2:33 PM", "~6:13 PM | Dark | when the building is asleep · 6:13 PM to 7:00 PM"]);
+  },
+  async (t) => {   // tomorrow's first chapter keeps tonight's last one from running
+    const a = t.attrs, tm = a.tomorrow, first = { id: "early", name: "Early", color: null, kind: "clock", nominal: wall(tm.date, "00:30"), latest: null, fade: 2 };
+    await t.withAttrs({ tomorrow: { ...tm, chapters: [first, ...tm.chapters] } });
+    const got = cut(t, "10:30 PM", 3);
+    await t.withAttrs({ tomorrow: null });
+    const none = cut(t, "10:30 PM", 3);
+    await t.withAttrs({ after_midnight: [{ ...a.after_midnight[0], end: undefined, end_pending: undefined }] });
+    const open = cut(t, "1:00 AM | Small hours | 1", 3);
+    await t.push();
+    eq(t, "a chapter after midnight that tomorrow's first chapter comes before does not run, and is not drawn", got, ["10:30 PM | Late | 1 h 30 min · 15 min fade", "Tomorrow", ">12:30 AM | Early | 17 h 4 min · 2 min fade"]);
+    eq(t, "with no word of tomorrow it is still drawn, to its own end", none, ["10:30 PM | Late | 2 h 30 min · 15 min fade", "1:00 AM | Small hours | 6 h 42 min · 10 min fade"]);
+    eq(t, "one with no end runs until tomorrow's first chapter", open, ["1:00 AM | Small hours | 16 h 34 min · 10 min fade", "Tomorrow", ">5:34 PM | Dusk | 5:34 PM, or sooner from 2:34 PM"]);
+  },
+  async (t) => {   // the music of a chapter after midnight, and whether its player is watched
+    const a = t.attrs, music = [{ kind: "play_playlist", entity_id: "media_player.porch", label: "Night sounds" }], h = t.card.hass, player = (state) => ({ state, attributes: { friendly_name: "Porch" } });
+    await t.withHass({ states: { ...h.states, "media_player.porch": player("idle"), [OTHER]: { ...h.states[OTHER], attributes: { ...a, after_midnight: [{ ...a.after_midnight[0], music }] } } } });
+    const got = [txt(rows(t, ".k-ch").find((r) => txt(r.querySelector(".t")) === "1:00 AM" && r.matches(".b-ahead"))?.querySelector(".mus")), t.card._relevant(t.card.hass, { ...t.card.hass, states: { ...t.card.hass.states, "media_player.porch": player("playing") } })];
+    await t.push();
+    eq(t, "a chapter after midnight shows its music, and the card watches that player", got, ["Night sounds", true]);
+  },
+  async (t) => {   // auto mode off
+    X.auto_override = "off"; await t.push();
+    const got = [!!t.$(".panel"), txt(t.$(".strip .s-name, .face.cad .t-name")), txt(t.$(".strip .s-sub, .face.cad .t-sub"))];
+    X.auto_override = "none"; await t.push();
+    eq(t, "auto mode off: the strip or tile says whose", got, [false, "Exterior · Auto off", "Turned off for today"]);
+  },
+  async (t) => {   // what opens elsewhere: only a pop-up that takes a storyline
+    const open = window.openCadenceSheet, n = t.sheets.length, hash = location.hash;
+    t.$(".skip").click(); t.$(".h-icon").click();
+    await t.settle();
+    const refused = [t.sheets.length - n, location.hash === hash, txt(t.$(".toast"))];
+    window.openCadenceSheet.storylines = true;
+    t.$(".skip").click(); t.$(".h-icon").click();
+    const got = t.sheets.slice(n).map(({ from, ...o }) => [from === t.card, o]);
+    window.openCadenceSheet = undefined;
+    t.$(".skip").click();
+    await t.settle();
+    const gone = [location.hash === hash, txt(t.$(".toast"))];
+    window.openCadenceSheet = open;
+    delete window.openCadenceSheet.storylines;
+    const words = "cadence-card does not open Exterior yet: see the README";
+    eq(t, "Skip ahead and the round icon never open the first storyline's pop-up for Exterior", [refused, gone], [[0, true, words], [true, words]]);
+    eq(t, "a pop-up that takes storylines is opened on Exterior, with its name and what the card may do", got,
+      ["today", "now"].map((tab) => [true, { tab, storyline: "exterior", name: "Exterior", controls: "full" }]));
+  },
+];
+BY_SCENE["ext-dusk"] = [...extChecks,
+  (t) => eq(t, "Dusk runs, by light, from when it started", [hero(t), cut(t, "5:21 PM", 3), nextTag(t)], [{ kick: "Auto mode", name: "Dusk", bar: "5:21 PM to 6:13 PM" }, ["5:21 PM | Dusk | since 5:21 PM · 23 min left · by light", "Now", "6:13 PM | Dark | with the sun · 4 h 17 min"], ["6:13 PM Dark"]]),
+  (t) => t.ok("once it has started nothing says it may come sooner", !/sooner/.test(lines(t).slice(0, lines(t).indexOf("Tomorrow")).join()), lines(t)),
+];
+BY_SCENE["ext-late"] = [...extChecks,
+  (t) => eq(t, "Late runs until the chapter after midnight starts, which is next", [hero(t), cut(t, "10:30 PM", 5), nextTag(t)],
+    [{ kick: "Auto mode", name: "Late", bar: "10:30 PM to 1:00 AM" }, ["10:30 PM | Late | since 10:30 PM · 1 h 50 min left", "Now", "1:00 AM | Small hours | 6 h 42 min · 10 min fade", "Tomorrow", "*>7:42 AM | Daytime: all off"], ["1:00 AM Small hours"]]),
+];
+BY_SCENE["ext-small"] = [...extChecks,
+  (t) => eq(t, "last night's chapter runs from 1:00 AM until sunrise, by its bar too", [hero(t), curRow(t), txt(t.$(".tl > .carry"))], [{ kick: "Auto mode", name: "Small hours", bar: "1:00 AM to 7:42 AM" }, "1:00 AM Small hours", ""]),
+  (t) => eq(t, "the day from there: the default at sunrise, then today's own chapters, and tonight's Small hours, which is not the next one", [lines(t), nextTag(t)],
+    [["1:00 AM | Small hours | since 1:00 AM · 5 h 42 min left", "Now", "*7:42 AM | Daytime: all off", "7:42 AM | Sunrise", "5:13 PM | Sunset", ...TONIGHT], []]),
+  async (t) => {   // the journal says nothing of it: the carry-over's own `since`
+    await t.withAttrs({ events: [{ t: wall(t.attrs.date, "00:20"), type: "lights_on", band: "lit", cause: "Lobby Occupancy" }] });
+    const got = [txt(t.$(".tl > .carry")), lines(t).slice(0, 4), curRow(t), hero(t).bar];
+    await t.withAttrs({ carry_over: { ...t.attrs.carry_over, since: undefined }, events: [] });
+    const old = [txt(t.$(".tl > .carry")), lines(t).slice(0, 2), hero(t).bar];
+    // it ends at sunrise with nothing beneath: Dusk is what comes next, but not what ends it
+    await t.withAttrs({ beneath: undefined, next: { id: "dusk", name: "Dusk", at: wall(t.attrs.date, "17:33"), pending: false } });
+    eq(t, "last night's chapter ends at its own end when nothing takes over from it", [cut(t, "1:00 AM", 2), hero(t).bar], [["1:00 AM | Small hours | since 1:00 AM · 5 h 42 min left", "Now"], "1:00 AM to 7:42 AM"]);
+    await t.push();
+    eq(t, "with no chapter event the row stands at the time the carry-over began, and what came before it is only from yesterday", got,
+      ["← From yesterday", ["12:20 AM | Motion · Lobby Occupancy, lights on", "1:00 AM | Small hours | since 1:00 AM · 5 h 42 min left", "Now", "*7:42 AM | Daytime: all off"], "1:00 AM Small hours", "1:00 AM to 7:42 AM"]);
+    eq(t, "a carry-over with no `since` keeps the line it always had", old, ["← Small hours from yesterday runs until 7:42 AM", ["Now", "*7:42 AM | Daytime: all off"], null]);
+  },
+  async (t) => {
+    await goTo(t, "00:20");
+    const night = [hero(t), txt(t.$(".tl > .carry")), lines(t).slice(0, 4), nextTag(t)];
+    await goTo(t, "07:41"); const last = [hero(t), curRow(t)];
+    await goTo(t, "07:43"); const day = [hero(t), curRow(t), nextTag(t)];
+    await goTo(t, "02:00");
+    eq(t, "at 12:20 AM last evening's Late runs on, and last night's Small hours is still to come: next at 1:00 AM, its length not claimed", night,
+      [{ kick: "Auto mode", name: "Late", bar: null }, "← Late from yesterday runs until 1:00 AM", ["Now", "1:00 AM | Small hours | at a set time · 10 min fade", "7:42 AM | Sunrise", "5:13 PM | Sunset"], ["1:00 AM Small hours"]]);
+    eq(t, "at sunrise the default takes over", [last, day], [[{ kick: "Auto mode", name: "Small hours", bar: "1:00 AM to 7:42 AM" }, "1:00 AM Small hours"], [{ kick: "Auto mode", name: "Daytime: all off", bar: null }, "*7:42 AM Daytime: all off", ["5:33 PM Dusk"]]]);
+  },
+  async (t) => {   // a gap in the night, filled by the night's own default: carried, from 12:30 AM
+    const d = t.attrs.date, co = { chapter_id: DEFAULT.id, name: DEFAULT.name, color: DEFAULT.color, until: wall(d, "03:00"), since: wall(d, "00:30") };
+    const owl = { id: "owl", name: "Owl", at: wall(d, "03:00"), pending: false };
+    await t.withAttrs({ chapter: { ...DEFAULT, start: wall(d, "00:30"), kind: "clock" }, carry_over: co, next: owl, events: [] });
+    const gap = [hero(t).bar, txt(t.$(".tl > .carry")), lines(t).slice(0, 3), curRow(t)];
+    await t.withAttrs({ chapter: { ...DEFAULT, start: wall(addDays(d, -1), "23:00"), kind: "clock" }, carry_over: { ...co, since: undefined }, next: owl, events: [] });
+    const run = [hero(t).bar, txt(t.$(".tl > .carry")), lines(t).slice(0, 2)];
+    // last night's Small hours waits to end: the default is next, from 5:00 AM on
+    await t.withAttrs({ carry_over: { ...t.attrs.carry_over, until: wall(d, "17:33") }, next: { id: DEFAULT.id, name: DEFAULT.name, at: wall(d, "05:00"), pending: true } });
+    const waits = [hero(t).bar, lines(t).slice(0, 3)];
+    await t.push();
+    eq(t, "the night's default in a gap that began after midnight: its own row, from then", gap, [null, "", ["*12:30 AM | Daytime: all off", "Now", "3:00 AM | Owl | at a set time"], "*12:30 AM Daytime: all off"]);
+    eq(t, "... and in one that began last evening: the line at the top", run, [null, "← Daytime: all off from yesterday runs until 3:00 AM", ["Now", "3:00 AM | Owl | at a set time"]]);
+    eq(t, "last night's chapter waits to end: no bar, until the default starts", waits, [null, ["1:00 AM | Small hours | since 1:00 AM · until Daytime: all off starts", "Now", "*~5:00 AM | Daytime: all off"]]);
+  },
+];
+BY_SCENE["ext-dry"] = [...extChecks,
+  (t) => t.ok("Exterior alone in a dry run: the chip is in its panel", txt(t.$(".hero .dry")) === "Dry run", txt(t.$(".hero"))),
+];
+BY_SCENE["ext-missing"] = [
+  (t) => {
+    const p = t.$(".panel");
+    t.ok("an entity that is not there: the panel says so, with no timeline, no button and nothing else", txt(p) === "Exterior is not running" && !t.$(".panel button, .tl, .hero .prog") && p.getBoundingClientRect().height > 40, txt(t.panel));
+  },
+  (t) => t.ok("the zones are still a tap away", !!t.$(".switch, .tile.wide") && /Light Zones/.test(txt(t.$(".face.zon"))) && /^Exterior ?Not running$/.test(txt(t.$(".face.cad"))), txt(t.$(".switch, .tile.wide"))),
+  async (t) => {
+    t.$(".switch, .tile.wide").click(); await t.settle();
+    const open = t.$(".wrap").classList.contains("zopen");
+    t.$(".switch, .tile.wide").click(); await t.settle();
+    t.ok("... and back", open && !t.$(".wrap").classList.contains("zopen"), open);
+  },
+  async (t) => {
+    const h = t.card.hass, there = { entity_id: OTHER, state: "auto", attributes: exteriorDay()[1] }, got = [];
+    for (const [state, attributes] of [["unavailable", { friendly_name: "Cadence (Outside)" }], ["unknown", {}]]) { await t.withHass({ states: { ...h.states, [OTHER]: { entity_id: OTHER, state, attributes } } }); got.push(txt(t.$(".panel"))); }
+    await t.withHass({ states: { ...h.states, [OTHER]: there } });
+    got.push(hero(t).name);
+    await t.withConfig({ panel_only: true });
+    await t.push();
+    got.push(txt(t.$(".wrap")));
+    await t.withConfig({ name: "The outside lights" });
+    got.push(txt(t.$(".panel")));
+    await t.withConfig({ storyline: undefined, entity: "sensor.cadence_status_two" });
+    got.push(!!t.$(".panel"), txt(t.$(".strip, .face.cad")).replace(/^Cadence ?/, "Cadence "));
+    await t.withConfig({});
+    eq(t, "unavailable or unknown is not running, by the name its entity has; back, it is drawn; on a panel_only card it says so too; the config's name wins; the first storyline's words stay", got,
+      ["Outside is not running", "Exterior is not running", "Daytime: all off", "Exterior is not running", "The outside lights is not running", false, "Cadence Status sensor not found"]);
+  },
+];
+// one press, and what the card sent for it
+const sent = async (t, act) => { const n = t.calls.length; await act(); await t.until(() => t.calls.length > n, 1500); return t.calls.slice(n); };
+const yes = async (t) => { await t.settle(); const c = confirmEl(), said = txt(c?.shadowRoot.querySelector(".cf-title")); c?.shadowRoot.querySelector(".cf-go").click(); return said; };
+const idle = (t) => t.until(() => !t.card._busy, 8000);
+const sheetEl = (k = "templates") => document.querySelector(`station-cadence-${k}`);
+BY_SCENE["ext-hold"] = [...extChecks,
+  (t) => eq(t, "on hold: the box and Resume, as for the first storyline", [hero(t), holdBox(t)], [{ kick: "Auto mode · paused", name: "Dark", bar: "6:13 PM to 10:30 PM" },
+    { kick: "Auto mode · paused", what: "Lamp A changed at a wall control", line: "Paused since 7:40 PM · carries on in 2 h 30 min", then: "Then Late starts at 10:30 PM" }]),
+  async (t) => {
+    X.mute = true;
+    const got = await sent(t, () => t.$(".h-resume").click());
+    t.advance(1000);
+    // the first storyline's answer to a Resume of its own, newer: not this one's
+    S.last_command = { command: "resume", ok: true, message: "Hold released", at: new Date().toISOString() };
+    await t.push();
+    await new Promise((r) => setTimeout(r, 700));
+    const waiting = [t.card._busy, txt(t.$(".toast"))];
+    // the card goes over to the first storyline while the answer is on its way: it is still Exterior's that counts
+    t.card._sid = null;
+    X.mute = false; exteriorCommand({ command: "resume" });
+    await idle(t); await t.settle();
+    const heard = txt(t.$(".toast"));
+    t.card._sid = "exterior"; X.hold = true; await t.push();
+    eq(t, "Resume names Exterior", got, [EXT_RESUME]);
+    eq(t, "its answer is waited for on Exterior's entity, the first storyline's is not taken for it, also when the storyline shown has changed", [waiting, heard], [[true, ""], "Exterior: hold released"]);
+  },
+  async (t) => {
+    t.advance(1000);
+    let said;
+    const got = await sent(t, async () => { t.$(".h-power").click(); await t.settle(); t.card._sid = null; said = await yes(t); });   // the storyline shown changes while it asks
+    t.card._sid = "exterior";
+    await idle(t);
+    X.auto_override = "none"; await t.push();
+    eq(t, "Turn off auto asks by name, and names Exterior though another storyline shows by the time of the answer", [said, got], ["Turn auto mode off for Exterior today?", [EXT_AUTO_OFF]]);
+  },
+  async (t) => {
+    t.advance(1000);
+    t.$(".tpl").click();
+    await t.settle();
+    const el = sheetEl(), $ = (q) => el.shadowRoot.querySelector(q), title = txt($(".sh-title")), list = [...el.shadowRoot.querySelectorAll(".it-name")].map(txt);
+    t.card._sid = null;
+    [...el.shadowRoot.querySelectorAll(".item")].find((b) => /Lights off tonight/.test(txt(b))).click();
+    await el.updateComplete;
+    const got = await sent(t, () => $(".opt.now").click());
+    await t.until(() => !sheetEl(), 4000);
+    t.card._sid = "exterior";
+    const after = t.attrs.template;
+    X.template_id = "ext_evenings"; await t.push();
+    eq(t, "the template sheet is Exterior's from when it opened: its title, its templates, its command, its answer", [title, list, got, after, !!sheetEl()],
+      ["Today's template · Exterior", ["Evenings", "Lights off tonight"], [{ domain: "script", service: "cadence_command", data: { command: "template", template_id: "ext_dark", fade_minutes: 0, storyline: "exterior" } }], "Lights off tonight", false]);
+  },
+  async (t) => {   // Exterior's Away, once it is set up
+    t.advance(1000);
+    const st = hass.states, away = { configured: true, active: false, state: null, periods: [{ id: "x1", start: addDays(today0, 3), end: addDays(today0, 4), note: "", current: false }], problem: null, template: "Away", timeout_minutes: 60 };
+    await t.withHass({ states: { ...st, [OTHER]: { ...st[OTHER], attributes: { ...st[OTHER].attributes, away } } } });
+    const shown = !!t.$(".tpl.awy") && !!t.$(".awayq");
+    t.$(".tpl.awy").click();
+    await t.settle();
+    const el = sheetEl("away"), $ = (q) => el.shadowRoot.querySelector(q), title = txt($(".sh-title"));
+    t.card._sid = null;
+    $(".item.auto").click(); await el.updateComplete;
+    el.shadowRoot.querySelectorAll(".chip")[2].click(); await el.updateComplete;   // "1 day"
+    const add = await sent(t, () => $(".opt.now").click());
+    el.remove();
+    t.card._sid = "exterior"; t.card._awaySheet = null;
+    await t.withHass({ states: { ...st, [OTHER]: { ...st[OTHER], attributes: { ...st[OTHER].attributes, away: { ...away, active: true, state: "visit", sensor_active: true, period: { start: today0, end: today0 } } } } } });
+    const now = await sent(t, () => t.$(".ab-now").click()); await idle(t); await t.settle();
+    let said;
+    await t.withHass({ states: { ...st, [OTHER]: { ...st[OTHER], attributes: { ...st[OTHER].attributes, away: { ...away, active: true, state: "away", period: { start: today0, end: today0 } } } } } });
+    const end = await sent(t, async () => { t.$(".ab-end").click(); await t.settle(); t.card._sid = null; said = await yes(t); });
+    t.card._sid = "exterior"; await idle(t);
+    await t.push();
+    const data = (c) => c.map((x) => x.data);
+    eq(t, "Exterior's Away, where it is set up: the sheet and the banner name Exterior in every command", [shown, title, data(add), data(now), said, data(end)],
+      [true, "Away mode · Exterior", [{ command: "away", action: "add", start: today0, end: today0, storyline: "exterior" }], [{ command: "away", action: "now", storyline: "exterior" }], "End away mode for Exterior now?", [{ command: "away", action: "end", storyline: "exterior" }]]);
+  },
+  async (t) => {   // a script that does not pass the storyline on: nothing is sent, and the card says why
+    const old = fieldsOf(FIELDS.filter((f) => f !== "storyline")), got = {}, h = t.card.hass;
+    for (const [k, services] of [["no field", old], ["no such script known", { script: {} }], ["no services", undefined], ["fields unknown", { script: { cadence_command: {} } }]]) {
+      await t.withHass({ services });
+      const n = t.calls.length;
+      t.$(".h-resume").click();
+      await t.settle(); await t.until(() => !t.card._busy, 1000); await t.settle();
+      got[k] = [t.calls.length - n, txt(t.$(".toast"))];
+    }
+    const tst = t.$(".toast"), whole = tst.scrollWidth <= tst.clientWidth + 1 && inside(tst, t.$(".wrap"));
+    await t.withHass({ services: old });
+    t.$(".tpl").click(); await t.settle();
+    const el = sheetEl();
+    [...el.shadowRoot.querySelectorAll(".item")].find((b) => /Lights off tonight/.test(txt(b))).click(); await el.updateComplete;
+    const n = t.calls.length;
+    el.shadowRoot.querySelector(".opt.now").click();
+    await t.settle(); await el.updateComplete;
+    got.sheet = [t.calls.length - n, txt(el.shadowRoot.querySelector(".err"))];
+    el.remove();
+    await t.withConfig({ script: "script.light_command" });
+    await t.withHass({ states: { ...h.states, "script.light_command": { state: "off", attributes: {} } } });
+    t.$(".h-resume").click(); await t.settle(); await t.until(() => !t.card._busy, 1000); await t.settle();
+    got.renamed = [t.calls.length - n, txt(t.$(".toast"))];
+    await t.withConfig({}); await t.push();
+    eq(t, "the script has no storyline field, or it cannot be told: nothing is sent, and the card says what to do", got, { "no field": [0, NO_FIELD], "no such script known": [0, NO_FIELD], "no services": [0, NO_FIELD], "fields unknown": [0, NO_FIELD],
+      sheet: [0, NO_FIELD], renamed: [0, NO_FIELD.replace("cadence", "light")] });
+    t.ok("... in words that are not cut off", whole, [tst.scrollWidth, tst.clientWidth]);
+  },
+  async (t) => {
+    t.advance(1000);
+    const { "script.cadence_command": gone, ...states } = hass.states;
+    await t.withHass({ states, services: {} });
+    const got = await sent(t, () => t.$(".h-resume").click());
+    await idle(t); X.hold = true; await t.push();
+    eq(t, "no script at all: the card fires the event itself, with the storyline in it", got, [{ ws: { type: "fire_event", event_type: "cadence_command", event_data: { command: "resume", storyline: "exterior" } } }]);
+  },
+  async (t) => {   // named by its entity alone
+    t.advance(1000);
+    await t.withConfig({ storyline: undefined, entity: OTHER });
+    const got = [t.card._sid, hero(t).name, await sent(t, () => t.$(".h-resume").click())];
+    await idle(t); X.hold = true; await t.push();
+    await t.withConfig({ entity: "sensor.renamed_outside" });
+    const renamed = [t.card._sid, t.card._eid(), txt(t.$(".panel"))];
+    const own = [];
+    for (const entity of ["sensor.cadence_status", "sensor.cadence_main_status", "sensor.my_cadence", undefined]) { await t.withConfig({ storyline: undefined, entity }); own.push([t.card._sid, t.card._eid()]); }
+    await t.withConfig({});
+    eq(t, "a card with Exterior's entity and no storyline: Exterior's commands", got, ["exterior", "Dark", [EXT_RESUME]]);
+    eq(t, "with both, the entity is read and the storyline is commanded", renamed, ["exterior", "sensor.renamed_outside", "Exterior is not running"]);
+    eq(t, "any other entity is the first storyline's", own, [[null, FIRST], [null, "sensor.cadence_main_status"], [null, "sensor.my_cadence"], [null, FIRST]]);
+  },
+  async (t) => {   // the first storyline's card beside it: as ever
+    await t.withConfig({ storyline: undefined });
+    const st = hass.states, a = st[FIRST].attributes, held = { ...st, [FIRST]: { ...st[FIRST], attributes: { ...a, hold: { active: true, since: wall(today0, "19:40"), until: null, reason: "" } } } };
+    for (const services of [hass.services, undefined]) {
+      t.advance(1000);
+      await t.withHass({ states: held, services });
+      const got = await sent(t, () => t.$(".h-resume").click()); await idle(t);
+      eq(t, `the first storyline's Resume is what it was, with no storyline in it${services ? "" : " (nor is the script asked for its fields)"}`, got, [RESUME_CALL]);
+    }
+    t.advance(1000);
+    await t.withHass({ states: held });
+    let said;
+    const off = await sent(t, async () => { t.$(".h-power").click(); said = await yes(t); }); await idle(t);
+    S.auto_override = "none"; t.advance(1000); await t.push();
+    t.$(".tpl:not(.awy)").click(); await t.settle();
+    const el = sheetEl(), title = txt(el.shadowRoot.querySelector(".sh-title"));
+    [...el.shadowRoot.querySelectorAll(".item")].find((b) => /Open Day/.test(txt(b))).click(); await el.updateComplete;
+    const tpl = await sent(t, () => el.shadowRoot.querySelector(".opt.now").click());
+    await t.until(() => !sheetEl(), 4000);
+    const n = t.sheets.length; t.$(".skip").click();
+    await t.withConfig({});
+    eq(t, "... and so are its Turn off auto, its template sheet and its Skip ahead", [said, off, title, tpl, t.sheets.slice(n).map((o) => Object.keys(o).join())],
+      ["Turn auto mode off for today?", [AUTO_OFF_CALL], "Today's template", [{ domain: "script", service: "cadence_command", data: { command: "template", template_id: "open_day", fade_minutes: 0 } }], ["tab,from"]]);
+  },
+  async (t) => {   // controls: what the card offers
+    const seen = () => ({ resume: !!t.$(".h-resume"), off: !!t.$(".h-power, .offbtn"), skip: !!t.$(".skip"), tpl: t.$(".tpl:not(.awy)")?.tagName || txt(t.$(".tl-tpl")), away: !!t.$(".awy") });
+    const st = hass.states, got = {}, n = t.calls.length;
+    const away = { configured: true, active: true, state: "visit", sensor_active: true, periods: [], period: { start: today0, end: today0 } };
+    for (const controls of ["full", "basic", "none"]) {
+      await t.withConfig({ controls });
+      await t.push(); got[controls] = [seen()];
+      await t.withHass({ states: { ...st, [OTHER]: { ...st[OTHER], attributes: { ...st[OTHER].attributes, away, hold: { active: false } } } } });
+      got[controls].push([!!t.$(".offbtn"), !!t.$(".awaybox"), t.$$(".awaybox button").length, !!t.$(".awy")]);
+      if (controls !== "full") { t.card._openTemplates(); t.card._openAway(); t.card._awayNow(); await t.card._awayEnd(); t.card._openSheet("today"); }
+      if (controls === "none") { t.card._resume(); await t.card._autoOff(); }
+      await t.settle();
+      got[controls].push([!!sheetEl(), !!sheetEl("away"), !!confirmEl(), t.calls.length - n]);
+      await t.push();
+    }
+    // a readonly card offers Resume alone, whatever `controls` says
+    await t.withConfig({ controls: "none", readonly: true }); await t.push();
+    got.readonly = [!!t.$(".h-resume"), ...[".h-power", ".skip", ".awy"].map((q) => { const e = t.$(q); return !!e && look(e).display !== "none"; })];
+    await t.withConfig({}); await t.push();
+    const no = [false, false, false, 0];
+    eq(t, "controls: full offers everything, basic Resume and Turn off auto, none only shows; a readonly card Resume alone", got, {
+      full: [{ resume: true, off: true, skip: true, tpl: "BUTTON", away: false }, [true, true, 3, true], no],
+      basic: [{ resume: true, off: true, skip: false, tpl: "Evenings", away: false }, [true, true, 0, false], no],
+      none: [{ resume: false, off: false, skip: false, tpl: "Evenings", away: false }, [false, true, 0, false], no], readonly: [true, false, false, false] });
+  },
+  (t) => {   // the config is checked
+    const before = [t.card._sid, t.card._config], bad = (c) => { try { t.card.setConfig({ ...CONFIG, storyline: undefined, ...c }); return "taken"; } catch (e) { return e.message; } };
+    const got = { caps: bad({ storyline: "Exterior" }), long: bad({ storyline: "x".repeat(33) }), empty: bad({ storyline: "" }), main: bad({ storyline: "main" }), list: bad({ storylines: "exterior" }), noId: bad({ storylines: [{ name: "Exterior" }] }),
+      plain: bad({ storylines: ["exterior"] }), listMain: bad({ storylines: [{ id: "main" }] }), twice: bad({ storylines: [{ id: "exterior" }, { id: "exterior", show: "lane" }] }), show: bad({ storylines: [{ id: "exterior", show: "bars" }] }),
+      controls: bad({ storylines: [{ id: "exterior", controls: "some" }] }), ownControls: bad({ storyline: "exterior", controls: "some" }) };
+    t.ok("a storyline that cannot be one is refused, in words, and the card keeps what it had", Object.values(got).every((m) => m !== "taken" && m.length > 20 && !/undefined|\[object/.test(m)) && t.card._sid === before[0] && t.card._config === before[1], got);
+    t.card.setConfig({ ...CONFIG, storyline: undefined, storylines: [{ id: "exterior" }, { id: "north_2", name: "North", show: "lane", controls: "basic" }] });
+    const list = [...t.card._stories.values()], sid = t.card._sid;
+    t.card.setConfig(CONFIG);
+    eq(t, "a list of others: lines and full unless said, and the card starts on the first storyline", [sid, list], [null, [{ id: "exterior", name: null, show: "lines", controls: "full" }, { id: "north_2", name: "North", show: "lane", controls: "basic" }]]);
+  },
+];
 if (CHECK) {
   const results = [];
   const out = document.getElementById("checks");
@@ -1617,22 +2187,29 @@ if (CHECK) {
   const frame = () => new Promise((r) => { requestAnimationFrame(() => r()); setTimeout(r, 50); });
   const settle = async () => { await card.updateComplete; await frame(); await frame(); await card.updateComplete; };
   const t = {
-    ok, settle, scene, empty: flags.empty, card, S, calls,
+    ok, settle, scene, empty: flags.empty, card, S, X, calls, sheets,
     get panel() { return card.shadowRoot; },
     $: (sel) => card.shadowRoot.querySelector(sel),
     $$: (sel) => [...card.shadowRoot.querySelectorAll(sel)],
-    get attrs() { return hass.states["sensor.cadence_status"].attributes; },
+    get attrs() { return hass.states[EID].attributes; },
     push: async () => { push(); await settle(); },
     advance: (ms) => advance?.(ms),
     withAttrs: async (over) => {
-      const st = hass.states["sensor.cadence_status"];
-      card.hass = { ...hass, states: { ...hass.states, "sensor.cadence_status": { ...st, attributes: { ...st.attributes, ...over } } } };
+      const st = hass.states[EID];
+      card.hass = { ...hass, states: { ...hass.states, [EID]: { ...st, attributes: { ...st.attributes, ...over } } } };
+      await settle();
+    },
+    withHass: async (over) => { card.hass = { ...hass, ...over }; card.requestUpdate(); await settle(); },
+    withConfig: async (over) => {
+      const c = { ...CONFIG, ...over };
+      Object.keys(c).forEach((k) => { if (c[k] === undefined) delete c[k]; });
+      card.setConfig(c);
       await settle();
     },
     until: async (fn, ms) => { for (const end = performance.now() + ms; !fn() && performance.now() < end;) await new Promise((r) => setTimeout(r, 250)); return fn(); },
   };
   try { await settle(); } catch (e) { ok("the card settled", false, String(e?.message ?? e)); }
-  const checks = [...(Q.has("throw") ? [] : EVERY_SCENE), ...(BY_SCENE[scene] || [])];
+  const checks = [...(Q.has("throw") || scene === "ext-missing" ? [] : EVERY_SCENE), ...(BY_SCENE[scene] || [])];
   for (const [i, check] of checks.entries()) {
     try { await check(t); } catch (e) { ok(`check ${i + 1} ran`, false, String(e?.message ?? e)); }
   }
