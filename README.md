@@ -213,7 +213,7 @@ words out only at the end of a name:
 hide_text: "/, (un)?occupied$/"         # large and small letters differ here; end it with /i and they do not
 ```
 
-Put a pattern in quotes, always in a list: YAML splits `[/, (un)?occupied$/]` at the comma, into two texts that mean
+Put a pattern in quotes, above all in a list: YAML splits `[/, (un)?occupied$/]` at the comma, into two texts that mean
 something else. Keep it simple as well. A pattern that repeats something which repeats itself, such as `(a+)+$`, can take
 the browser for ever, and the card stands still with it.
 
