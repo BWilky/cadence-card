@@ -121,9 +121,11 @@
  *   "Paused · 32 min left" (the same words as the tablet toggle), and the timeline says "paused" where it said "on hold".
  * 1.14.0: another storyline (Cadence 0.27.0+): `storyline`, with `name` and `controls`; or `storylines`, others beside the first: a
  *   switch on the panel, and their chapters' starts in the first one's timeline, as thin rows or with a lane. Their commands name
- *   them, and are not sent while the script does not pass `storyline` on. What a day can hold since Cadence 0.23.0 is drawn, for any storyline: a chapter's
- *   own end, the default beneath the day (a quiet row where it takes over), a chapter that starts after midnight (before
- *   "Tomorrow", and from its own time once it runs), and a start by the sun that may come sooner by light.
+ *   them, and are not sent while the script does not pass `storyline` on. A readonly card has no switch: there a line says that
+ *   another storyline is paused, with a Resume of its own.
+ *   What a day can hold since Cadence 0.23.0 is drawn, for any storyline: a chapter's own end, the default beneath the day (a
+ *   quiet row where it takes over), a chapter that starts after midnight (before "Tomorrow", and from its own time once it runs),
+ *   and a start by the sun that may come sooner by light.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -724,6 +726,22 @@
       if (l?.stop != null && l.stop < to) l.part = Math.max(0.15, Math.min(0.8, (l.stop - x.x) / (to - x.x)));
     }));
     return out;
+  }
+  /* What a card shows of a storyline beside its own: when this is the same, a change of that one's state is no reason to draw again
+     (a wall tablet is slow, and most of what a storyline publishes, its sky, looks, music, motion and answers, is not shown here) */
+  const besides = new WeakMap();
+  function besideOf(st) {
+    if (!st) return "";
+    let k = besides.get(st);
+    if (k == null) {
+      const a = st.attributes || {}, list = (l, f) => (Array.isArray(l) ? l.filter(Boolean).map(f) : null);
+      const row = (r) => [r.id, r.name, r.color, r.kind, r.start, r.nominal, r.pending, r.latest, r.end, r.end_pending, r.enabled];
+      k = JSON.stringify([DEAD.includes(st.state), a.friendly_name, a.date, a.auto_active, a.hold?.active && [a.hold.until, a.hold.timed], a.chapter, a.next, a.carry_over, a.beneath,
+        list(a.timeline, row), list(a.after_midnight, row), list(a.tomorrow?.chapters, (c) => [c.kind, c.nominal, c.latest]),
+        list(Array.isArray(a.events) ? a.events.filter((e, i) => !i || e?.type === "chapter") : null, (e) => [e.t, e.type === "chapter" && [e.id, e.name, e.color]])]);
+      besides.set(st, k);
+    }
+    return k;
   }
   const RING = 2 * Math.PI * 20;
   let tlFailed = false;   // a timeline that could not be built is logged once
@@ -1504,9 +1522,9 @@
     }
     get hass() { return this._hass; }
     _relevant(o, n) {
-      const others = (this._others || []).filter((s) => !this._ro || s.show !== "none").map((s) => this._eid(s.id));
-      const ids = [this._eid(this._own), ...others, this._config?.script || DEF.script, ...(this._lightIds || []), ...(this._motionIds || []), ...(this._actIds || []), ...musicPlayers(n, this._eid())];
-      return ids.some((id) => o.states[id] !== n.states[id]) || o.themes !== n.themes || o.locale !== n.locale;
+      const beside = (this._others || []).map((s) => this._eid(s.id));   // (the one shown is among ids: any change of it counts)
+      const ids = [this._eid(this._own), this._eid(), this._config?.script || DEF.script, ...(this._lightIds || []), ...(this._motionIds || []), ...(this._actIds || []), ...musicPlayers(n, this._eid())];
+      return ids.some((id) => o.states[id] !== n.states[id]) || beside.some((id) => o.states[id] !== n.states[id] && besideOf(o.states[id]) !== besideOf(n.states[id])) || o.themes !== n.themes || o.locale !== n.locale;
     }
     /* A storyline (an id, or null for the first) is given to every one of these that reads or commands; left out, it is
        the one shown (_sid). What waits for something takes it when it starts, so a change of _sid never moves it. */
@@ -1605,7 +1623,8 @@
       // auto mode switched on: fold the zones away and show Cadence
       if (auto && this._wasAuto === false) { this._zopen = false; this._wantScroll = true; }
       this._wasAuto = auto;
-      const chKey = m?.chapter ? `${m.chapter.id}@${m.chapter.start}` : "";
+      const paused = this._ro ? this._others.filter((s) => stateOf(this._model(s.id).m) === "hold").length : 0;   // their lines take room from the timeline
+      const chKey = `${m?.chapter ? `${m.chapter.id}@${m.chapter.start}` : ""}${paused ? ` ${paused}` : ""}`;
       if (chKey !== this._chKey) { this._chKey = chKey; this._wantScroll = true; }
       // the switch is drawn anew where its panel is another one: which half the keyboard is on (see updated)
       const at = [...(this.renderRoot?.querySelectorAll(".seg") || [])].indexOf(this.renderRoot?.activeElement);
@@ -1740,11 +1759,11 @@
       }, this);
       if (yes) this._send({ command: "auto", mode: "on" }, "Auto mode on for today", sid);
     }
-    _resume(e) {
+    _resume(e, sid = this._sid) {
       e?.stopPropagation();
       if (!this._mayResume) return;
       haptic("medium");
-      this._send({ command: "resume" }, "Back on the schedule");
+      this._send({ command: "resume" }, "Back on the schedule", sid);
     }
     /* whether the pop-up can open on another storyline. A cadence-card that takes none would open the first one's, and command that */
     get _sheetTakes() { return window.openCadenceSheet?.storylines === true; }
@@ -1859,6 +1878,18 @@
           const on = sid === this._sid, held = !on && stateOf(this._model(sid).m) === "hold";
           return html`<button class="seg ${on ? "on" : ""}" aria-pressed=${on ? "true" : "false"} aria-label=${`${this._who(sid)}${held ? ", paused" : ""}`} @click=${() => this._show(sid)}><span>${this._who(sid)}</span>${held ? html`<i class="held"></i>` : ""}</button>`;
         })}</div>`;
+    }
+
+    /* on a readonly card, which has no switch to say it: a line for each other storyline that is on hold, with a Resume of its own */
+    _heldLines() {
+      return !this._ro ? "" : this._others.map(({ id }) => {
+        const m = this._model(id).m, who = this._who(id);
+        if (stateOf(m) !== "hold") return "";
+        const left = holdLeft(m);
+        return html`
+          <div class="o-hold"><span>${who} is paused${left == null ? "" : ` · ${holdSpan(left)} left`}</span>
+            <button class="h-resume" ?disabled=${this._busy} @click=${(e) => this._resume(e, id)} aria-label=${`Resume ${who}`}><ha-icon icon="mdi:play"></ha-icon>Resume</button></div>`;
+      });
     }
 
     /* Away in the panel: the banner while a period runs, one line while one is queued, else nothing (the Away
@@ -2013,6 +2044,7 @@
                 ${holdThen(h, m) ? html`<span class="hb-then">${holdThen(h, m)}</span>` : ""}
               </div>` : ""}
             ${this._awayNote(m)}
+            ${this._heldLines()}
           </div>
           <div class="tl-head">
             <div class="tl-left">
@@ -2509,6 +2541,9 @@
         .h-hold { display: flex; flex-direction: column; gap: 2px; padding: 9px 12px 10px; border-radius: 14px; font-size: 13px; line-height: 18px; color: var(--cad-hold-text);
           background: color-mix(in srgb, var(--cad-hold) 12%, transparent); }
         .hb-what { font-weight: 600; overflow-wrap: anywhere; }
+        .o-hold { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; border-radius: 14px; font-size: 13.5px; font-weight: 600; line-height: 18px;
+          color: var(--cad-hold-text); background: color-mix(in srgb, var(--cad-hold) 12%, transparent); }
+        .o-hold > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
         /* a queued away time: one line that opens the Away sheet */
         .awayq { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 6px 8px 12px; border: none; border-radius: 12px; background: var(--soft);
           font-size: 12.5px; line-height: 18px; text-align: left; cursor: pointer; }

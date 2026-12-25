@@ -12,7 +12,8 @@
  *             is tapped. Left untouched for `idle_minutes` it goes back to Cadence.
  *
  * The panel is view-only: no Turn off auto, Skip ahead, template or Away controls. "Resume"
- * stays, because the zone buttons on the same screen are what put Cadence on hold.
+ * stays, because the zone buttons on the same screen are what put Cadence on hold. Another
+ * storyline on hold has a line of its own there, with its own Resume.
  *
  * Made for slow tablets: the swap is instant (no animation), and only the set that shows
  * is kept up to date; the other one is off the page until it is wanted.
@@ -28,6 +29,11 @@
  *   zones: { any card, normally the grid of zone tiles }   (required)
  *   entity: sensor.cadence_status                            (default)
  *   script: script.cadence_command                           (default)
+ *   name: Station          (optional: what the first storyline is called here, beside others; default "Cadence")
+ *   storylines:            (optional: others to show in the panel, Cadence 0.27.0+; needs station-cadence-view 1.14.0)
+ *     - id: exterior       (its id in Cadence)
+ *       name: Exterior     (default: as its entity is called, "Cadence (Exterior)")
+ *       show: lane         (lane: its day as a column beside the first one's; lines, the default: its chapters' starts as thin rows; none)
  *   idle_minutes: 5        (zone tiles go back to Cadence after this long untouched; 0 = they stay)
  *   row: { ... }           (optional: keys laid over every generated row, after `layout: row`)
  *   section_gap: 8         (optional: the sections page's own gap between its columns, in px or a
@@ -51,6 +57,8 @@
  * 1.0.0: the card and its toggle.
  * 1.1.0: the toggle says "Paused · 32 min left" during a hold, in place of "<chapter> · on hold" (the panel,
  *   from station-cadence-view 1.13.0, says what was changed; this version needs no new view).
+ * 1.2.0: `name` and `storylines`: another storyline beside the first in the panel, as a lane or as lines, and a line with its
+ *   own Resume while it is on hold (Cadence 0.27.0+, station-cadence-view 1.14.0).
  */
 (async () => {
   if (window.__stationCadenceTablet) return;
@@ -66,7 +74,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.1.0";
+  const VERSION = "1.2.0";
   const DEF = { entity: "sensor.cadence_status", script: "script.cadence_command", zonesTitle: "Light Zones", idle: 5 };
   const DEAD = ["unavailable", "unknown"];
   const GAP_VAR = "--ha-view-sections-column-gap";
@@ -130,6 +138,11 @@
     else if (cfg && typeof cfg === "object") out.push(cfg);
     return out;
   }
+  /* what the borrowed panel is told: view-only, and which storylines it shows */
+  const panelConfig = (c) => ({
+    type: "custom:station-cadence-view", entity: c.entity || DEF.entity, script: c.script || DEF.script, panel_only: true, readonly: true, height: "100%",
+    ...(c.name != null ? { name: c.name } : {}), ...(c.storylines != null ? { storylines: c.storylines } : {}),
+  });
   const lightIds = (cfg) => leaves(cfg).map((c) => c.lightcount_entity || c.light_count_entity).filter((e) => typeof e === "string");
   const isLit = (s) => !["lights off", "unavailable", "unknown", "off", "0", "null", ""].includes(String(s ?? "").toLowerCase().trim());
 
@@ -148,6 +161,8 @@
     setConfig(config) {
       if (!config || typeof config !== "object") throw new Error("Invalid configuration");
       if (!config.zones || typeof config.zones !== "object") throw new Error("zones is required: the card that holds the zone tiles");
+      // the panel judges its own part, in words: at once when it is loaded, as it is when a dashboard is edited
+      if (config.storylines != null && customElements.get("station-cadence-view")?.panelOnly) document.createElement("station-cadence-view").setConfig(panelConfig(config));
       const same = this._config && JSON.stringify(this._config) === JSON.stringify(config);
       this._config = { ...config };
       store.lightIds = lightIds(config.zones);
@@ -217,8 +232,8 @@
       }
       if (customElements.get("station-cadence-view").panelOnly) {
         const v = document.createElement("station-cadence-view");
-        v.setConfig({ type: "custom:station-cadence-view", entity: this._eid(), script: c.script || DEF.script, panel_only: true, readonly: true, height: "100%" });
-        this._viewEl = v;
+        try { v.setConfig(panelConfig(c)); this._viewEl = v; }
+        catch (err) { console.error(`[station-cadence-tablet] ${err.message}; showing the zone tiles only`); }
       } else {
         console.warn("[station-cadence-tablet] station-cadence-view 1.10.0 or newer is needed for the Cadence panel; showing the zone tiles only");
       }

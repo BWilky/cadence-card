@@ -22,6 +22,12 @@
            away      ... an away period running
            off       auto mode turned off for today
            missing   no Cadence status sensor at all
+         Another storyline, Exterior (Cadence 0.27.0), in the panel: `name: Station` and `storylines: [{ id: exterior }]`. It has run Dusk since
+         5:21 PM; Dark, Late and, after midnight, Small hours are to come; by day the default beneath, "Daytime: all off".
+           both-lane     its day as a lane beside Station's
+           both-lines    its chapters' starts as thin rows
+           ext-hold      a lane, and Exterior on hold: a line in the panel with a Resume of its own
+                         (&script=old: script.cadence_command has no `storyline` field)
   &dark         dark theme
   &idle=0.05    minutes untouched before the zone tiles go back to Cadence (default 5)
   The mock publishes a day's events (Cadence 0.10.0): a dozen across four chapters, a hold, Evening running.
@@ -212,8 +218,9 @@ const HOLDS = {   // [the reason as Cadence sends it, the end ("next": when the 
   "hold-open": ["Lamp A changed at a wall control: holding until the next chapter", null, false, false],
   "hold-ends": ["Lamp A and Lamp B changed at a wall control: holding until 18:02", 32, false, false],
 };
-const SCENES = ["auto", "hold", "occ", "away", "off", "missing", ...Object.keys(HOLDS)];
+const SCENES = ["auto", "hold", "occ", "away", "off", "missing", ...Object.keys(HOLDS), "both-lane", "both-lines", "ext-hold"];
 const scene = SCENES.includes(Q.get("scene")) ? Q.get("scene") : "auto";
+const BOTH = /^(both-|ext-)/.test(scene), OTHER = "sensor.cadence_exterior_status";
 const TZ = Q.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;
 const dark = Q.has("dark"), CHECK = Q.has("check");
 const IDLE = Q.has("idle") ? +Q.get("idle") : CHECK ? 0.03 : 5;
@@ -311,6 +318,25 @@ function attributes() {
       chapters: CHAPTERS.slice(0, 4).map(([t, name, kind], i) => ({ id: `t${i}`, name, color: COLORS[i], kind, nominal: wall(addDays(today, 1), t), latest: null, fade: 2 })) },
   };
 }
+/* the other storyline, as sensor.cadence_exterior_status carries it on a clock at 5:30 PM (`over`: what a check changes) */
+const X = { hold: scene === "ext-hold", over: null, last_command: null };
+function exterior() {
+  const today = todayStr(), tmr = addDays(today, 1), at = (t, d = today) => wall(d, t);
+  const row = (id, name, color, kind, start, more = {}) => ({ id, name, color, kind, start, nominal: start, pending: false, latest: null, enabled: true, fade: 10, held_by: null, forced: null, variants: [], music: [], ...more });
+  const small = row("small", "Small hours", "#6fa8dc", "clock", at("01:00", tmr), { end: at("07:42", tmr), end_pending: false, day: today }), off = { id: "day_off", name: "Daytime: all off", color: "#7d8ea3" };
+  const tl = [row("dusk", "Dusk", "#f2b24a", "sun", at("17:21"), { nominal: at("17:33"), light_from: at("14:33") }), row("dark", "Dark", "#e06666", "sun", at("18:13")), row("late", "Late", "#8e7cc3", "clock", at("22:30"))];
+  const ran = (t, id, name, color, more) => ({ t: at(t), type: "chapter", band: "lit", id, name, color, ...more });
+  return {
+    friendly_name: "Cadence (Exterior)", version: "0.27.0", date: today, timezone: TZ, dry_run: false, ha_connected: true, auto_active: true, auto_reason: "always on", auto_override: "none", auto_mode: "windows", auto_source: "always", auto_windows: [],
+    template: "Evenings", template_id: "evenings", template_kind: "default", templates: [], chapter: { id: "dusk", name: "Dusk", color: "#f2b24a", start: at("17:21"), kind: "sun" }, variant: null, scenes: [], next: { id: "dark", name: "Dark", at: at("18:13"), pending: false },
+    hold: X.hold ? { active: true, since: at("17:25"), until: at("18:13"), reason: "Lamp A changed at a wall control: holding until 18:13", timed: false } : { active: false, since: null, until: null, reason: null, timed: false },
+    chapter_hold: null, carry_over: { chapter_id: "small", name: "Small hours", color: "#6fa8dc", until: at("07:42"), since: at("01:00") }, beneath: off, presence: null, away: { configured: false, active: false, periods: [] },
+    sunrise: at("07:42"), sunset: at("17:13"), timeline: tl, after_midnight: [small], last_command: X.last_command, transition: null, events_dropped: 0,
+    events: [{ t: at("00:00"), type: "state", band: "lit" }, ran("01:00", "small", "Small hours", "#6fa8dc"), ran("07:42", "default:day_off", off.name, off.color), ran("17:21", "dusk", "Dusk", "#f2b24a", { by: "light" })],
+    tomorrow: { date: tmr, template: "Evenings", template_id: "evenings", template_kind: "default", pending: false, away: false, beneath: off, chapters: [{ id: "dusk", name: "Dusk", color: "#f2b24a", kind: "sun", nominal: at("17:34", tmr), latest: null, fade: 10 }] },
+    ...X.over,
+  };
+}
 // eight zones in the two-column grid (six lit), two more as small buttons under it
 const ZONES = [["Lobby", "3 Lights On"], ["Hall", "4 Lights On"], ["Dining", "7 Lights On"], ["Bar", "3 Lights On"], ["Shop", "Lights Off"], ["Study", "2 Lights On"], ["Loft", "Lights Off"], ["Cellar", "6 Lights On"]];
 const SMALL = [["Kitchen", "2 Lights On"], ["Porch", "Lights Off"]];
@@ -322,13 +348,19 @@ function push() {
   const at = new Date(Date.now() - 4 * 60000).toISOString();
   const states = { "script.cadence_command": { entity_id: "script.cadence_command", state: "off", attributes: {}, last_changed: at } };
   if (!S.missing) states["sensor.cadence_status"] = { entity_id: "sensor.cadence_status", state: S.dead ? "unavailable" : S.auto ? "auto" : "off", attributes: S.dead ? {} : attributes(), last_changed: at };
+  if (BOTH && !X.gone) states[OTHER] = { entity_id: OTHER, state: "auto", attributes: exterior(), last_changed: at };
   [...ZONES, ...SMALL].forEach(([t, n]) => { states[zid(t)] = hass?.states[zid(t)] || { state: n, attributes: {}, last_changed: at }; });
   hass = {
+    services: { script: { cadence_command: { fields: { command: {}, mode: {}, ...(Q.get("script") === "old" || X.old ? {} : { storyline: {} }) } } } },
     states, config: { time_zone: TZ }, locale: { language: "en" }, themes: { darkMode: dark },
     callService(domain, service, data) {
       calls.push({ domain, service, data });
       say(`callService ${domain}.${service} ${JSON.stringify(data)}`);
       if (domain === "script" && service === "cadence_command") setTimeout(() => {
+        if (data.storyline) {
+          X.hold = false; X.last_command = { command: data.command, ok: true, message: "Hold released", at: new Date().toISOString() };
+          return push();
+        }
         if (data.command === "resume") S.hold = false;
         S.last_command = { command: data.command, ok: true, message: data.command === "resume" ? "Hold released" : "Done", at: new Date().toISOString() };
         push();
@@ -341,17 +373,19 @@ function push() {
 }
 
 /* ---------- mount ---------- */
+const CONFIG = {
+  type: "custom:station-cadence-tablet", idle_minutes: IDLE, section_gap: 8,
+  zones: { type: "grid", columns: 2, square: false, cards: ZONES.map(([t]) => zone(t, "tile")) },
+  ...(BOTH ? { name: "Station", storylines: [{ id: "exterior", show: scene === "both-lines" ? "lines" : "lane" }] } : {}),
+};
 let smallEls = [];
 push();
-await import(`../station-cadence-view.js?t=${Date.now()}`);
-await import(`../station-cadence-tablet.js?t=${Date.now()}`).catch((e) => say(`station-cadence-tablet.js did not load: ${e.message}`));
+await import(`../station-cadence-view.js?t=${Math.random()}`);
+await import(`../station-cadence-tablet.js?t=${Math.random()}`).catch((e) => say(`station-cadence-tablet.js did not load: ${e.message}`));
 const defined = (tag) => Promise.race([customElements.whenDefined(tag), new Promise((r) => setTimeout(r, 1500))]).then(() => !!customElements.get(tag));
 if (await defined("station-cadence-tablet")) {
   card = document.createElement("station-cadence-tablet");
-  card.setConfig({
-    type: "custom:station-cadence-tablet", idle_minutes: IDLE, section_gap: 8,
-    zones: { type: "grid", columns: 2, square: false, cards: ZONES.map(([t]) => zone(t, "tile")) },
-  });
+  card.setConfig(CONFIG);
   card.hass = hass;
   document.getElementById("cell").appendChild(card);
 }
@@ -364,7 +398,7 @@ smallEls = SMALL.map(([t]) => make(zone(t, "button")));
 smallEls.forEach((el) => (el.hass = hass));
 const ph = document.createElement("div"); ph.className = "ph"; ph.textContent = "Exterior";
 document.getElementById("small").append(...[btn, ...smallEls, ph].filter(Boolean));
-window.harness = { card, btn, S, push, calls, hassSets, get hass() { return hass; } };
+window.harness = { card, btn, S, X, push, calls, hassSets, get hass() { return hass; } };
 say(`scene ${scene} · back to Cadence after ${IDLE} min untouched · time zone ${TZ}`);
 setInterval(push, 30000);
 
@@ -393,10 +427,72 @@ if (CHECK) {
   const tap = (el) => el?.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
   const setScene = async (o) => { Object.assign(S, o); push(); await settle(); };
 
+  /* another storyline in the panel */
+  async function storylineChecks() {
+    const V = () => view().shadowRoot, $$ = (q) => [...V().querySelectorAll(q)], t = (e) => (e?.textContent || "").replace(/\s+/g, " ").trim(), at = (hhmm, d = todayStr()) => wall(d, hhmm), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const held = X.hold, lane = scene !== "both-lines", line = () => $$(".o-hold span").map(t);
+    window.clock.freeze();
+    X.hold = false; await setScene({ hold: false });
+    const marks = $$(".tl .k-mk").map((r) => `${t(r.querySelector(".t"))} ${t(r.querySelector(".blk"))}`);
+    ok("Exterior's starts of today and tonight stand in Station's timeline, by its name", same(marks, ["1:00 AM Exterior · Small hours", "7:42 AM Exterior · Daytime: all off", "5:21 PM Exterior · Dusk", "6:13 PM Exterior · Dark", "10:30 PM Exterior · Late", "1:00 AM Exterior · Small hours"]), marks);
+    const cols = $$(".tl .row .lanes i").map((i) => i.getAttribute("style").match(/#[0-9a-f]{6}/)[0]), runs = cols.filter((c, i) => c !== cols[i - 1]);
+    ok(lane ? "... with a lane beside the band, a stretch for each" : "... and no lane", lane ? same(runs, ["#6fa8dc", "#7d8ea3", "#f2b24a", "#e06666", "#8e7cc3", "#6fa8dc"]) : !cols.length, runs);
+    ok("no switch, and nothing of it to press", !$$(".segs, .k-mk button").length && $$("button").every((b) => getComputedStyle(b).display === "none" || getComputedStyle(b).pointerEvents === "none"), $$("button").filter((b) => getComputedStyle(b).display !== "none" && getComputedStyle(b).pointerEvents !== "none").map((b) => b.className));
+    ok("nothing in the rows or the lane moves", $$(".tl *").every((e) => getComputedStyle(e).animationName === "none" && parseFloat(getComputedStyle(e).transitionDuration) === 0), "a transition or an animation");
+    const tl = V().querySelector(".tl"), wide = $$(".k-mk .blk, .k-mk .mk, .k-mk .mk-n").filter((e) => e.getBoundingClientRect().right > tl.getBoundingClientRect().right || e.scrollWidth > e.clientWidth + 1);
+    ok("they fit the panel at the tablet's width, their names whole", !wide.length && tl.scrollWidth <= tl.clientWidth, wide.map(t));
+
+    // drawn again for what it shows of Exterior, and for nothing else there
+    let draws = 0;
+    const v = view(), up = v.requestUpdate;
+    v.requestUpdate = function (...a) { draws += 1; return up.apply(this, a); };
+    const give = async (over) => { const st = hass.states[OTHER]; draws = 0; hass = { ...hass, states: { ...hass.states, [OTHER]: { ...st, attributes: { ...st.attributes, ...over } } } }; card.hass = hass; await settle(); return draws; };
+    const ev = hass.states[OTHER].attributes.events, tls = hass.states[OTHER].attributes.timeline;
+    const quiet = [await give({ sky: "dark", weather: "rainy", scenes: ["a"] }), await give({ last_command: { command: "auto", ok: true, at: at("17:29") } }), await give({ events: [...ev, { t: at("17:28"), type: "lights_on", band: "lit", cause: "Porch" }] }), await give({ variant: { key: "b", label: "B" }, template: "Other" })];
+    const seen = [await give({ timeline: tls.map((r) => (r.id === "dark" ? { ...r, start: at("18:20"), nominal: at("18:20") } : r)) }), await give({ hold: { active: true, since: at("17:29"), until: at("18:20"), reason: "", timed: false } })];
+    delete v.requestUpdate;
+    ok("the panel is not drawn again for what it does not show of Exterior: its sky, an answer, motion, its look", quiet.every((n) => n === 0), quiet);
+    ok("it is for a start that moves and for a hold", seen.every((n) => n > 0) && $$(".tl .k-mk .t").map(t).includes("6:20 PM") && line().length === 1, [seen, line()]);
+
+    // on hold: a line of its own
+    X.hold = true; await setScene({});
+    ok("Exterior on hold: one line, with the minutes left", same(line(), ["Exterior is paused · 43 min left"]), line());
+    const box = V().querySelector(".o-hold"), res = box.querySelector("button"), hero = V().querySelector(".hero").getBoundingClientRect(), b = box.getBoundingClientRect(), r = res.getBoundingClientRect();
+    ok("it stands in the panel, its words whole, its Resume 40 px high", b.left >= hero.left && b.right <= hero.right && box.scrollWidth <= box.clientWidth + 1 && box.querySelector("span").scrollWidth <= box.querySelector("span").clientWidth + 1 && r.height >= 40 && t(res) === "Resume", [r.height, box.scrollWidth, box.clientWidth]);
+    const off = () => { const n = V().querySelector(".k-now").getBoundingClientRect(), q = tl.getBoundingClientRect(); return Math.round(n.top + n.height / 2 - q.top - q.height / 2); };
+    ok("Now is in the middle still, though the line took its room", Math.abs(off()) <= 12, off());
+    X.old = true; await setScene({});
+    let n = calls.length;
+    tap(res); await settle(); await wait(150);
+    ok("a script with no storyline field: nothing is sent, the line stays, and the panel says why", calls.length === n && line().length === 1 && t(V().querySelector(".toast")) === 'Exterior: script.cadence_command does not pass "storyline" on yet: see the README', [calls.slice(n), t(V().querySelector(".toast"))]);
+    X.old = false; await setScene({ hold: true });
+    n = calls.length;
+    tap(V().querySelector(".o-hold button")); await settle();
+    window.clock.skip(1000); await wait(700); await settle();
+    ok("its Resume is for Exterior, and for it alone", same(calls.slice(n).map((c) => c.data), [{ command: "resume", storyline: "exterior" }]) && !line().length && !!V().querySelector(".h-top > .h-resume"), [calls.slice(n).map((c) => c.data), line()]);
+    window.clock.thaw(); await wait(900); window.clock.freeze();
+    X.hold = true; await setScene({ hold: true });
+    n = calls.length;
+    tap(V().querySelector(".h-top > .h-resume")); await settle(); window.clock.skip(1000); await wait(700); await settle();
+    ok("the panel's own Resume is for Station still", same(calls.slice(n).map((c) => c.data), [{ command: "resume" }]) && line().length === 1, [calls.slice(n).map((c) => c.data), line()]);
+    window.clock.thaw(); await wait(900);
+
+    // Exterior not there; a config that cannot be
+    X.gone = true; await setScene({ hold: false });
+    ok("Exterior not running: Station's timeline alone", !$$(".k-mk, .lanes, .o-hold").length && $$(".tl .k-ch").length === CHAPTERS.length, $$(".k-mk, .lanes, .o-hold").length);
+    X.gone = false; X.hold = held; await setScene({ hold: false });
+    const bad = (over) => { try { card.setConfig({ ...CONFIG, ...over }); return "taken"; } catch (e) { return e.message; } };
+    const words = [bad({ storylines: [{ id: "Exterior" }] }), bad({ storylines: [{ id: "exterior", show: "bars" }] })];
+    ok("a storyline that cannot be one is refused, in words, and the card keeps what it had", words.every((w) => w !== "taken" && w.length > 20) && card._config.storylines === CONFIG.storylines, words);
+    await settle();
+  }
+
   try {
     ok("the tablet card is defined", !!card, "station-cadence-tablet is not a custom element");
     ok("the toggle button is defined", !!btn, "station-cadence-tablet-button is not a custom element");
     if (!card || !btn) throw new Error("cards missing");
+    const tiles0 = ["off", "missing"].includes(scene);   // with auto mode off, or no Cadence, the page opens on the tiles
+    if (tiles0) { await settle(); ok("first paint fed only the tiles", hassSets.row === 0 && hassSets.tile > 0, { ...hassSets }); }
     await setScene({ auto: true, hold: false, missing: false });
     await wait(400);
 
@@ -449,14 +545,14 @@ if (CHECK) {
 
     // the toggle button
     ok("button names the zones while Cadence shows", txt(".name") === "Light Zones" && txt(".sub") === "6 of 8 lit", `${txt(".name")} / ${txt(".sub")}`);
-    const before = { ...hassSets };
+    if (!tiles0) ok("first paint fed only the rows", hassSets.tile === 0, { ...hassSets });
     tap(btn.shadowRoot.querySelector("ha-card")); await settle();
     ok("tap: the eight zone tiles show", zc("tile").length === 8 && zc("tile").every(shown), zc("tile").length);
     const tr = zc("tile").map((z) => z.getBoundingClientRect()), cr2 = card.getBoundingClientRect();
     ok("the tiles fill the block, as they do without this card", tr.length === 8 && Math.abs(tr.at(-1).bottom - cr2.bottom) <= 1 && Math.abs(tr[0].height - (cr2.height - 24) / 4) <= 1, tr.length ? [tr[0].height, tr.at(-1).bottom, cr2.bottom] : "no tiles");
     ok("tap: Cadence and the rows are gone", !view() && zc("row").length === 0, [!!view(), zc("row").length]);
     ok("the host says mode=zones", card.getAttribute("mode") === "zones", card.getAttribute("mode"));
-    ok("button names Cadence while the zones show", txt(".name") === "Cadence" && !!txt(".sub") && txt(".sub") === hass.states["sensor.cadence_status"].attributes.chapter.name, `${txt(".name")} / ${txt(".sub")}`);
+    ok("button names Cadence while the zones show", txt(".name") === "Cadence" && !!txt(".sub") && txt(".sub") === hass.states["sensor.cadence_status"].attributes.chapter.name + (scene === "away" ? " · away" : ""), `${txt(".name")} / ${txt(".sub")}`);
     ok("the swap has no animation", deep(card.shadowRoot, "*").filter((e) => e.getRootNode() === card.shadowRoot).every((e) => parseFloat(getComputedStyle(e).transitionDuration) === 0 && getComputedStyle(e).animationName === "none"), "a transition or animation");
 
     // only the visible set is kept up to date
@@ -472,7 +568,6 @@ if (CHECK) {
     const b3 = { ...hassSets };
     push(); await settle();
     ok("hidden tiles are not updated while Cadence shows", hassSets.tile === b3.tile && hassSets.row >= b3.row + 8, [b3, { ...hassSets }]);
-    ok("first paint fed only the rows", before.tile === 0, before);
 
     // back to Cadence when left alone
     tap(btn.shadowRoot.querySelector("ha-card")); await settle();
@@ -620,12 +715,15 @@ if (CHECK) {
     // a fade running: the ring and the kicker show in the read-only panel too; a hold's kicker wins, the ring stays
     const kick = () => (vs()?.querySelector(".h-kicker")?.textContent || "").replace(/\s+/g, " ").trim();
     await setScene({ trans: true });
-    ok("a fade running: the round icon has its ring, the kicker says transitioning", !!vs()?.querySelector(".h-icon.ring .h-ring") && /transitioning/i.test(kick())
+    const away = scene === "away";   // its kicker keeps the word away; the ring is drawn all the same
+    ok(`a fade running: the round icon has its ring, the kicker says ${away ? "away" : "transitioning"}`, !!vs()?.querySelector(".h-icon.ring .h-ring") && (away ? /away/i : /transitioning/i).test(kick())
       && (vs().querySelector(".h-icon").getAttribute("aria-label") || "").includes("15 min left"), [kick(), vs()?.querySelector(".h-icon")?.getAttribute("aria-label")]);
     await setScene({ hold: true });
     ok("a fade and a hold: the hold's kicker, the ring still drawn", /paused/i.test(kick()) && !!vs()?.querySelector(".h-ring"), kick());
     await setScene({ trans: false, hold: false });
-    ok("the fade over: no ring, the kicker as before", !vs()?.querySelector(".h-ring") && kick() === "Auto mode", kick());
+    ok("the fade over: no ring, the kicker as before", !vs()?.querySelector(".h-ring") && kick() === (away ? "Auto mode · away" : "Auto mode"), kick());
+
+    if (BOTH) await storylineChecks();
 
     // the page's own column gap
     ok("section_gap sets the page's column gap", document.getElementById("view").style.getPropertyValue("--ha-view-sections-column-gap") === "8px", document.getElementById("view").style.cssText);

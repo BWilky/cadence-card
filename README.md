@@ -10,22 +10,120 @@ send it commands, so every Home Assistant account can use them, admin or not.
 | `custom:station-cadence-view` | `station-cadence-view.js` | A phone view that wraps a dashboard's light-zone rows and swaps the layout with Cadence's auto mode: the day's timeline while Cadence drives, the zones while it does not. |
 | `custom:station-cadence-tablet` | `station-cadence-tablet.js` | The same idea for wall tablets: the Cadence panel beside condensed zone rows while Cadence drives, the zone tiles otherwise. View-only, no animation. Comes with a small toggle tile. |
 
-They need Cadence **0.5.0** or later (`sensor.cadence_status`). Newer features appear when the app
-has them: the template picker from 0.8.1, music on the timeline from 0.8.2, **away mode from 0.9.0**,
-and from **0.10.0** the phone view's timeline shows the day's activity, tomorrow's chapters and a ring
-while a chapter fades in. Older versions still work; those parts are simply left out.
+Cadence can run more than one day beside each other, each with its own lights: "Station" inside, say,
+and "Exterior" around it. It calls each a *storyline*. All three cards can show the others beside the
+first: see [More than one storyline](#more-than-one-storyline).
+
+### Versions
+
+These are `cadence-card` 1.4.0, `station-cadence-view` 1.14.0 and `station-cadence-tablet` 1.2.0. They need
+Cadence **0.5.0** or later (`sensor.cadence_status`). Newer features appear when the app has them, and are
+simply left out before:
+
+| Cadence | Adds |
+| --- | --- |
+| 0.8.1, 0.8.2 | The template picker; music on the timeline |
+| 0.9.0 | [Away mode](#away-mode) |
+| 0.10.0 | The day's activity, tomorrow's chapters, and a ring while a chapter fades in |
+| 0.23.0 to 0.25.0 | Chapters with an end of their own, the default that runs between them, chapters that start after midnight, and a start by the sun that may come sooner by light |
+| 0.26.0 | The `condition` command (see [Command script](#command-script)) |
+| **0.27.0** | **A second storyline** |
 
 ## Install
 
-1. Copy `cadence-card.js` and, if you want the phone view, `station-cadence-view.js` to
-   `/config/www/` on the Home Assistant host.
+1. Copy `cadence-card.js` to `/config/www/` on the Home Assistant host, and with it
+   `station-cadence-view.js` if you want the phone view, or that one and `station-cadence-tablet.js` for wall
+   tablets.
 2. **Settings → Dashboards → ⋮ → Resources → Add resource**, once per file: URL
-   `/local/cadence-card.js?v=1.2.0`, type *JavaScript module*. Bump the `?v=` after every update,
+   `/local/cadence-card.js?v=1.4.0`, type *JavaScript module*. Bump the `?v=` after every update,
    because `/local/` is cached for 31 days.
 3. Create the [command script](#command-script) so that non-admin screens can control Cadence.
 
 With HACS: add this repository as a custom repository of type *Dashboard*. HACS installs
-`cadence-card.js`; add `station-cadence-view.js` by hand as above.
+`cadence-card.js`; add the other two by hand as above.
+
+Coming from an older version? Your dashboards need no change. To show a second storyline, put the
+[command script](#command-script) in again first: the one from before does not pass `storyline` on.
+
+## More than one storyline
+
+This needs Cadence 0.27.0, a second storyline in it (**Settings → System → Storylines**), and the
+[command script](#command-script) as it stands below.
+
+A card names a storyline by its **id**, which Cadence makes from the name you gave it: small letters, digits
+and underscores. "Exterior" is `exterior`. You see it in the address of that storyline's pages
+(`#/s/exterior/now`) and in its entity, `sensor.cadence_exterior_status`. The first storyline has no need to be
+named: every card shows it unless told otherwise.
+
+If you have one of these cards already, keep its `zones` as they are and add the `name` and `storylines` lines.
+
+**A phone, with the other one's chapters as lines.** A switch at the top of the panel changes between the two,
+and each chapter Exterior starts is a thin line in Station's day. Press a line to open Exterior's own page.
+
+```yaml
+type: custom:station-cadence-view
+name: Station               # what the first one is called on this card
+storylines:
+  - id: exterior
+    show: lines
+zones:                      # your light zones, as you have them
+  type: vertical-stack
+  cards: []
+```
+
+**A wall tablet, with a lane.** The same lines, larger, and beside Station's day a column in the colours of
+Exterior's chapters, so that you see at a glance what is on outside. While Exterior is on hold the
+panel says "Exterior is paused · 32 min left", with a Resume for it.
+
+```yaml
+type: custom:station-cadence-tablet
+name: Station
+storylines:
+  - id: exterior
+    show: lane
+zones:                      # your zone tiles, as you have them
+  type: grid
+  columns: 2
+  square: false
+  cards: []
+```
+
+**A tile for the second storyline**, on any dashboard. It opens the pop-up on Exterior.
+
+```yaml
+type: custom:cadence-card
+storyline: exterior
+controls: basic
+```
+
+What each entry of `storylines` takes:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `id` | required | The storyline's id in Cadence |
+| `name` | as Cadence calls it | What it is called on this card |
+| `show` | `lines` | In the first one's timeline: `lines`, its chapters' starts as thin rows; `lane`, the same rows and its day as a column; `none`, neither |
+| `controls` | `full` | What the card may do to it (below). A wall tablet offers Resume and nothing else, whatever this says |
+
+And what `controls` allows:
+
+| `controls` | You can |
+| --- | --- |
+| `full` | do all that the card offers for the first storyline |
+| `basic` | Resume, and turn auto mode off or back on for today |
+| `none` | look |
+
+- A line stands also where the other storyline goes back to its default: "Exterior · Daytime: all off" tells when
+  its lights go off.
+- A chapter that starts within ten minutes of another shares its line.
+- A dot on the switch says that the storyline not shown is on hold.
+- A storyline whose auto mode is off keeps its panel, with *Turn on auto*. One that Cadence is not running reads
+  "Exterior is not running", and draws no lines and no lane.
+- The light zones, the strip and the tiles above the panel are always the first storyline's.
+- To show the other storyline **alone**, give a phone view or a tile `storyline: exterior` instead of a list.
+- The card says `script.cadence_command does not pass "storyline" on yet: see the README`? The script is the
+  one from before. Nothing was sent, so nothing went to the wrong lights. Put in
+  [the script below](#command-script).
 
 ## cadence-card
 
@@ -37,6 +135,7 @@ With HACS: add this repository as a custom repository of type *Dashboard*. HACS 
 | Any button or tile | `tap_action: {action: navigate, navigation_path: "#cadence"}` |
 | Straight to a page | `#cadence-today`, `#cadence-screen` (`#pop-up-cadence` also works) |
 | JavaScript | `window.openCadenceSheet({ tab: "today" })` |
+| ... on another storyline | `window.openCadenceSheet({ tab: "today", storyline: "exterior", name: "Exterior", controls: "full" })` |
 | Event | `window.dispatchEvent(new CustomEvent("cadence-sheet-open"))` |
 
 ### Tile options
@@ -50,6 +149,8 @@ With HACS: add this repository as a custom repository of type *Dashboard*. HACS 
 | `tab` | last used | Page to open: `now`, `today` or `screen` |
 | `entity` | `sensor.cadence_status` | Status entity, if renamed |
 | `popup` | see below | Pop-up defaults for screens showing this dashboard |
+| `storyline` | the first one | [Another storyline](#more-than-one-storyline), by its id. The tile and its pop-up are then that one's, and `name` is what it is called |
+| `controls` | `basic` | With `storyline`: `full`, `basic` or `none` |
 
 ```yaml
 type: custom:cadence-card
@@ -71,6 +172,8 @@ Each screen can open the card on its own. The settings live on the screen itself
 | `auto`: auto mode turns on or off | off | off |
 | `hold`: someone changes things by hand | off | off |
 | `chapter`: a new chapter starts | off | off |
+
+The pop-ups that open by themselves are the first storyline's.
 
 A pop-up says why it opened and closes after two minutes on a tablet, or one minute on a phone,
 without a touch.
@@ -102,14 +205,16 @@ zones:                      # required: any card, shown as the light zones
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `zones` | required | The card that holds the light zones |
+| `name` | `Cadence` | What the first storyline is called on this card, beside others |
+| `storylines` | none | [Others to show with it](#more-than-one-storyline) |
+| `storyline` | the first one | Another storyline alone, by its id. `name` and `controls` are then that one's |
 | `entity` | `sensor.cadence_status` | Status entity, if renamed |
 | `script` | `script.cadence_command` | The command script |
 | `height` | `calc(100dvh - 262px)` | Height of the view |
 | `zones_title` | `Light Zones` | Title of the zones bar |
 | `actions` | none | Extra tiles beside the Cadence tile: `name`, `icon`, `color`, `secondary`, `tap_action` (with an optional `confirmation: {title, text, go}`) |
-
 | `panel_only` | `false` | Draw the Cadence panel alone (nothing while auto mode is off). `zones` is not needed then |
-| `readonly` | `false` | No Turn off auto, Skip ahead, template or Away controls; Resume stays |
+| `readonly` | `false` | No Turn off auto, Skip ahead, template or Away controls, and no switch between storylines; Resume stays |
 
 It opens the cadence-card sheet for the pages it does not draw itself, so install both files.
 
@@ -120,6 +225,10 @@ while lit, amber stripes on hold, dashed while fading off, empty or off. A brace
 chapter, Now is a pill and a line kept in the middle (the timeline comes back to it 2 minutes after
 your last scroll), and tomorrow's chapters follow today's. While a chapter fades in, the round icon
 at the top fills as a ring. With an older Cadence the timeline shows the plan alone.
+
+A chapter with an end of its own runs to that end. Where none follows it, the default that runs meanwhile
+stands in a quiet row where it takes over. A chapter that starts after midnight comes after today's others,
+before *Tomorrow*. A start by the sun that may come sooner by light says so: "5:33 PM, or sooner from 2:33 PM".
 
 While a hold is on (someone changed the lights by hand) the kicker reads "Auto mode · paused" and an amber box
 under the chapter says what was changed (the hold's own reason, in full), "Paused since 12:10 PM · carries on in
@@ -155,6 +264,8 @@ type: custom:station-cadence-tablet-button   # the toggle, anywhere on the same 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `zones` | required | The card that holds the zone tiles |
+| `name` | `Cadence` | What the first storyline is called, beside others |
+| `storylines` | none | [Others to show with it](#more-than-one-storyline), as a `lane` or as `lines` |
 | `entity` | `sensor.cadence_status` | Status entity, if renamed |
 | `script` | `script.cadence_command` | The command script (Resume uses it) |
 | `idle_minutes` | `5` | Zone tiles go back to Cadence after this long untouched; `0` keeps them |
@@ -162,13 +273,15 @@ type: custom:station-cadence-tablet-button   # the toggle, anywhere on the same 
 | `section_gap` | none | The sections page's own gap between its columns (px or a CSS length), set while the card is on the page |
 
 - The panel is view-only. Resume is the one control, because the zone buttons on the same screen
-  are what put Cadence on hold.
+  are what put Cadence on hold. Another storyline on hold has a line of its own, with its own Resume.
 - The swap is instant and only the set that shows is kept up to date, so it stays light on slow
   tablets.
 - Each screen flips on its own, and a reload starts on Cadence.
 - While a hold is on, the toggle tile (with the zone tiles showing) reads "Paused · 32 min left", kept up to date (version 1.1.0; the panel's hold box comes with `station-cadence-view.js` 1.13.0).
-- It needs `station-cadence-view.js` 1.10.0 or later loaded as a resource too: the panel is that
-  card's own. Without it the zone tiles simply stay.
+- It needs `station-cadence-view.js` 1.10.0 or later loaded as a resource too (1.14.0 for `storylines`): the
+  panel is that card's own. Without it the zone tiles simply stay.
+- What changes in another storyline and is not shown here (its sky, music, motion, looks) does not make the
+  panel draw again.
 
 ## Away mode
 
@@ -190,7 +303,8 @@ occupancy sensor and the quiet times). Until then the cards say so and offer not
 
 The cards send commands as a `cadence_command` event. Only admins may fire events from the
 browser, so the cards call this script when it exists. Create it under **Settings → Automations
-& scenes → Scripts** in YAML mode:
+& scenes → Scripts** in YAML mode. If you have one from before, replace all of it with this one: the cards
+look for its `storyline` field before they send anything to another storyline.
 
 ```yaml
 alias: Cadence command
@@ -201,7 +315,10 @@ fields:
     required: true
     selector:
       select:
-        options: [auto, resume, apply, template, away, recompute, show]
+        options: [auto, resume, apply, template, away, condition, recompute, show]
+  storyline:
+    selector:
+      text: {}
   mode:
     selector:
       select:
@@ -259,10 +376,21 @@ fields:
   note:
     selector:
       text: {}
+  id:
+    selector:
+      text: {}
+  name:
+    selector:
+      text: {}
+  value:
+    selector:
+      select:
+        options: ["on", "off", auto]
 sequence:
   - event: cadence_command
     event_data:
       command: "{{ command }}"
+      storyline: "{{ storyline | default('') }}"
       mode: "{{ mode | default('') }}"
       chapter_id: "{{ chapter_id | default('') }}"
       variant_key: "{{ variant_key | default('') }}"
@@ -280,6 +408,9 @@ sequence:
       days: "{{ days | default('') }}"
       period_id: "{{ period_id | default('') }}"
       note: "{{ note | default('') }}"
+      id: "{{ id | default('') }}"
+      name: "{{ name | default('') }}"
+      value: "{{ value | default('') }}"
 ```
 
 | Command | Data | Effect |
@@ -289,28 +420,50 @@ sequence:
 | `apply` | `chapter_id`, optional `variant_key` | Start a chapter now |
 | `template` | `template_id`, optional `when`, `fade_minutes`, `music`, `replace_own`, `date` | Change the template today runs on and apply it |
 | `away` | `action: add` with `start`, `end` or `days`, optional `note`; `action: remove` with `period_id`; `action: end`; `action: now` | Add, remove or end an away period, or go to the away lights now |
+| `condition` | `name` (as in Cadence's settings) or `id`, `value: on`, `off` or `auto`, optional `date` | Switch one of the site's named conditions by hand for a day, or put it back to its own rules (Cadence 0.26.0) |
 | `recompute` | | Re-evaluate right away |
 | `show` | optional `tab`, `screens` | Pop the card up on screens |
 
+Every command also takes `storyline`, the id of the storyline it is for. Without it, it is for the first one:
+
+```yaml
+action: script.cadence_command
+data:
+  command: resume
+  storyline: exterior
+```
+
+And a condition, switched on for today:
+
+```yaml
+action: script.cadence_command
+data:
+  command: condition
+  name: Group in
+  value: "on"
+```
+
 Cadence answers every command on `sensor.cadence_status` as `last_command` (`command`, `ok`,
-`message`, `at`), which is what the cards show after a tap. The commands are described in full in
+`message`, `at`), or on the storyline's own `sensor.cadence_<id>_status`. That is what the cards show after a tap. The commands are described in full in
 the [Cadence documentation](https://github.com/bwilky/cadence/blob/main/cadence/DOCS.md).
 
 ## Testing locally
 
-`test/harness-card.html` and `test/harness-view.html` run the cards outside Home Assistant against
-mock data. Serve the folder (`python3 -m http.server`) and open one with `?scene=` set to `off`,
-`unconfigured`, `idle`, `queued`, `away`, `visit-active`, `visit-quiet` or `returning`; add
-`&auto=off` for auto mode off.
+`test/harness-card.html`, `test/harness-view.html` and `test/harness-tablet.html` run the cards outside Home
+Assistant against mock data. Serve the folder (`python3 -m http.server`) and open one; the links at the top go
+through its scenes, and the comment at the top of each file says what they are and which switches they take.
+Some of them:
 
-`test/harness-view.html` also has scenes with Cadence 0.10.0's activity, on a pinned clock:
-`activity`, `fading`, `quiet`, `old` (an older Cadence), `swap`, `midnight`, `odd`, `change` and
-`broken`; the comment at the top of the file lists them and their switches.
+| Page | `?scene=` |
+| --- | --- |
+| card and view | `off`, `unconfigured`, `idle`, `queued`, `away`, `visit-active`, `visit-quiet`, `returning`; add `&auto=off` for auto mode off |
+| view | the day's activity on a pinned clock: `activity`, `fading`, `quiet`, `old` (an older Cadence), `swap`, `midnight`, `odd`, `change`, `broken`; chapters that end: `ends` |
+| view, another storyline alone | `ext-day`, `ext-dusk`, `ext-late`, `ext-small`, `ext-hold`, `ext-dry`, `ext-missing` |
+| view, two on one card | `both-lines`, `both-lane`, `both-switch`, `both-off`, `both-hold`, `both-small`, `both-long` |
+| card, another storyline | `&story=exterior`, with `&controls=full`, `basic` or `none` |
+| tablet | `auto`, `hold`, `occ`, `away`, `off`, `missing`; with another storyline `both-lane`, `both-lines`, `ext-hold` |
+| view and tablet, on hold | `hold-reason`, `hold-long`, `hold-timed`, `hold-none`, `hold-pending`, `hold-open`, `hold-ends` |
 
-`test/harness-tablet.html` lays the tablet card out like a wall tablet's page (`?scene=auto`,
-`hold`, `occ`, `away`, `off`, `missing`), with a day of activity in its mock.
-
-The view and tablet harnesses have hold scenes: `hold-reason`, `hold-long`, `hold-timed`, `hold-none`, `hold-pending`, `hold-open` and `hold-ends`.
-
-Add `&check=1` to any of the three pages to run its self-checks: the tab title says `PASS n/n` or `FAIL`, and
-the failures are listed under the card. (`harness-card.html` checks only what a hold says: open it with `&hold=1`, on `?scene=idle` and on `?scene=away`.)
+Add `&check=1` to run a page's self-checks: the tab title says `PASS n/n` or `FAIL`, and the failures are listed
+under the card. The card page wants one more switch with it: `&hold=1` (on `idle` and on `away`),
+`&story=exterior` or `&day=ends`.
