@@ -589,8 +589,8 @@ if (CHECK) {
     ok("the toggle names the chapter as the panel does, also when the config changes while the zone tiles show", same(one, ["Evening", "Show Cadence: Evening", "guests", "Evening, guests"]), one);
     ok("... and the panel follows: Station whole, Exterior by other words", same(two, ["Evening, guests", "Evening, guests", "unoccupied", "Dark, unoccupied"]), two);
     const bad = (over) => { try { card.setConfig({ ...CONFIG, ...over }); return "taken"; } catch (e) { return e.message; } }, View = customElements.get("station-cadence-view"), only = View.panelOnly; View.panelOnly = false;   // (as with no panel there yet: the card judges by itself)
-    const words = [bad({ hide_text: "/(un/" }), bad({ hide_text: ["x", 4] }), bad({ storylines: [{ id: "exterior", hide_text: "/(un/" }] })]; View.panelOnly = only;
-    ok("a pattern that cannot be read, and what is not text, are refused in words, before the panel is there too, and the card keeps what it had", same(words, ['"hide_text" has a pattern that cannot be read: /(un/', '"hide_text" is text, or a list of texts, not 4: put it in quotes', '"hide_text" of "exterior" has a pattern that cannot be read: /(un/']) && card._config.hide_text === CONFIG.hide_text, words);
+    const words = [bad({ hide_text: "/(un/" }), bad({ hide_text: "/guests/I" }), bad({ hide_text: ["x", 4] }), bad({ storylines: [{ id: "exterior", hide_text: "/(un/" }] })]; View.panelOnly = only;
+    ok("a pattern that cannot be read, and what is not text, are refused in words, before the panel is there too, and the card keeps what it had", same(words, ['"hide_text" has a pattern that cannot be read: /(un/', '"hide_text" has a pattern that cannot be read: /guests/I', '"hide_text" is text, or a list of texts, not 4: put it in quotes', '"hide_text" of "exterior" has a pattern that cannot be read: /(un/']) && card._config.hide_text === CONFIG.hide_text, words);
     const v = view()._config; ok("the panel is handed both settings as they are given", v.hide_text === "guests" && same(v.storylines[0].hide_text, ["unoccupied", "occupied"]), [v.hide_text, v.storylines]);
     window.clock.thaw(); await wait(300);
   }

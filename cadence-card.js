@@ -118,28 +118,31 @@
   const wordBefore = (s) => LETTER.test(lastChar(s.replace(/['\u2019]$/, ""))), wordAfter = (s) => LETTER.test(s.replace(/^['\u2019]/, ""));
   const TAKEN = "\u0000";   // stands where something was taken out, until what is left is tidied
   // what stands between a name's words: spaces, commas, dashes, dots and their like
-  const BETWEEN = "\\s,.:;|/_\\-\u00b7\u2022\u2010-\u2015\u3001\u3002\uff0c", OPENS = "([{\u3010\uff08", CLOSES = ")]}\u3011\uff09";
-  const EMPTY_PAIR = new RegExp(`[(\\[{\u3010\uff08][${BETWEEN}${TAKEN}]*${TAKEN}[${BETWEEN}${TAKEN}]*[)\\]}\u3011\uff09]`, "g");
-  const GAP = new RegExp(`[${BETWEEN}]*${TAKEN}[${BETWEEN}${TAKEN}]*`, "g");
-  /* a name with holes in it, closed up: at an end nothing is left hanging, in the middle one separator stands, and no empty brackets */
+  const BETWEEN = "\\s,.:;|/_\\-\u00b7\u2022\u2010-\u2015\u3001\u3002\uff0c", OPENS = "([{\u3010\uff08", CLOSES = ")]}\u3011\uff09", QUOTES = "\"'\u2018\u2019\u201a\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a";
+  const EMPTY_PAIR = new RegExp(`[(\\[{\u3010\uff08][${BETWEEN}${TAKEN}&+]*${TAKEN}[${BETWEEN}${TAKEN}&+]*[)\\]}\u3011\uff09]|[${QUOTES}]${TAKEN}(?:[${BETWEEN}${TAKEN}]*${TAKEN})?[${QUOTES}]`, "g");
+  // (an & or a + is one of them where it stands free: "Level A+" keeps its own)
+  const GAP = new RegExp(`(?:[${BETWEEN}]|\\s[&+](?=[\\s${TAKEN}]))*${TAKEN}(?:[${BETWEEN}${TAKEN}]|[&+](?=[\\s${TAKEN}]|$))*`, "g");
+  /* a name with holes in it, closed up: at an end nothing is left hanging, in the middle one separator stands, and no empty brackets or quotes */
   function closeUp(s) {
     for (let was = ""; was !== s;) { was = s; s = s.replace(EMPTY_PAIR, TAKEN); }
     return s.replace(GAP, (gap, at) => {
       const before = s[at - 1], after = s[at + gap.length];
-      if (!before || !after || OPENS.includes(before) || CLOSES.includes(after)) return "";
+      if (!before || !after || OPENS.includes(before) || CLOSES.includes(after) || "!?".includes(after)) return "";
+      if ((gap[0] === TAKEN && QUOTES.includes(before)) || (gap.endsWith(TAKEN) && QUOTES.includes(after))) return "";
       const right = gap.slice(gap.lastIndexOf(TAKEN) + 1), keep = right || gap.slice(0, gap.indexOf(TAKEN)), mark = keep.trim();
       if (!mark) return /\s/.test(gap) ? " " : "";
       return `${/^\s/.test(keep) && !/^[,.:;]/.test(mark) ? " " : ""}${mark}${/\s$/.test(keep) ? " " : ""}`;
     }).replace(/\s{2,}/g, " ").trim();
   }
-  /* one text of the setting as (name) => the name with a hole for each place it is found. Between slashes it is a pattern; else it is found
-     whole, in large or small letters, never inside a longer word */
+  /* one text of the setting as (name) => the name with a hole for each place it is found. Between slashes it is a pattern, and one that only
+     begins with a slash is a pattern gone wrong (a list without quotes splits it at its comma); else it is found whole, in large or small
+     letters, never inside a longer word */
   function takerOf(text, key) {
-    const pattern = text.trim().match(/^\/([\s\S]+)\/([gimsuy]*)$/);
-    if (pattern) {
-      let re;
-      try { re = new RegExp(pattern[1], `g${pattern[2].replace("g", "")}`); }
-      catch (err) { throw new Error(`${key} has a pattern that cannot be read: ${text.trim()}`); }
+    if (text.trim().startsWith("/")) {
+      const [, body, flags] = text.trim().match(/^\/([\s\S]+)\/([gimsuy]*)$/) || [];
+      let re = null;
+      try { re = body && new RegExp(body, `g${flags.replace("g", "")}`); } catch (err) { /* said below */ }
+      if (!re) throw new Error(`${key} has a pattern that cannot be read: ${text.trim()}`);
       return (s) => s.replace(re, (found) => (found ? TAKEN : ""));
     }
     const plain = text.normalize("NFC").trim(), re = new RegExp(plain.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&").replace(/\s+/g, "\\s+"), "giu");
@@ -185,13 +188,14 @@
     const { name, look } = hide, is = (x) => !!x && typeof x === "object", list = (l, f) => (Array.isArray(l) ? l.map((x) => (is(x) ? f(x) : x)) : l);
     const named = (x) => (is(x) ? { ...x, name: name(x.name) } : x);
     const looks = (l) => l.filter((v) => !is(v) || !v.label || look(v.label)).map((v) => (is(v) ? { ...v, label: look(v.label) } : v));
-    const row = (r) => {
+    const row = (x) => {
+      const r = typeof x.held_by === "string" ? { ...x, held_by: name(x.held_by) } : x;   // (another chapter, by its name)
       if (!Array.isArray(r.variants)) return named(r);
       const variants = looks(r.variants), gone = r.variants.some((v) => v?.key === r.forced) && !variants.some((v) => v?.key === r.forced);
       return { ...named(r), variants, looks: r.variants.length, words: hide.key, ...(gone ? { forced: null } : {}) };
     };
-    // a hold's reason names a look's scenes in one way: "The lights of <them> were changed by hand"
-    const reason = (s) => (typeof s === "string" ? s.replace(/^(The lights of )([\s\S]+)( were changed by hand)/, (all, to, them, end) => to + name(them) + end) : s);
+    // a hold's reason names scenes in two ways: "The lights of <a look's scenes> were changed by hand" and "The scene <one> was pressed at a wall keypad"
+    const reason = (s) => (typeof s === "string" ? s.replace(/^(The lights of )([\s\S]+)( were changed by hand)|^(The scene )([\s\S]+?)( was pressed )/, (all, a1, them, a2, b1, one, b2) => (them ? a1 + name(them) + a2 : b1 + name(one) + b2)) : s);
     const event = (e) => {
       if (e.type === "hold") return { ...e, reason: reason(e.reason) };
       if (e.type === "variant") { const from = look(e.from), to = look(e.to); return { ...e, from, to, unsaid: (from !== e.from || to !== e.to) && (from || "") === (to || "") }; }
@@ -209,7 +213,7 @@
      when it has none}. `left`: what those said that have gone. Written alike in both files too */
   const hidden = window.__cadenceHideText || (window.__cadenceHideText = Object.assign(new Map(), { left: {} }));
   function sayHidden(card, words) {   // words null: the card has gone
-    const had = hidden.get(card), said = (w) => JSON.stringify(w || null);
+    const had = hidden.get(card), said = (w) => (w && Object.values(w).some((x) => x != null) ? JSON.stringify(w) : "");   // (nothing but nulls is nothing said)
     hidden.delete(card);   // (the one that came last stands at the end)
     if (words) hidden.set(card, words);
     else if (had) Object.assign(hidden.left, had);

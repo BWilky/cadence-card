@@ -58,10 +58,11 @@ To show a second storyline, go in this order:
 3. Only when every screen shows the new version, name the storyline on a dashboard. An older card file ignores
    `storyline: exterior`: it shows the first storyline there, and its buttons command the first storyline.
 
-`show: track` came later, with `station-cadence-view` 1.16.0. An older file refuses it and shows an error in the card's
-place, on the phone view and on a wall tablet alike. So name it on a dashboard only once every screen that shows the
-dashboard has the new file. *This screen* does not tell, for it names `cadence-card` alone: reload every screen after you
-changed the `?v=`, or look for `STATION-CADENCE-VIEW 1.16.0` on its console.
+`show: track` came later, with `station-cadence-view` 1.16.0. An older file refuses it. The phone view then shows an error in
+its place. A wall tablet shows an error too, or its zone tiles alone with a line on the console: that depends on which of the
+two files the browser loads first. So name it on a dashboard only once every screen that shows the dashboard has the new
+file. *This screen* does not tell, for it names `cadence-card` alone: reload every screen after you changed the `?v=`, or
+look for `STATION-CADENCE-VIEW 1.16.0` on its console.
 
 ## More than one storyline
 
@@ -167,7 +168,8 @@ And what `controls` allows:
   its lights go off.
 - A chapter that starts within ten minutes of another shares its line. On a track each has a row of its own.
 - Beside a track there is no brace round the running chapter. The track goes on under *Tomorrow* when it is known until
-  when its last chapter runs. With auto mode off there it stops at Now, and what would still have started is faint.
+  when its last chapter runs. With auto mode off there it stops at Now, and what would still have started has a faint
+  ring and no line.
 - Two storylines can have a track each, side by side, and one card can mix `lines`, `lane` and `track`.
 - A dot on the switch says that the storyline not shown is on hold.
 - A storyline whose auto mode is off keeps its panel, with *Turn on auto*. One that Cadence is not running reads
@@ -201,8 +203,8 @@ storylines:
 ```
 
 It takes one text, or a list of them. A text is found whole and anywhere in a name, in large or small letters, and never
-inside a longer word: `occupied` leaves "unoccupied" alone. The comma, dash or brackets that would be left hanging go
-with it.
+inside a longer word: `occupied` leaves "unoccupied" alone. The comma, dash, brackets or the like that would be left hanging
+go with it.
 
 A text between slashes is a pattern (a JavaScript regular expression) for what plain words cannot say. This one takes the
 words out only at the end of a name:
@@ -211,16 +213,22 @@ words out only at the end of a name:
 hide_text: "/, (un)?occupied$/"         # large and small letters differ here; end it with /i and they do not
 ```
 
+Put a pattern in quotes, always in a list: YAML splits `[/, (un)?occupied$/]` at the comma, into two texts that mean
+something else. Keep it simple as well. A pattern that repeats something which repeats itself, such as `(a+)+$`, can take
+the browser for ever, and the card stands still with it.
+
 - The phone view, the wall tablet card and the tile take it. The card's own is for the first storyline, or for the one that
   the card shows alone; each entry of `storylines` has its own. A tile has one, for the storyline it shows.
 - It is for the names of chapters, of their looks and of the scenes a look runs, wherever a card says them, and for the names
-  of audio zones. **Templates keep their names**, because that is what you pick from: "Unoccupied night" and "Occupied
-  night" must stay apart. So do storylines, lights, sensors and Cadence's own answers.
+  of audio zones. The zones go by the card's own words, and in another storyline's panel by that one's as well.
+- **Templates keep their names**, because that is what you pick from: "Unoccupied night" and "Occupied night" must stay
+  apart. So do storylines, lights, sensors and Cadence's own answers.
 - A chapter or a zone of whose name nothing would be left keeps all of it. A look of whose name nothing is left is not
-  shown, and the pop-up does not offer to start a chapter as that look.
+  shown, and so you cannot pick it in the pop-up to start a chapter with.
 - The pop-up leaves out what the card you opened it from does. One that opens by itself goes by what a card on the page
   says for that storyline.
-- A pattern that cannot be read, and anything that is not text, is refused when the card is set up.
+- A pattern that cannot be read, a text that begins with a slash and is no whole pattern, and anything that is not text are
+  refused when the card is set up.
 - In a language that is written without spaces, a word stands whole only beside a comma, a space or the like. Use a pattern
   for the rest.
 

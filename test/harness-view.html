@@ -3167,8 +3167,11 @@ BY_SCENE["both-track-hold"] = [...trackChecks,
 BY_SCENE["both-track-off"] = [...trackChecks.filter((c) => c !== reachCheck),
   (t) => eq(t, "Exterior's auto mode is off: the track stops at Now; what would still have started stays in the list, its dot without a line", [heading(t), tracks(t).slice(-12)], ["Exterior · auto off", ["5:21 PM *Dusk", "6:13 PM *Dark", "6:30 PM Dark", "Now -", "10:30 PM o-", "~11:00 PM -", "1:00 AM o-", "Tomorrow -", "12:00 AM -", "7:00 AM -", "8:30 AM -", "6:30 PM -"]]),
   (t) => {
-    const by = (s, i = 0) => trackRows(t).filter((r) => entriesOf(r).startsWith(s))[i], bg = look(t.$(".panel")).backgroundColor, seen = (e) => over(look(e).color.replace(/^rgb\((.*)\)$/, "rgba($1, " + look(e.closest(".mk")).opacity + ")"), bg), [late, dusk] = [by("Late"), by("Dusk")].map((r) => contrast(seen(r.querySelector(".tk-n")), bg));
-    t.ok("... faint, and not a word more in the row: the heading says why", late < dusk - 1 && late > 1.7 && entriesOf(by("Late")) === "Late" && !/auto off/.test(txt(by("Late"))), [late, dusk, txt(by("Late"))]);
+    const by = (s, i = 0) => trackRows(t).filter((r) => entriesOf(r).startsWith(s))[i], bg = look(t.$(".panel")).backgroundColor, faded = (e, c = look(e).color) => { let o = 1; for (let p = e; p && !p.matches(".row"); p = p.parentElement) o *= +look(p).opacity; return over(rgba(c).slice(0, 3).join(", ").replace(/^(.*)$/, `rgba($1, ${o})`), bg); };
+    const read = ["Late", "Small"].flatMap((n) => [".tk-n", ".tk-t"].map((q) => contrast(faded(trackRows(t).filter((r) => entriesOf(r).startsWith(n)).pop().querySelector(q)), bg)));
+    const ring = by("Late").querySelector(".track b"), inks = contrast(faded(ring, paint(ring, "var(--l)")), bg), full = contrast(paint(ring, "var(--l)"), bg);
+    t.ok("... its name and time can be read as well as any grey entry's (4.5:1 or more), and it is told apart by a fainter ring with no line; not a word more in the row: the heading says why", read.length === 4 && read.every((c) => c >= 4.5) && inks < full - 0.8 && !by("Late").querySelector(".track i")
+      && entriesOf(by("Late")) === "Late" && !/auto off/.test(txt(by("Late"))), [read, inks, full, txt(by("Late"))]);
     eq(t, "... and to a screen reader as a line says it", by("Late").querySelector(".mk").getAttribute("aria-label"), "Exterior: Late, 10:30 PM · auto off. Open Exterior");
   },
 ];
@@ -3232,9 +3235,12 @@ const WORDS = [   // [hide_text, [a name, as it is shown]...]
   ["/, (un)?occupied$/", ["Dusk, unoccupied", "Dusk"], ["Dusk, occupied", "Dusk"], ["Occupied, dusk", "Occupied, dusk"], ["Dusk, unoccupied late", "Dusk, unoccupied late"]],
   ["/ (un)?OCCUPIED/i", ["Dusk unoccupied, late", "Dusk, late"]],
   [["/x*/", "/$/", "/(?:)/"], ["Dusk, late.", "Dusk, late."]], ["/.*/", ["Dusk, late", "Dusk, late"]], [["a.b", "(c)"], ["a.b one", "one"], ["axb one", "axb one"], ["Porch (c)", "Porch"]],
+  ["unoccupied", ["Dusk & unoccupied", "Dusk"], ["Unoccupied + dusk", "dusk"], ["Dusk & unoccupied & late", "Dusk & late"], ["Level A+ unoccupied", "Level A+"], ["Unoccupied +5 lamps", "+5 lamps"], ["R&B unoccupied", "R&B"], ["Dusk (& unoccupied)", "Dusk"],
+    ['Dusk "unoccupied"', "Dusk"], ["Dusk 'unoccupied'", "Dusk"], ["Dusk \u201cunoccupied\u201d late", "Dusk late"], ["Dusk \u201clate, unoccupied\u201d", "Dusk \u201clate\u201d"], ["The guests' unoccupied room", "The guests' room"], ["Dusk, unoccupied!", "Dusk!"]],
   ["night", ["Night's end", "Night's end"], ["Late night", "Late"], ["Tonight", "Tonight"]], [["", " "], ["Dusk , ", "Dusk ,"]], [null, ["Dusk, unoccupied", "Dusk, unoccupied"]],
 ];
-const BAD_WORDS = [["/(un/", '"hide_text" has a pattern that cannot be read: /(un/'], [["fine", "/[/i"], '"hide_text" has a pattern that cannot be read: /[/i'], [5, '"hide_text" is text, or a list of texts, not 5: put it in quotes'],
+const BAD_WORDS = [["/(un/", '"hide_text" has a pattern that cannot be read: /(un/'], [["fine", "/[/i"], '"hide_text" has a pattern that cannot be read: /[/i'],
+  ...["/, unoccupied$/I", "/unoccupied/x", "/unoccupied/d", "/unoccupied/v", "/unoccupied/ii", "/", "//", "/, un"].map((p) => [p, `"hide_text" has a pattern that cannot be read: ${p}`]), [["/", "(un)?occupied$/"], '"hide_text" has a pattern that cannot be read: /'], [5, '"hide_text" is text, or a list of texts, not 5: put it in quotes'],
   [["x", true], '"hide_text" is text, or a list of texts, not true: put it in quotes'], [{ words: "x" }, '"hide_text" is text, or a list of texts, not {"words":"x"}'], [["x", null], '"hide_text" is text, or a list of texts, not null']];
 const HIDE_ALL = ["unoccupied", "occupied"];
 BY_SCENE["both-hide"] = [...trackChecks,
@@ -3296,6 +3302,21 @@ BY_SCENE["both-hide"] = [...trackChecks,
     const raw = JSON.stringify(hass.states); await t.withConfig({ hide_text: HIDE_ALL }); await press(t, "Exterior"); await press(t, "Station"); const now = JSON.stringify(hass.states); await t.withConfig({});
     t.ok("the statuses themselves are not changed", raw === now && raw.includes("Dark, unoccupied"));
   },
+  async (t) => {   // what tells an open pop-up that words have changed
+    let n = 0; const count = () => { n += 1; }, home = t.card.parentElement, cycle = async () => { n = 0; t.card.remove(); home.appendChild(t.card); await t.settle(); return n; }, plain = CONFIG.storylines.map(({ hide_text, ...s }) => s);
+    window.addEventListener("cadence-data", count);
+    await t.withConfig({ storylines: plain }); const none = [await cycle()]; n = 0; await t.withConfig({ storylines: plain, name: "Other" }); none.push(n);
+    n = 0; await t.withConfig({}); const some = [n > 0, await cycle() > 0]; window.removeEventListener("cadence-data", count); await t.push();
+    eq(t, "a card with no `hide_text` says nothing on the page as it goes and comes back, or takes another config; one with words does", [none, some], [[0, 0], [true, true]]);
+  },
+  async (t) => {   // the audio zones in either panel
+    const h = hass, a = h.states[OTHER].attributes, s = h.states[FIRST].attributes, music = [{ kind: "volume_fade", entity_id: "media_player.x", volume: 0.3, minutes: 5 }], one = (l, id) => l.map((r) => (r.id === id ? { ...r, music } : r));
+    const states = { ...h.states, "media_player.x": { state: "on", attributes: { friendly_name: "Living Audio Porch, unoccupied" } }, [OTHER]: { ...h.states[OTHER], attributes: { ...a, timeline: one(a.timeline, "dark") } }, [FIRST]: { ...h.states[FIRST], attributes: { ...s, timeline: one(s.timeline, "evening") } } };
+    const zone = async (c) => { await t.withConfig(c); await t.withHass({ states }); const got = [txt(t.$$(".tl .m-on").find((e) => /%/.test(txt(e))))]; t.card._show("exterior"); await t.settle(); got.push(txt(t.$$(".tl .m-on").find((e) => /%/.test(txt(e))))); t.card._show(null); await t.settle(); return got; };
+    const got = [await zone({}), await zone({ hide_text: "Living Audio" }), await zone({ hide_text: "Living Audio", storylines: CONFIG.storylines.map(({ hide_text, ...x }) => x) })]; await t.withConfig({}); await t.push();
+    const Z = "Living Audio Porch";
+    eq(t, "the audio zones go by the card's own words in every panel, and in Exterior's by its entry's too", got, [[`${Z}, unoccupied 30%`, `${Z} 30%`], ["Porch, unoccupied 30%", "Porch 30%"], ["Porch, unoccupied 30%", "Porch, unoccupied 30%"]]);
+  },
   async (t) => {   // the part that is written in three files is one text
     const part = async (f) => { const s = await (await fetch(`../${f}.js?t=${Math.random()}`)).text(), i = s.indexOf("/* ---------- hide_text:"), j = s.indexOf("/* ---------- end of hide_text"); return i < 0 || j < 0 ? "" : s.slice(i, j); };
     const [v, b, c] = [await part("station-cadence-view"), await part("station-cadence-tablet"), await part("cadence-card")];
@@ -3313,6 +3334,11 @@ BY_SCENE["ext-hide"] = [...extChecks.slice(1),
     [{ kick: "Auto mode · paused", name: "Dark", bar: "6:13 PM to 10:30 PM" }, { kick: "Auto mode · paused", what: "The lights of Dark were changed by hand", line: "Paused since 7:40 PM · carries on in 2 h 30 min", then: "Then Late starts at 10:30 PM" }, 0, "Dark"]),
   (t) => eq(t, "every row of the day, tonight and tomorrow", lines(t).map((l) => l.split(" | ")[1] || l).filter((l) => !/^(Now|Tomorrow|Sun)/.test(l)), ["Small hours", "Daytime: all off", "Dusk", "Dark", "Changed by hand · paused until 10:30 PM", "Late", "Small hours", "Daytime: all off", "Dusk", "Dark", "Late"]),
   (t) => { const got = saying(t.$(".panel"), /occupied/i); eq(t, "the words stand in the template's name alone, which is what one picks by", [...new Set(got.map((s) => s.match(/unoccupied night/i)?.[0]))], ["Unoccupied night"]); },
+  async (t) => {   // a scene that was pressed at a keypad
+    const a = t.attrs, said = async (reason) => { await t.withAttrs({ hold: { ...a.hold, reason } }); return holdBox(t).what; };
+    const got = [await said("The scene Late, unoccupied was pressed at a wall keypad: holding until 22:30"), await said("Unoccupied Room Lamp and Desk Lamp changed at a wall control: holding until 22:30")]; await t.push();
+    eq(t, "a hold's reason names a scene without the words, and lamps in full", got, ["The scene Late was pressed at a wall keypad", "Unoccupied Room Lamp and Desk Lamp changed at a wall control"]);
+  },
   async (t) => {   // Activity
     const a = t.attrs, d = a.date, e = (hhmm, type, more) => ({ t: wall(d, hhmm), type, band: "lit", ...more });
     await t.withAttrs({ hold: { active: false }, events: [...a.events.filter((x) => x.type !== "hold"), e("18:20", "variant", { from: "Occupied", to: "Unoccupied" }), e("18:21", "variant", { to: "Unoccupied" }), e("18:22", "variant", { from: "Unoccupied", to: "Bright" }), e("18:23", "variant", { from: "Dim, occupied", to: "Dim, unoccupied" }),

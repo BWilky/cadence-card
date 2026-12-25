@@ -656,6 +656,10 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
       eq("a chapter whose looks have no name left offers none; with other words in the tile's config the open page and the open question say the names of now", [none, page2, asked], [[0, false], ["unoccupied · Exterior", ["Unoccupied", "Occupied"], "Start unoccupied now"], ["Start unoccupied for Exterior now?", "Start Late for Exterior now?", "Start Late for Exterior now?"]]);
       const forced = (k) => { X.over = { timeline: exteriorEntity().attributes.timeline.map((r) => (r.id === "dark" ? { ...r, forced: k } : r)) }; };
       forced("night"); await upd(); const f1 = list().find((x) => / Dark /.test(x)); forced("bright"); await upd(); const f2 = list().find((x) => / Dark /.test(x)); X.over = null; await upd();
+      // a chapter held back by another one, and one that is held at another's end
+      X.over = { timeline: exteriorEntity().attributes.timeline.map((r) => (r.id === "late" ? { ...r, held_by: "Dark, unoccupied", pending: true, start: null } : r)) }; await upd();
+      const held = [list().find((x) => / Late /.test(x))?.split(" | ").pop()]; await open1("Late"); held.push($$(".cd-meta .chip").map(txt).find((x) => /^Held/.test(x))); await back(); X.over = null; await upd();
+      eq("a chapter that another holds back names that one without the words", held, ["Held by Dark", "Held by Dark"]);
       eq("a look that is forced is said by what is left of its name, or not at all", [f1, f2].map((x) => /forced/.test(x) ? x.match(/· (\S+) forced/)?.[1] : "-"), ["-", "Bright"]);
     }
     // a later status; the words change while it is open; the tile goes, another comes in its place, or none
@@ -688,10 +692,15 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
       eq("read from the app itself the names are without the words too, and whole again without the setting", api, ["Dusk", 0, "Dusk", "Dusk, unoccupied", "Dusk, unoccupied"]);
       window.fetch = real; world.app = false; close(); await upd();
     }
+    { // what tells an open pop-up that words have changed
+      let n = 0; const count = () => { n += 1; }, cycle = async (c) => { n = 0; const home = c.parentElement; c.remove(); home.appendChild(c); await settle(); return n; }, bare = mk({ storyline: "exterior" }); await settle();
+      window.addEventListener("cadence-data", count); const said = [await cycle(bare), await cycle(card) > 0]; window.removeEventListener("cadence-data", count); bare.remove(); await settle();
+      eq("a tile with no `hide_text` says nothing on the page as it goes and comes back; one with words does", said, [0, true]);
+    }
     // the editor, and what is refused
     const form = customElements.get("cadence-card").getConfigForm(), was = card._config;
-    eq("the tile refuses what cannot be read, in words, and keeps what it had; the editor has the field", [bad({ hide_text: "/(un/" }), bad({ hide_text: [1] }), bad({ hide_text: { a: 1 } }), bad({ hide_text: null }), bad({ hide_text: [] }), card._config === was, !!form.schema.find((s) => s.name === "hide_text") && !!form.computeLabel({ name: "hide_text" })],
-      ['"hide_text" has a pattern that cannot be read: /(un/', '"hide_text" is text, or a list of texts, not 1: put it in quotes', '"hide_text" is text, or a list of texts, not {"a":1}', null, null, true, true]);
+    eq("the tile refuses what cannot be read, in words, and keeps what it had; the editor has the field", [bad({ hide_text: "/(un/" }), bad({ hide_text: ["/", "(un)?occupied$/"] }), bad({ hide_text: [1] }), bad({ hide_text: { a: 1 } }), bad({ hide_text: null }), bad({ hide_text: [] }), card._config === was, !!form.schema.find((s) => s.name === "hide_text") && !!form.computeLabel({ name: "hide_text" })],
+      ['"hide_text" has a pattern that cannot be read: /(un/', '"hide_text" has a pattern that cannot be read: /', '"hide_text" is text, or a list of texts, not 1: put it in quotes', '"hide_text" is text, or a list of texts, not {"a":1}', null, null, true, true]);
     // whether the building is occupied: only of a storyline that has a sensor for it
     const senses = () => (dialog ? $$(".info-row").map(txt).filter((x) => /^Building/.test(x)) : $$(".senses .chip").map(txt).filter((x) => /^(Occupied|Vacant)$/.test(x))), sense = [];
     await tap(card); await tab("Now"); sense.push(senses()); X.over = { presence: { state: "in_use", active: true, since: inMin(-9), off_at: null } }; await upd(); sense.push(senses()); X.over = null; await upd(); await tap(first); await tab("Now"); sense.push(senses());
