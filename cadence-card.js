@@ -660,7 +660,7 @@
   const switchText = (hass, m) => `Cadence is ${m.state === "off" ? offText(hass, m) : "on"}`;
   const SILENT = "Cadence did not answer";
   /* What is said of a command once it is answered. The card's own sentence (`own`: {stands(m), says(m)}) when Cadence has taken it and the state
-     stands as it asked; else Cadence's own words. Written alike in station-cadence-view.js */
+     stands as it asked; else Cadence's own words. Written alike in station-cadence-view.js and station-cadence-tablet.js */
   const saying = (res, m, own) => (res.ok && own?.stands(m) ? own.says(m) : res.message) || (res.ok ? "Done" : "Cadence refused that");
   const switching = (hass, mode) => ({ stands: (m) => isSwitched(m, mode), says: (m) => switchText(hass, m) });
   /* the same in short, under a title. The name of a storyline or a place does not say who is off, so the text does: "Cadence off until

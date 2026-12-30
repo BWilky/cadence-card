@@ -16,7 +16,7 @@ first: see [More than one storyline](#more-than-one-storyline).
 
 ### Versions
 
-These are `cadence-card` 1.6.0, `station-cadence-view` 1.17.0 and `station-cadence-tablet` 1.4.0. They need Cadence 0.31.0.
+These are `cadence-card` 1.6.0, `station-cadence-view` 1.17.0 and `station-cadence-tablet` 1.4.1. They need Cadence 0.31.0.
 
 ## Install
 
@@ -49,7 +49,7 @@ To show a second storyline, go in this order:
    tablets and the phone apps too: a page that is already open goes on with the file it has. A screen is done when
    *This screen* in the pop-up says `Cadence card 1.6.0` (the gear on phones; `#cadence-screen` at the end of the
    address opens it as well). A browser's console names all three: `CADENCE-CARD 1.6.0`,
-   `STATION-CADENCE-VIEW 1.17.0` and `station-cadence-tablet 1.4.0`.
+   `STATION-CADENCE-VIEW 1.17.0` and `station-cadence-tablet 1.4.1`.
 3. Only when every screen shows the new version, name the storyline on a dashboard. An older card file ignores
    `storyline: exterior`: it shows the first storyline there, and its buttons command the first storyline.
 
@@ -148,7 +148,7 @@ What each entry of `storylines` takes:
 | `id` | required | The storyline's id in Cadence |
 | `name` | as Cadence calls it | What it is called on this card |
 | `show` | `lines` | In the first one's timeline: `lines`, its chapters' starts as thin rows; `lane`, the same rows and its day as a column; `track`, a thin line of its own on the right, each start in a row to itself (needs `station-cadence-view.js` 1.16.0); `none`, nothing |
-| `controls` | `full` | What the card may do to it (below). A wall tablet offers Resume and nothing else, whatever this says |
+| `controls` | `full` | What the card may do to it (below). A wall tablet's panel offers Resume and nothing else, whatever this says |
 | `hide_text` | none | [Words to leave out](#words-left-out-of-names) of this storyline's names |
 
 And what `controls` allows:
@@ -237,14 +237,14 @@ there. The lights and the music stay as they are, and people and scenes can stil
 - **On**, or *Switch on*, brings back at once what is right now.
 
 A card shows the switch as Cadence has it, so it moves once Cadence has answered. A refusal is said in Cadence's own
-words, and so is it when no answer comes. While Cadence is off a card names no next chapter that would start before it is
+words; when no answer comes within six seconds the card says so. While Cadence is off a card names no next chapter that would start before it is
 back on, and counts down to none.
 
 | Where | What |
 | --- | --- |
 | The pop-up | **Cadence**, On and Off, on the *Now* page. While it is off the page says "Cadence is off until 6:46 AM", with *Switch on*. *Off*, pressed again, makes one way of being off the other |
 | The phone view | *Switch off* beside the chapter (the power button during a hold). While Cadence is off the light zones are open, under a strip that says "Off until 6:46 AM", with *Switch on*; on a card with a `name`, "Cadence off until 6:46 AM" under that name. With `actions` the tile says so, and opens the pop-up |
-| The wall tablet | Nothing to switch: while Cadence is off it shows the zone tiles, and the toggle tile says "Off until 6:46 AM" |
+| The wall tablet | While Cadence is off it shows the zone tiles, and the toggle tile says "Off until 6:46 AM", with *Switch on*. There is no *Off* on it |
 
 A card says until when only if Cadence comes back on by itself.
 
@@ -387,6 +387,8 @@ grid_options: { columns: full, rows: 10 }
 type: custom:station-cadence-tablet-button   # the toggle, anywhere on the same page
 ```
 
+Give every page with the card a toggle: while Cadence is off its *Switch on* is the page's way back.
+
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `zones` | required | The card that holds the zone tiles |
@@ -401,6 +403,10 @@ type: custom:station-cadence-tablet-button   # the toggle, anywhere on the same 
 
 - The panel is view-only. Resume is the one control, because the zone buttons on the same screen
   are what put Cadence on hold. Another storyline on hold has a line of its own, with its own Resume.
+- *Switch on* stands on the toggle while Cadence is switched off, and asks nothing, as Resume. What Cadence answers shows on the
+  toggle when it did not switch on. It is for the storyline whose status entity the toggle has (`entity`, with `script` if yours is
+  renamed): the first one's, unless you name another's. A storyline that is off beside the first one is switched on from a
+  `cadence-card` tile, the phone view or the app.
 - The swap is instant and only the set that shows is kept up to date, so it stays light on slow
   tablets.
 - Each screen flips on its own, and a reload starts on Cadence.

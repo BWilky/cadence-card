@@ -323,7 +323,7 @@ function exteriorEntity() {
 }
 /* the switch, as Cadence takes it: the mode names how it is then to be. Gives back [the answer's ok, its words: whose switch it is, and the time as
    the app writes it] */
-const switched = (d, who, today) => (["on", "off", "off_today"].includes(d.mode) ? [true, `${who} is ${d.mode === "off_today" ? `off until ${today}` : d.mode}`] : [false, `mode must be on, off or off_today, not '${d.mode ?? ""}'`]);
+const switched = (d, who, today) => (["on", "off", "off_today"].includes(d.mode) ? [true, `Cadence is ${d.mode === "on" ? "on" : "off"}${who ? ` for ${who}` : ""}${d.mode === "off_today" ? ` until ${today}` : ""}`] : [false, `mode must be on, off or off_today, not '${d.mode ?? ""}'`]);
 /* a chapter started by hand, in the day's events: with the look that was picked, or that Cadence chose. `quiet`: not told of there (the checks) */
 function byHand(of, a, d) {
   const c = [...a.timeline, ...(a.after_midnight || [])].find((x) => x.id === d.chapter_id), v = c?.variants.find((x) => x.key === d.variant_key) || c?.variants[0];
@@ -399,7 +399,7 @@ function handle(d) {
   if (answer === "refuse" || X.refuse) [ok, message] = [false, REFUSED];
   else if (cmd === "away") [ok, message] = awayCommand(d);
   else if (cmd === "switch") {
-    [ok, message] = switched(d, STORY ? "Station" : "Cadence", "06:46");
+    [ok, message] = switched(d, STORY ? "Station" : "", "06:46");
     if (ok) world.off = d.mode === "on" ? null : { since: isoAt(new Date()), until: d.mode === "off_today" ? iso("06:46", addDays(TODAY, 1)) : null };
   } else if (cmd === "resume") { world.hold = { active: false }; message = "Hold released"; }
   else if (cmd === "apply") { message = "Applied"; byHand(world, statusEntity().attributes, d); }

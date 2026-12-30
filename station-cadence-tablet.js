@@ -13,7 +13,8 @@
  *
  * The panel is view-only: no Switch off, Skip ahead, template or Away controls. "Resume"
  * stays, because the zone buttons on the same screen are what put Cadence on hold. Another
- * storyline on hold has a line of its own there, with its own Resume.
+ * storyline on hold has a line of its own there, with its own Resume. The way back on, once
+ * Cadence is switched off, is the toggle's "Switch on".
  *
  * Made for slow tablets: the swap is instant (no animation), and only the set that shows
  * is kept up to date; the other one is off the page until it is wanted.
@@ -48,11 +49,12 @@
  * The toggle, a small tile for anywhere on the same page:
  *   type: custom:station-cadence-tablet-button
  *   entity: sensor.cadence_status                            (default)
+ *   script: script.cadence_command                           (default: as the card above has it)
  *   zones_title: Light Zones                                 (default)
  *   While Cadence shows it reads "Light Zones · 6 of 8 lit" and brings the tiles; while the
  *   tiles show it reads "Cadence · <chapter>" and brings Cadence back. While Cadence is switched
  *   off it reads "Cadence · Off", or "Cadence · Off until 6:46 AM" when it comes back on by
- *   itself, and does nothing.
+ *   itself, and offers "Switch on", which asks nothing, as Resume.
  *
  * While a hold is on, the toggle (with the zone tiles showing) reads "Paused · 32 min left" and
  * follows the clock each minute.
@@ -71,6 +73,8 @@
  *   names, in the panel and on the toggle.
  * 1.4.0: the zone tiles show while Cadence is switched off (its one switch, Cadence 0.31.0+), and the toggle says until when, if that is
  *   known. Goes with station-cadence-view 1.17.0.
+ * 1.4.1: while Cadence is switched off the toggle offers "Switch on", waits for last_command and says a refusal in Cadence's own words. It is for
+ *   the storyline whose status entity the toggle has.
  */
 (async () => {
   if (window.__stationCadenceTablet) return;
@@ -86,7 +90,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.4.0";
+  const VERSION = "1.4.1";
   const DEF = { entity: "sensor.cadence_status", script: "script.cadence_command", zonesTitle: "Light Zones", idle: 5 };
   const DEAD = ["unavailable", "unknown"];
   const GAP_VAR = "--ha-view-sections-column-gap";
@@ -167,7 +171,7 @@
   /* ---------- which of the two shows: one answer for the page ---------- */
   const onTouch = () => { store.touchAt = Date.now(); };
   const store = {
-    mode: "cadence", touchAt: 0, idleMs: DEF.idle * 60000, lightIds: [], hide: null, subs: new Set(), timer: null,
+    mode: "cadence", touchAt: 0, idleMs: DEF.idle * 60000, lightIds: [], hide: null, script: null, subs: new Set(), timer: null,
     tell() { this.subs.forEach((f) => f()); },
     set(mode) {
       if (mode === this.mode) return;
@@ -220,6 +224,10 @@
     return c.until ? `Off until ${new Date(c.until).toLocaleTimeString(hass.locale?.language || [], o)}` : "Off";
   }
   const isOn = (state) => state !== "off" && state !== "none";   // Cadence runs, and is not switched off
+  const SILENT = "Cadence did not answer";
+  /* What is said of a command once it is answered. The card's own sentence (`own`: {stands(m), says(m)}) when Cadence has taken it and the state
+     stands as it asked; else Cadence's own words. Written alike in station-cadence-view.js and cadence-card.js */
+  const saying = (res, m, own) => (res.ok && own?.stands(m) ? own.says(m) : res.message) || (res.ok ? "Done" : "Cadence refused that");
   const STATE_COLOR = { running: "var(--success-color, #43a047)", hold: "var(--orange-color, #ff9800)", idle: "#7d8ea3", off: "var(--disabled-color, #8a8a8a)", none: "var(--disabled-color, #8a8a8a)" };
   const STATE_ICON = { running: "mdi:robot-outline", hold: "mdi:hand-back-left-outline", idle: "mdi:robot-confused-outline", off: "mdi:robot-off-outline", none: "mdi:robot-off-outline" };
 
@@ -262,7 +270,8 @@
       const same = this._config && JSON.stringify(this._config) === JSON.stringify(config);
       this._config = { ...config };
       store.lightIds = lightIds(config.zones);
-      store.hide = hide;   // the toggle names the chapter too
+      store.hide = hide;   // the toggle names the chapter too, and sends as the panel does
+      store.script = config.script || null;
       const idle = config.idle_minutes == null ? DEF.idle : Number(config.idle_minutes);
       store.idleMs = (idle > 0 ? idle : 0) * 60000;
       store.watch();
@@ -396,7 +405,7 @@
   /* The toggle                                                          */
   /* ================================================================== */
   class CadenceTabletButton extends Base {
-    static get properties() { return { _config: { state: true } }; }
+    static get properties() { return { _config: { state: true }, _busy: { state: true }, _said: { state: true } }; }
     static getStubConfig() { return {}; }
 
     constructor() {
@@ -423,6 +432,9 @@
     disconnectedCallback() {
       store.subs.delete(this._sub);
       this._ticker(false);
+      this._turn = (this._turn || 0) + 1;
+      this._busy = false;   // nobody waits for the answer any more
+      this._say(null);
       super.disconnectedCallback();
     }
     /* the minutes left count down on their own clock while a hold is on, and only then */
@@ -436,11 +448,62 @@
       store.set(store.mode === "cadence" ? "zones" : "cadence");
     }
 
+    /* ---------- Switch on, while Cadence is off ---------- */
+    /* whose status this is: a storyline's id, or null for the first. station-cadence-view.js names the entity by the id (statusOf) */
+    get _sid() { return /^sensor\.cadence_(.+)_status$/.exec(this._eid())?.[1] || null; }
+    /* A command for the first storyline goes out as it is given. One for another names it, and only a script that has a
+       `storyline` field passes that on: one without would hand the command to the first, so then nothing is sent. As in station-cadence-view.js */
+    async _call(data, sid = this._sid) {
+      const h = this._hass;
+      const script = this._config?.script || store.script || DEF.script, name = script.split(".")[1];
+      if (sid) {
+        data = { ...data, storyline: sid };
+        if (h.states[script] && !h.services?.script?.[name]?.fields?.storyline) throw new Error(`${script} does not pass "storyline" on yet: see the README`);
+      }
+      return h.states[script]
+        ? h.callService("script", name, data)
+        : h.callWS({ type: "fire_event", event_type: "cadence_command", event_data: data });
+    }
+    /* Send, and wait for Cadence's own answer: {ok, message}, from last_command of the storyline it was for. One bound round both: 6 s after the
+       press nobody has answered, whether it is the sending or the answer that hangs. null: whoever asked is not there any more. As in
+       station-cadence-view.js and cadence-card.js */
+    async _asked(data, sid, there) {
+      const last = () => this._hass?.states?.[this._eid()]?.attributes?.last_command, before = Date.parse(last()?.at) || 0, t0 = Date.now();
+      let done = null, look = null;   // done: why it could not be sent; look: again at once
+      this._call(data, sid).catch((err) => { console.warn("[station-cadence-tablet]", data, err); done = { ok: false, message: err?.message || SILENT }; look?.(); });
+      while (Date.now() - t0 < 6000) {
+        const lc = last();
+        if (!there()) return null;
+        if (done) return done;
+        if (lc?.command === data.command && Date.parse(lc.at) > before) return lc;
+        await new Promise((next) => { look = next; setTimeout(next, 200); });
+      }
+      return { ok: false, message: SILENT };
+    }
+    /* what came of a press, in place of the tile's words for a while */
+    _say(msg) {
+      this._said = msg;
+      clearTimeout(this._st);
+      if (msg) this._st = setTimeout(() => (this._said = null), 6000);
+    }
+    /* at once, as Resume. Taken, the tile itself shows it: Cadence is on, and its panel comes back. Anything else is said */
+    async _switchOn(e) {
+      e.stopPropagation();
+      if (this._busy) return;
+      const turn = (this._turn = (this._turn || 0) + 1);
+      this._busy = true;
+      this._say(null);
+      const res = await this._asked({ command: "switch", mode: "on" }, this._sid, () => turn === this._turn);
+      if (!res) return;
+      this._busy = false;
+      if (!res.ok || !isOn(cadence(this._hass, this._eid()).state)) this._say(saying(res));
+    }
+
     render() {
       if (!this._config || !this._hass) return html``;
       const h = this._hass;
       const c = cadence(h, this._eid());
-      const on = isOn(c.state);
+      const on = isOn(c.state), off = c.state === "off", said = off ? this._said : null;
       this._ticker(c.state === "hold" && this.isConnected);
       let icon, name, sub, color;
       if (on && store.mode === "cadence") {
@@ -462,11 +525,12 @@
       }
       const label = on ? `Show ${store.mode === "cadence" ? name : "Cadence"}: ${sub}` : `${name}: ${sub}`;
       return html`
-        <ha-card class=${on ? "" : "still"} role=${on ? "button" : "status"} tabindex=${on ? "0" : "-1"} aria-label=${label} style="--c:${color}"
+        <ha-card class=${on ? "" : off ? "still off" : "still"} role=${on ? "button" : off ? "group" : "status"} tabindex=${on ? "0" : "-1"} aria-label=${label} style="--c:${color}"
           @click=${() => this._tap()} @keydown=${(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this._tap(); } }}>
           <div class="icon"><ha-icon .icon=${icon}></ha-icon></div>
-          <div class="text"><span class="name">${name}</span><span class="sub">${sub}</span></div>
-          ${on ? html`<ha-icon class="go" icon="mdi:swap-horizontal"></ha-icon>` : ""}
+          <div class="text">${said ? html`<span class="sub said" role="alert" title=${said}>${said}</span>` : html`<span class="name">${name}</span><span class="sub">${sub}</span>`}</div>
+          ${on ? html`<ha-icon class="go" icon="mdi:swap-horizontal"></ha-icon>` : off ? html`
+            <button class="onbtn" ?disabled=${this._busy} @click=${(e) => this._switchOn(e)} @keydown=${(e) => e.stopPropagation()} aria-label="Switch Cadence on">Switch on</button>` : ""}
         </ha-card>`;
     }
 
@@ -486,6 +550,16 @@
         .name { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--primary-text-color); }
         .sub { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
         .go { flex-shrink: 0; --mdc-icon-size: 18px; color: var(--secondary-text-color); opacity: .6; }
+        /* switched off, the button takes room: the words go on two lines, and on a narrow tile the icon makes way */
+        ha-card.off { container-type: inline-size; padding-top: 4px; padding-bottom: 4px; }
+        .off .sub { white-space: normal; line-height: 14px; text-wrap: balance; }
+        .off .said { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; color: var(--primary-text-color); overflow-wrap: anywhere; }
+        @container (max-width: 260px) { .off .icon { display: none; } }
+        .onbtn { flex-shrink: 0; height: 40px; padding: 0 12px; border: none; border-radius: 999px; background: rgba(127, 127, 127, .16); color: var(--primary-text-color);
+          font: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+        .onbtn:active { filter: brightness(.9); }
+        .onbtn:disabled { opacity: .5; }
+        .onbtn:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
       `;
     }
   }

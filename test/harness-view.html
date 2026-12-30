@@ -348,7 +348,7 @@ const switchedOff = (today, at = "06:46") => ({ since: inMin(-20), until: today 
 const wordOf = (a) => (a.paused ? "off" : a.hold?.active ? "hold" : a.chapter ? "running" : "idle");
 const withA = (st, over) => { const attributes = { ...st.attributes, ...over }; return { ...st, state: wordOf(attributes), attributes }; };
 // what Cadence says to the command `switch`, whose mode names how it is then to be: [ok, its words: whose switch it is, and the time as the app writes it]
-const switchSays = (mode, who, at) => (["on", "off", "off_today"].includes(mode) ? [true, `${who} is ${mode === "off_today" ? `off until ${at}` : mode}`] : [false, `mode must be on, off or off_today, not '${mode}'`]);
+const switchSays = (mode, who, at) => (["on", "off", "off_today"].includes(mode) ? [true, `Cadence is ${mode === "on" ? "on" : "off"}${who ? ` for ${who}` : ""}${mode === "off_today" ? ` until ${at}` : ""}`] : [false, `mode must be on, off or off_today, not '${mode}'`]);
 const S = {
   hasAway: scene !== "off",
   configured: !["off", "unconfigured"].includes(scene),
@@ -737,7 +737,7 @@ function cadence(data) {
       else { S.state = "returning"; S.fade_ends_at = inMin(10); S.since = isoAt(Date.now()); S.sensor_active = false; S.back_at = null; message = "Going to the away lights over 10 min"; }
     } else [ok, message] = [false, `Unknown away action '${action}'`];
   } else if (data.command === "switch") {
-    [ok, message] = switchSays(data.mode, EXT || BOTH ? "Station" : "Cadence", "06:46");
+    [ok, message] = switchSays(data.mode, EXT || BOTH ? "Station" : "", "06:46");
     if (ok) S.off = data.mode === "on" ? null : switchedOff(data.mode === "off_today");
   } else if (data.command === "template") {
     const t = TEMPLATES.find((x) => x.id === data.template_id);
@@ -2487,7 +2487,7 @@ BY_SCENE["ext-hold"].push(   // (last: it moves the clock)
     const real = hass.callService; t.card.hass = { ...hass, callService: () => new Promise(() => {}) }; await press("never through", () => t.card._resume(), 7000);
     const el = (t.$(".tpl:not(.awy)").click(), await t.settle(), sheetEl()); el.shadowRoot.querySelector(".item:not(.cur)").click(); await el.updateComplete; el.shadowRoot.querySelector(".opt.now").click(); await new Promise((r) => setTimeout(r, 400)); const waits = el._busy; t.advance(7000);
     await t.until(() => !el._busy, 2000); await el.updateComplete; got.sheet = [waits, el._busy, txt(el.shadowRoot.querySelector(".err"))]; t.advance(-7000); el.remove(); await t.push();
-    eq(t, "taken and so on the sensor: the card's own sentence; taken and not so there: Cadence's; never through: given up after 6 s, in the template sheet as well", got, { "taken, not so on the sensor": [false, false, "Exterior is on"], taken: [false, false, "Cadence is on"],
+    eq(t, "taken and so on the sensor: the card's own sentence; taken and not so there: Cadence's; never through: given up after 6 s, in the template sheet as well", got, { "taken, not so on the sensor": [false, false, "Cadence is on for Exterior"], taken: [false, false, "Cadence is on"],
       "never through": [true, false, "Cadence did not answer"], sheet: ["now", null, "Cadence did not answer"] });
   });
 BY_SCENE["both-lines"] = [...bothChecks, reachCheck,

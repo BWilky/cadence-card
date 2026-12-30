@@ -20,7 +20,7 @@
            (the toggle tile reads "Paused · 32 min left" while the zone tiles show; tap it to see)
            occ       ... a day that runs only when occupied, nobody on the sensors
            away      ... an away period running
-           off       switched off, until someone switches it on: the zone tiles
+           off       switched off, until someone switches it on: the zone tiles, and Switch on on the toggle
            offtoday  ... for the rest of today, until 6:46 AM
            missing   no Cadence status sensor at all
          Another storyline, Exterior (Cadence 0.27.0), in the panel: `name: Station` and `storylines: [{ id: exterior }]`. It has run Dusk since
@@ -362,7 +362,7 @@ function push() {
   const word = (a) => (a.paused ? "off" : a.hold.active ? "hold" : a.chapter ? "running" : "idle"), entity = (id, a, own) => { states[id] = { entity_id: id, state: own || word(a), attributes: a, last_changed: at }; };
   if (S.dead && !S.missing) states["sensor.cadence_status"] = { entity_id: "sensor.cadence_status", state: "unavailable", attributes: {}, last_changed: at };
   else if (!S.missing) entity("sensor.cadence_status", attributes(), S.word);   // (`word`: another one, by the checks)
-  if (BOTH && !X.gone) entity(OTHER, exterior());
+  if ((BOTH || X.beside) && !X.gone) entity(OTHER, exterior());
   if (TWO) entity(THIRD, garden());
   [...ZONES, ...SMALL].forEach(([t, n]) => { states[zid(t)] = hass?.states[zid(t)] || { state: n, attributes: {}, last_changed: at }; });
   hass = {
@@ -371,7 +371,15 @@ function push() {
     callService(domain, service, data) {
       calls.push({ domain, service, data });
       say(`callService ${domain}.${service} ${JSON.stringify(data)}`);
+      if (S.hang) return new Promise(() => {});   // a call that never gets through
       if (domain === "script" && service === "cadence_command") setTimeout(() => {
+        if (data.command === "switch") {   // as the add-on answers it; of the storyline it names
+          const mine = data.storyline ? X : S, on = data.mode === "on";
+          if (S.mute) return undefined;
+          if (on && !S.deny && !S.other) { if (data.storyline) X.over = null; else S.off = null; }   // (`other`: taken, but somebody switched it off again at once)
+          mine.last_command = { command: "switch", ok: !S.deny, message: S.deny || `Cadence is ${on ? "on" : "off"}${BOTH || data.storyline ? ` for ${data.storyline ? "Exterior" : "Station"}` : ""}`, at: new Date().toISOString() };
+          return push();
+        }
         if (data.storyline) {
           X.hold = false; X.last_command = { command: data.command, ok: true, message: "Hold released", at: new Date().toISOString() };
           return push();
@@ -440,7 +448,8 @@ if (CHECK) {
   const zc = (layout) => deep(card?.shadowRoot, "station-zone-card").filter((z) => z.dataset.layout === layout);
   const view = () => deep(card?.shadowRoot, "station-cadence-view")[0];
   const txt = (sel) => (btn?.shadowRoot?.querySelector(sel)?.textContent || "").trim();
-  const tap = (el) => el?.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
+  const tap = (el) => { if (!el?.disabled) el?.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true })); };   // (as a finger: a button that is off hears nothing)
+  const onBtn = () => btn?.shadowRoot?.querySelector(".onbtn");
   const setScene = async (o) => { Object.assign(S, o); push(); await settle(); };
 
   /* another storyline in the panel */
@@ -772,15 +781,50 @@ if (CHECK) {
       window.clock.thaw();
     }
 
-    // switched off: the tiles, and the button does nothing
+    // switched off: the tiles, and the way back on
     for (const [today, words] of [[false, "Off"], [true, "Off until 6:46 AM"]]) {
       await setScene({ off: switchedOff(today), hold: true });
       ok(`switched off: the button reads Cadence / ${words}, whatever hold there is`, txt(".name") === "Cadence" && txt(".sub") === words && !btn._iv, `${txt(".name")} / ${txt(".sub")}`);
+      const cutOff = (w) => { btn.style.width = w; const c = btn.shadowRoot.querySelector("ha-card"), b = onBtn()?.getBoundingClientRect(), out = [...c.querySelectorAll(".name, .sub")].filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1 || e.getBoundingClientRect().right > b.left).map((e) => e.textContent); btn.style.width = ""; return [...out, ...(!b || b.height < 40 || b.right > c.getBoundingClientRect().left + parseFloat(w) ? ["the button"] : [])]; };
+      const cut = ["176px", "196px", "300px"].flatMap((w) => cutOff(w).map((x) => [w, x]));
+      ok(`switched off: the words and Switch on stand whole beside each other, on a narrow tile too (${words})`, !cut.length, cut);
     }
     await setScene({ hold: false });
     ok("switched off: the zone tiles show", card.getAttribute("mode") === "zones" && zc("tile").length === 8 && !view(), [card.getAttribute("mode"), zc("tile").length]);
+    let sent = calls.length;
     tap(btn.shadowRoot.querySelector("ha-card")); await settle();
-    ok("switched off: the button does nothing", card.getAttribute("mode") === "zones" && zc("tile").length === 8, card.getAttribute("mode"));
+    ok("switched off: a tap beside the button does nothing", card.getAttribute("mode") === "zones" && zc("tile").length === 8 && calls.length === sent, [card.getAttribute("mode"), calls.slice(sent)]);
+    {   // Switch on: what is sent, what stands while it is waited for, and what comes of it
+      const data = () => calls.slice(sent).map((c) => c.data), press = async () => { sent = calls.length; tap(onBtn()); await btn.updateComplete; }, later = async () => { for (let i = 0; i < 40 && btn._busy; i++) await wait(100); await settle(); };
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), off = switchedOff(true);
+      window.clock.thaw(); await setScene({ off });
+      await press();
+      ok("Switch on asks nothing, and cannot be pressed again while the answer is waited for", onBtn()?.disabled && card.getAttribute("mode") === "zones", [onBtn()?.disabled, card.getAttribute("mode")]);
+      tap(onBtn()); await later();
+      ok("Switch on sends the switch, on, once, and for the first storyline names none", same(data(), [{ command: "switch", mode: "on" }]), data());
+      ok("taken: Cadence shows again, with nothing said over it", card.getAttribute("mode") === "cadence" && shown(view()) && txt(".name") === "Light Zones" && !onBtn(), [card.getAttribute("mode"), txt(".name"), txt(".sub")]);
+      await setScene({ off, deny: "mode must be on, off or off_today, not ''" }); await press(); await later();
+      ok("refused: Cadence's own words on the tile, which stays off, and Switch on can be pressed", txt(".said") === "mode must be on, off or off_today, not ''" && !onBtn().disabled && card.getAttribute("mode") === "zones", [txt(".said"), onBtn()?.disabled]);
+      await setScene({ deny: null, other: true }); await press(); await later();
+      ok("taken, and off again by the time it is answered: Cadence's words, not a tile that says nothing", /^Cadence is on/.test(txt(".said")), txt(".said"));
+      for (const [k, why] of [["mute", "no answer comes"], ["hang", "the call never gets through"]]) {
+        await setScene({ other: null, [k]: true }); window.clock.freeze(); await press(); await wait(400); const early = onBtn().disabled;
+        window.clock.skip(6000); await later(); window.clock.thaw();
+        ok(`${why}: after six seconds the tile says so, and Switch on can be pressed`, early && txt(".said") === "Cadence did not answer" && !onBtn().disabled, [early, txt(".said"), onBtn()?.disabled]);
+        await setScene({ [k]: null });
+      }
+      // a toggle with another storyline's status: the switch is that one's, and a script that cannot name it sends nothing
+      const ext = document.createElement("station-cadence-tablet-button"), own = btn;
+      ext.setConfig({ type: "custom:station-cadence-tablet-button", entity: OTHER });
+      own.replaceWith(ext); btn = ext;
+      X.beside = true; X.over = { paused: off }; X.old = true; await setScene({ off: null });
+      await press(); await later();
+      ok("another storyline's: a script with no storyline field sends nothing, and the tile says why", !data().length && txt(".said") === 'script.cadence_command does not pass "storyline" on yet: see the README', [data(), txt(".said")]);
+      X.old = false; await setScene({}); await press(); await later();
+      ok("another storyline's: Switch on names it", same(data(), [{ command: "switch", mode: "on", storyline: "exterior" }]) && !onBtn(), [data(), txt(".said")]);
+      ext.replaceWith(own); btn = own; X.beside = false; X.over = null; X.last_command = null; S.last_command = null;
+      await setScene({ off });
+    }
     await setScene({ off: null });
     ok("switched on: Cadence shows again", card.getAttribute("mode") === "cadence" && shown(view()), card.getAttribute("mode"));
 
