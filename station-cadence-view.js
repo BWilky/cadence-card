@@ -139,8 +139,9 @@
  *   storyline runs, a dot and a row for each start (never on a line with the first one's words), its name once above. No brace beside it.
  *   `hide_text`: words to leave out of names, for the first one, and for each entry of `storylines` its own. They are handed on to the pop-up.
  * 1.17.0: one switch, Cadence on or off, for each storyline (Cadence 0.31.0+). "Switch off" asks: until I switch it back on, or for the rest of
- *   today; "Switch on" stands in the strip, and in another storyline's panel. The card says until when it is off, and beside the first one's
- *   timeline only a start that comes before then is marked as one that will not. Why Cadence drives is no longer said: it drives unless it is off.
+ *   today; "Switch on" stands in the strip, and in another storyline's panel. The card says until when it is off, under the name of
+ *   the storyline that is; nothing is called next, or counted down to, that comes before then, and beside the first one's timeline only such a
+ *   start is marked as one that will not come. Why Cadence drives is no longer said: it drives unless it is off.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -429,8 +430,16 @@
   const stateOf = (m) => (!m || m.state === "off" || m.paused ? "off" : m.state === "hold" || m.state === "idle" ? m.state : "running");
   /* how it is switched off: "off", or "off until 6:46 AM" when it comes back on by itself */
   const offText = (hass, m) => `off${m.paused?.until ? ` until ${fmtT(hass, m.paused.until)}` : ""}`;
-  /* until when it is off, in minutes since its day's midnight: null while it is on, Infinity when someone has to switch it on */
-  const offTo = (m) => (stateOf(m) !== "off" ? null : m.paused?.until ? daysApart(m.date, m.paused.until) * 1440 + minOf(m.paused.until) : Infinity);
+  const switchText = (hass, m) => `Cadence is ${stateOf(m) === "off" ? offText(hass, m) : "on"}`;
+  /* the same in short, under a title. The name of a storyline or a place does not say who is off, so the text does: "Cadence off until
+     6:46 AM"; under "Cadence" it is "Off until 6:46 AM" */
+  const offUnder = (title, hass, m) => (title === "Cadence" ? cap(offText(hass, m)) : `Cadence ${offText(hass, m)}`);
+  /* a time in minutes since the midnight of the status's day */
+  const minIn = (m, iso) => { const t = minOf(iso); return t == null ? null : daysApart(m.date, String(iso).slice(0, 10)) * 1440 + t; };
+  /* until when it is off, in those minutes: null while it is on, Infinity when someone has to switch it on. offBy: whether
+     it still is at that minute, so that nothing starts or ends there; `min` null: nobody can say when. As in cadence-card.js */
+  const offTo = (m) => (stateOf(m) !== "off" ? null : m.paused?.until ? minIn(m, m.paused.until) : Infinity);
+  const offBy = (off, min) => off != null && (min == null || min < off);
   const STATE_COLOR = { running: "var(--cad-on)", hold: "var(--cad-hold)", off: "var(--cad-off)", idle: "var(--cad-idle)" };
   const STATE_ICON = { running: "mdi:robot-outline", hold: "mdi:hand-back-left-outline", off: "mdi:robot-off-outline", idle: "mdi:robot-confused-outline" };
   const KIND = {
@@ -756,9 +765,8 @@
   /* whether a storyline is switched off at a row still ahead, so that nothing of its will come there. Where it comes back on, what starts
      there does come; what ran before (`from`: its heading) is not drawn again at that row */
   function offAt(o, x, from = x) {
-    if (o.off == null || !(x.k === "now" || x.band === "ahead")) return false;
     const min = Math.floor(rowMin(x));
-    return min < o.off || (min === o.off && from.x < o.off);
+    return (x.k === "now" || x.band === "ahead") && (offBy(o.off, min) || (min === o.off && from.x < o.off));
   }
   /* The other storylines' starts among the first one's rows: thin rows {k: "mk", t, x, band, parts: [{sid, who, off, hs}]}, those
      within 10 minutes on one, but never one that has been with one still to come. A storyline with a lane has its day in every row
@@ -1180,7 +1188,8 @@
       const h = this.card._hass;
       const list = m.templates || [];
       const pick = this._pick;
-      const nxt = m.next && !m.next.pending && m.next.at ? `${m.next.name} · ${fmtT(h, m.next.at)}` : m.next ? m.next.name : null;
+      const nxAt = m.next && !m.next.pending ? m.next.at : null;
+      const nxt = !m.next || offBy(offTo(m), minIn(m, nxAt)) ? null : nxAt ? `${m.next.name} · ${fmtT(h, nxAt)}` : m.next.name;   // (none that comes while it is off)
       // while Away is on, the picker edits the day's own template: what someone walking in gets
       const aw = awayOf(m)?.active ? m.away : null;
       const curId = aw ? aw.normal_template_id ?? null : m.template_id;
@@ -1710,7 +1719,7 @@
       if (had?.st !== st) this._seen.set(sid, (had = { st, m: norm(st.state, shorter(st.attributes || {}, this._hides(sid))) }));
       return { m: had.m };
     }
-    /* the storylines beside the card's own whose starts its timeline shows: [{sid, who, lane, track, off, offText, dry, held, heads}]. Their rows are
+    /* the storylines beside the card's own whose starts its timeline shows: [{sid, who, lane, track, off, dry, held, heads}]. Their rows are
        worked out once a minute, or when their entity changes; one whose day cannot be read is left out, and the timeline stands; so is one
        with a track and nothing to draw on it */
     _beside(m) {
@@ -1725,7 +1734,7 @@
         }
         const track = s.show === "track";
         if (!had.heads || (track && !had.heads.from && !had.heads.list.length)) return null;
-        return { sid: s.id, who: this._who(s.id), lane: s.show === "lane", track, off: offTo(o), offText: offText(this._hass, o), dry: o.dry_run, held: stateOf(o) === "hold", heads: had.heads };
+        return { sid: s.id, who: this._who(s.id), lane: s.show === "lane", track, off: offTo(o), dry: o.dry_run, held: stateOf(o) === "hold", heads: had.heads };
       }).filter(Boolean);
     }
 
@@ -1812,26 +1821,24 @@
         ? h.callService("script", name, data)
         : h.callWS({ type: "fire_event", event_type: "cadence_command", event_data: data });
     }
-    _send(data, okMsg, sid = this._sid) {
-      // Cadence 0.8.1+ answers every command on last_command, of the storyline it was for: show its own words (errors included)
-      const m0 = this._model(sid).m;
-      const confirmable = !!m0?.templates;
-      const before = m0?.last_command?.at ? Date.parse(m0.last_command.at) : 0;
+    /* Cadence answers every command on last_command, of the storyline it was for: wait for that and show its own words, a refusal too. said: for
+       an accepted one with no words of its own; or a function (m), for words made of the state that came with the answer, in place of Cadence's */
+    _send(data, said, sid = this._sid) {
+      const lc0 = this._model(sid).m?.last_command, before = lc0?.at ? Date.parse(lc0.at) : 0;
       const p = this._call(data, sid);
       this._busy = true;
       return Promise.resolve(p).then(
         () => {
-          if (!confirmable) { this._busy = false; haptic("success"); if (okMsg) this._tell(sid, okMsg); return; }
           const t0 = Date.now();
           clearInterval(this._cw);
           this._cw = setInterval(() => {
-            const lc = this._model(sid).m?.last_command;
+            const m = this._model(sid).m, lc = m?.last_command;
             const at = lc?.at ? Date.parse(lc.at) : 0;
             if (lc && lc.command === data.command && at > before) {
               clearInterval(this._cw);
               this._busy = false;
               haptic(lc.ok ? "success" : "failure");
-              this._tell(sid, lc.message || (lc.ok ? okMsg || "Done" : "Cadence refused that"));
+              this._tell(sid, lc.ok && typeof said === "function" ? said(m) : lc.message || (lc.ok ? said || "Done" : "Cadence refused that"));
             } else if (Date.now() - t0 > 6000) {
               clearInterval(this._cw);
               this._busy = false;
@@ -1855,13 +1862,13 @@
         text: `Cadence stops changing ${sid ? who : "lights and music"}. Everything stays as it is now${sid ? "" : "; the light zones open up for hand control"}.`,
         ways: [{ go: "Until I switch it back on", answer: "off" }, { go: "For the rest of today", answer: "off_today" }],
       }, this);
-      if (mode) this._send({ command: "switch", mode }, "Cadence is off", sid);
+      if (mode) this._send({ command: "switch", mode }, (m) => switchText(this._hass, m), sid);
     }
     _switchOn(e, sid = this._sid) {
       e?.stopPropagation();
       if (this._busy || !this._may("basic", sid)) return;
       haptic("medium");
-      this._send({ command: "switch", mode: "on" }, "Cadence is on", sid);
+      this._send({ command: "switch", mode: "on" }, (m) => switchText(this._hass, m), sid);
     }
     _resume(e, sid = this._sid) {
       e?.stopPropagation();
@@ -2032,7 +2039,7 @@
     _strip(m, st, missing) {
       const color = m ? STATE_COLOR[st] : "var(--cad-off)";
       const icon = m ? STATE_ICON[st] : "mdi:robot-off-outline";
-      const primary = this._who(null) || "Cadence", secondary = m ? cap(offText(this._hass, m)) : missing ? "Status sensor not found" : "Not running";
+      const primary = this._who(null) || "Cadence", secondary = m ? offUnder(primary, this._hass, m) : missing ? "Status sensor not found" : "Not running";
       const tap = () => this._openSheet("now", null, null);
       return html`
         <ha-card class="strip" role="button" tabindex="0" style="--sc:${color}"
@@ -2061,10 +2068,11 @@
       // own instead), or the default, which nothing carries over: it runs on
       const ch = m.chapter, nx = m.next, on = isDefault(ch?.id) && String(ch.start) < String(m.date);
       const co = m.carry_over?.since ? null : m.carry_over || (on ? { name: ch.name, until: nx?.at && !nx.pending && String(nx.at).slice(0, 10) === m.date ? nx.at : null } : null);
-      const until = co?.until ? fmtT(h, co.until) : "";
+      const runs = !!co?.until && nowMin != null && minOf(co.until) > nowMin, hush = runs && offBy(offTo(m), isDefault(nx?.id) && nx.pending ? null : minOf(co.until));
+      const until = co?.until && !hush ? fmtT(h, co.until) : "";
       const pre = heads.length && !lead.has(groups[0][0]) && groups[0].some((x) => x.k === "ev");
-      const carry = on && !until ? `← ${co.name} from yesterday`
-        : co?.until && nowMin != null && minOf(co.until) > nowMin ? `← ${co.name} from yesterday runs until ${isDefault(nx?.id) && nx.pending ? `${nx.name} starts` : until}`
+      const carry = (on && !until) || hush ? `← ${co.name} from yesterday`   // (hush: it is switched off at that time, so nothing ends or starts then)
+        : runs ? `← ${co.name} from yesterday runs until ${isDefault(nx?.id) && nx.pending ? `${nx.name} starts` : until}`
         : !pre ? "" : co?.name ? `← ${co.name} from yesterday${until ? `, until ${until}` : ""}` : "← From yesterday";
       return { heads, lanes, tracks, body: html`
         ${m.events && m.events_dropped > 0 ? html`<div class="dropped" role="listitem">${m.events_dropped} earlier event${m.events_dropped === 1 ? "" : "s"} not shown</div>` : ""}
@@ -2112,7 +2120,7 @@
                 ${tr ? html`<svg class="h-ring" viewBox="0 0 44 44" style="--c:${m.chapter?.color || cur?.r.color || "var(--sc)"}"><circle cx="22" cy="22" r="20"/><circle class="h-arc" cx="22" cy="22" r="20" stroke-dasharray=${RING} stroke-dashoffset=${RING * (1 - tr.done)}/></svg>` : ""}
                 <ha-icon .icon=${STATE_ICON[st]}></ha-icon>
               </button>
-              ${off ? html`<div class="h-text"><span class="h-line"><span class="h-name">Cadence is ${offText(h, m)}</span>${dry}</span><span class="h-why">Nothing changes by itself${m.paused?.until ? " until then" : ""}</span></div>` : html`<div class="h-text">
+              ${off ? html`<div class="h-text"><span class="h-line"><span class="h-name">${this._who() || "Cadence"}</span>${dry}</span><span class="h-why">${switchText(h, m)}</span></div>` : html`<div class="h-text">
                 <span class="h-kicker">${kick ? html`<span class="k-pre">Cadence · </span><span class="k-st">${kick}</span>` : html`<span class="k-st">Cadence</span>`}</span>
                 <span class="h-line">
                   <span class="h-name">${m.chapter ? m.chapter.name : "Nothing scheduled now"}</span>
@@ -2203,7 +2211,7 @@
     /* above the timeline, once: whose the tracks are, in their order, and what is so of each: its rows do not say it */
     _trackHead(tracks) {
       return html`<div class="tk-head">${tracks.map((o) => {
-        const so = [o.dry && "dry run", o.off != null ? o.offText : o.held && "paused"].filter(Boolean).map((w) => ` · ${w}`).join("");
+        const so = [o.dry && "dry run", o.off != null ? offUnder(o.who, this._hass, this._model(o.sid).m) : o.held && "paused"].filter(Boolean).map((w) => ` · ${w}`).join("");
         return html`<span class="tk-o"><span class="tk-w">${o.who}</span>${so ? html`<span class="tk-s">${so}</span>` : ""}</span>`;
       })}</div>`;
     }
@@ -2215,7 +2223,7 @@
        told here, as on a line */
     _trackRow(x) {
       const p = x.parts[0], s = p.hs[0], ahead = x.band === "ahead", when = x.top ? "" : startOf(this._hass, s), gone = offAt(p, x);
-      const says = `${p.who}: ${[s.r.name, when].filter(Boolean).join(", ")}${gone ? " · off" : ""}${p.dry ? " · dry run" : ""}`, cls = `mk ${s.cur || x.top ? "on" : ""}`;
+      const says = `${p.who}: ${[s.r.name, when].filter(Boolean).join(", ")}${gone ? " · Cadence off" : ""}${p.dry ? " · dry run" : ""}`, cls = `mk ${s.cur || x.top ? "on" : ""}`;
       const body = html`<span class="tk-n">${s.r.name}</span>${when ? html`<span class="tk-t">${when}</span>` : ""}`;
       return html`
         <div class="row k-mk on-track ${ahead ? "b-ahead" : ""} b-${x.left || x.band} ${x.left ? "" : "first"} ${x.top ? "top" : ""} ${gone ? "gone" : ""}" role="listitem" data-t=${x.t}>
@@ -2234,7 +2242,7 @@
           <div class="gutter"><span class="t">${when(x.parts[0].hs[0])}</span></div>
           <div class="band"><span class="node"></span></div>${this._lanes(x)}
           <div class="blk">${x.parts.map((p) => {
-            const names = p.hs.map((s) => s.r.name).join(", "), off = offAt(p, x) ? " · off" : "", dry = p.dry ? " · dry run" : "";
+            const names = p.hs.map((s) => s.r.name).join(", "), off = offAt(p, x) ? " · Cadence off" : "", dry = p.dry ? " · dry run" : "";
             const body = html`<span class="dots">${p.hs.map((s) => html`<i class="dot" style="--c:${s.r.color || "var(--rail-done)"}"></i>`)}</span><span class="mk-t"><span class="mk-w">${p.who}</span><span class="mk-n"> · ${names}${off}</span>${dry ? html`<span class="mk-d">${dry}</span>` : ""}</span>`;
             const cls = `mk ${p.hs.some((s) => s.cur) ? "on" : ""}`;   // what it runs now
             return this._ro ? html`<span class=${cls}>${body}</span>`
@@ -2279,7 +2287,7 @@
             <div class="blk">${lead ? html`<b class="ev-lead">${lead}</b><span class="ev-rest">${rest ? ` · ${rest}` : ""}</span>` : html`<span class="ev-rest">${rest}</span>`}</div>${this._tracks(x)}
           </div>`;
       }
-      const { r, a, b, cur, past, from, end, open, next, mi } = x;
+      const { r, a, b, cur, past, from, end, open, mi } = x, off = offTo(m), next = x.next && !offAt({ off }, x);
       const [kIcon, kText] = KIND[r.kind] || KIND.clock;
       const moved = from !== a;   // waiting, its earliest time gone by
       const left = b == null ? "" : dur(b - (nowMin ?? a));
@@ -2287,7 +2295,7 @@
       // a start by the sun that light can bring forward (Cadence 0.25.0+), until it has started: so its length is not known either
       const sooner = r.light_from ? `${fmtT(h, r.start || r.nominal)}, or sooner from ${fmtT(h, r.light_from)}` : "";
       let meta;
-      if (cur) meta = `since ${minLabel(h, a)}${end ? (end.by ? ` · ends by ${fmtT(h, end.by)}` : ` · until ${end.name} starts`) : open ? ` · ${long}` : left ? ` · ${left} left` : ""}`;
+      if (cur) meta = `since ${minLabel(h, a)}${offBy(off, end ? end.min : b) ? "" : end ? (end.by ? ` · ends by ${fmtT(h, end.by)}` : ` · until ${end.name} starts`) : open ? ` · ${long}` : left ? ` · ${left} left` : ""}`;
       else if (past) meta = `until ${minLabel(h, b % 1440)}`;
       else if (r.pending) meta = `${kText} · ${!r.latest ? `from ${minLabel(h, from)}` : moved ? `by ${fmtT(h, r.latest)}` : `${minLabel(h, a)} to ${fmtT(h, r.latest)}`}`;
       else if (r.kind === "clock") meta = `${long || kText}${r.fade >= 1 ? ` · ${Math.round(r.fade)} min fade` : ""}`;
@@ -2404,7 +2412,7 @@
       const own = this._own, who = this._who(own) || "Cadence", on = !!own || (!!m && st !== "off");   // whether it swaps with a panel
       let cName, cSub;
       if (!m) { cName = who; cSub = missing && !own ? "Status sensor not found" : "Not running"; }
-      else if (st === "off") { cName = who; cSub = cap(offText(h, m)); }
+      else if (st === "off") { cName = who; cSub = offUnder(who, h, m); }
       else {
         const aw = awayOf(m)?.active ? m.away : null;
         cName = m.chapter ? `${m.chapter.name}${m.variant ? ` · ${m.variant.label}` : ""}` : who;
@@ -2468,7 +2476,7 @@
       const cPrimary = m?.chapter && st !== "off" ? `${m.chapter.name}${m.variant ? ` · ${m.variant.label}` : ""}` : who;
       const aw = awayOf(m)?.active ? m.away : null;
       const pres = m?.presence && m.presence.state !== "in_use" ? presOf(h, m) : null;   // empty or fading off says more than what is next
-      const cSub = !m ? "Not running" : st === "off" ? cap(offText(h, m)) : st === "hold" ? holdPaused(m) : aw ? `${awayUntil(h, aw)} · ${awayLine(h, aw)}` : pres ? pres[1]
+      const cSub = !m ? "Not running" : st === "off" ? offUnder(who, h, m) : st === "hold" ? holdPaused(m) : aw ? `${awayUntil(h, aw)} · ${awayLine(h, aw)}` : pres ? pres[1]
         : st === "idle" ? "Nothing scheduled now" : ["Running", nextShort(h, m)].filter(Boolean).join(" · ");
       const flip = () => this._setZones(!zopen);
       return html`
@@ -2559,8 +2567,10 @@
         .s-sub { font-size: 12.5px; line-height: 17px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .s-sub.on { color: color-mix(in srgb, var(--lamp) 50%, var(--primary-text-color)); }
         .s-go { color: var(--secondary-text-color); --mdc-icon-size: 22px; }
-        /* until when Cadence is off is never cut: the Away button gives way to it, its label out of sight and its icon left, as beside the template */
+        /* until when Cadence is off is never cut: the Away button gives way to it, its label out of sight and its icon left, as beside the
+           template; then the words take a second line */
         .strip .s-text { flex: 1 1 auto; }
+        .strip .s-sub, .tile.wide .cad .t-sub { white-space: normal; text-wrap: balance; }
         .awaybtn { display: inline-flex; flex: 0 1000000 auto; flex-wrap: wrap; align-items: center; align-content: flex-start; justify-content: center; gap: 8px 5px; overflow: hidden;
           min-width: 38px; height: 31px; padding: 7px 12px 7px 9px; border: none; border-radius: 999px;
           background: var(--soft2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: transform .1s; }

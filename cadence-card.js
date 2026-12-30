@@ -33,9 +33,9 @@
  *   (or a card's `popup:`) turns it on. Pop-ups close after
  *   2 min (tablets) / 1 min (phones) without a touch.
  *
- * Data: sensor.cadence_status, published by the Cadence app (0.5.0+), so every
- * account can read it. Admins on an older Cadence fall back to the app's
- * ingress API. Commands go through script.cadence_command when it exists
+ * Data: sensor.cadence_status, published by the Cadence app (0.31.0+), so every
+ * account can read it. While Home Assistant has none, admins fall back to the
+ * app's ingress API. Commands go through script.cadence_command when it exists
  * (works for every account), else straight to the cadence_command event
  * (admins), or the ingress API.
  *
@@ -82,8 +82,9 @@
  * 1.5.0 (25 Dec 2026): `hide_text`, on the tile and for the pop-up. "Building: Occupied" is not said of another storyline that has no sensor
  *   for it.
  * 1.6.0 (29 Dec 2026): one switch, Cadence on or off, for each storyline (Cadence 0.31.0+). Off asks: until someone switches it back on, or
- *   for the rest of today; the tile and the pop-up say which, and Now has "Switch on". The band under the day is gone, with its key: Cadence
- *   has no hours of its own any more. The pop-up trigger for it is `switch`.
+ *   for the rest of today; the tile and the pop-up say which, and Now has "Switch on". What would have come next is not said while it will not
+ *   come. A command for the first storyline waits for Cadence's own answer too, as one for another does. The band under the day is gone, with its key: Cadence
+ *   has no hours of its own any more. The pop-up trigger for it is `switch`; a key of `popup:` that is not known is refused.
  */
 (async () => {
   if (window.__cadenceCard) return;
@@ -398,6 +399,14 @@
   /* off, hold, idle or running: the status entity's own word; one it does not know is running. Written alike in station-cadence-view.js and
      station-cadence-tablet.js */
   const stateOf = (m) => (!m || m.state === "off" || m.paused ? "off" : m.state === "hold" || m.state === "idle" ? m.state : "running");
+  /* whether it stands as the switch was asked for: on, off (until someone switches it on) or off_today */
+  const isSwitched = (m, mode) => !!m && (stateOf(m) !== "off" ? "on" : m.paused?.until ? "off_today" : "off") === mode;
+  /* a time in minutes since the midnight of the status's day */
+  const minIn = (m, iso) => { const t = minOf(iso); return t == null ? null : daysBetween(m.date, String(iso).slice(0, 10)) * 1440 + t; };
+  /* until when it is off, in those minutes: null while it is on, Infinity when someone has to switch it on. offBy: whether it still is at
+     that minute, so that nothing starts or ends there; `min` null: nobody can say when. As in station-cadence-view.js */
+  const offTo = (m) => (stateOf(m) !== "off" ? null : m.paused?.until ? minIn(m, m.paused.until) : Infinity);
+  const offBy = (off, min) => off != null && (min == null || min < off);
 
   /* ---------- fallback: the app's ingress API (admins only, and the first storyline only) ---------- */
   const Ingress = {
@@ -488,24 +497,20 @@
       }
     },
     async command(hass, data) {
-      if (data.command === "away") {
-        // the app answers here itself: { ok, message }, or an error carrying the reason
-        const r = data.action === "add" ? await this.api(hass, "api/away/periods", { start: data.start, end: data.end })
-          : data.action === "remove" ? await this.api(hass, `api/away/periods/${encodeURIComponent(data.period_id)}`, undefined, "DELETE")
-          : await this.api(hass, data.action === "now" ? "api/away/now" : "api/away/end", {});
-        setTimeout(() => this.refresh(hass), 400);
-        return { ok: r?.ok !== false, message: r?.message || "" };
-      }
-      if (data.command === "switch") {
-        await this.api(hass, "api/engine/switch", { mode: data.mode });
-      } else if (data.command === "resume") {
-        await this.api(hass, "api/engine/hold/release", {});
-      } else if (data.command === "apply") {
-        await this.api(hass, "api/engine/apply", { chapter_id: data.chapter_id || null, variant_key: data.variant_key || null });
-      } else if (data.command === "recompute") {
-        await this.api(hass, "api/engine/recompute", {});
-      }
-      setTimeout(() => this.refresh(hass), 400);
+      // the app answers here itself: { ok, message }, or an error carrying the reason
+      const { command: cmd, action } = data;
+      const r = cmd === "away" ? (action === "add" ? await this.api(hass, "api/away/periods", { start: data.start, end: data.end })
+          : action === "remove" ? await this.api(hass, `api/away/periods/${encodeURIComponent(data.period_id)}`, undefined, "DELETE")
+          : await this.api(hass, action === "now" ? "api/away/now" : "api/away/end", {}))
+        : cmd === "switch" ? await this.api(hass, "api/engine/switch", { mode: data.mode })
+        : cmd === "resume" ? await this.api(hass, "api/engine/hold/release", {})
+        : cmd === "apply" ? await this.api(hass, "api/engine/apply", { chapter_id: data.chapter_id || null, variant_key: data.variant_key || null })
+        : { ok: false, message: `The app's own API takes no "${cmd}"` };
+      const stands = () => isSwitched(this.model && { state: this.model.state, paused: this.model.attributes.paused }, data.mode);
+      if (cmd !== "switch") setTimeout(() => this.refresh(hass), 400);
+      // the status is as of Cadence's last tick: read on until it says so too, so that the answer comes with the state, as it does on the entity
+      else for (let i = 0; i < 10 && !stands(); i++) { await new Promise((next) => setTimeout(next, 400)); await this.refresh(hass); }
+      return { ok: r?.ok !== false, message: r?.message || "" };
     },
   };
 
@@ -555,7 +560,7 @@
     const minute = Math.floor(Date.now() / 60000);
     if (m.day?.minute === minute) return m.day;
     const np = nowParts(hass), nowMin = np.date === m.date ? np.min : null, ch = m.chapter;
-    const at = (iso) => { const t = minOf(iso); return t == null ? null : daysBetween(m.date, String(iso).slice(0, 10)) * 1440 + t; };
+    const at = (iso) => minIn(m, iso);
     const heads = m.timeline.map((r) => ({ k: "ch", r, a: minOf(r.start || r.nominal) }));
     let bound = Infinity;
     if (m.nights) {
@@ -649,6 +654,10 @@
   }
   /* how it is switched off: "off", or "off until 6:46 AM" when it comes back on by itself */
   const offText = (hass, m) => `off${m.paused?.until ? ` until ${fmtT(hass, m.paused.until)}` : ""}`;
+  const switchText = (hass, m) => `Cadence is ${m.state === "off" ? offText(hass, m) : "on"}`;
+  /* the same in short, under a title. The name of a storyline or a place does not say who is off, so the text does: "Cadence off until
+     6:46 AM"; under "Cadence" it is "Off until 6:46 AM" */
+  const offUnder = (title, hass, m) => (title === "Cadence" ? cap(offText(hass, m)) : `Cadence ${offText(hass, m)}`);
   function holdText(hass, m) {
     if (m.hold?.until) return `Resumes at ${fmtT(hass, m.hold.until)}`;
     return m.next ? `Resumes when ${m.next.name} starts${m.next.at && !m.next.pending ? ` · ${fmtT(hass, m.next.at)}` : ""}` : "Resumes at the next chapter";
@@ -925,7 +934,7 @@
         hass: { attribute: false },
         _tab: { state: true }, _dialog: { state: true }, _closing: { state: true },
         _sheetY: { state: true }, _subY: { state: true }, _sub: { state: true }, _subClosing: { state: true },
-        _confirm: { state: true }, _toastMsg: { state: true }, _pend: { state: true }, _tick: { state: true }, _reason: { state: true },
+        _confirm: { state: true }, _toastMsg: { state: true }, _tick: { state: true }, _reason: { state: true },
         _aw: { state: true }, _awayBusy: { state: true }, _awayErr: { state: true }, _busy: { state: true }, _story: { state: true },
       };
     }
@@ -941,14 +950,13 @@
       this._subY = 0;
       this._sub = null; // phone sub-sheet: { kind: "chapter", r } | { kind: "screen" } | { kind: "away" }
       this._confirm = null;
-      this._pend = null; // { on, ts } the switch as it was just set, until Cadence says so
       this._tick = 0;
       this._reason = null; // why a trigger opened us
       this._aw = {}; // away time being added: { start: "" = today | date, days: n | 0, end: date | "" }
       this._awayBusy = null; // the away action Cadence has not answered yet
       this._awayErr = null; // why Cadence refused the last away command
       this._story = storyOf({}); // whose this is: {sid, name, controls, entity}, for as long as it is open (openSheet)
-      this._busy = false; // another storyline's command waits for its answer
+      this._busy = false; // a command waits for Cadence's answer
       this._deaf = 0; // just changed over from another storyline: no press until then, it was meant for what was there
       this.addEventListener("click", (e) => { if (performance.now() < this._deaf) { e.stopPropagation(); e.preventDefault(); } }, true);
     }
@@ -1067,29 +1075,17 @@
     }
 
     /* ---------- actions ---------- */
-    _send(data, okMsg) {
-      if (this._story.sid) return this._sendOther(data, okMsg);
-      const { via } = this._read();
-      return Promise.resolve(command(this.hass, data, via)).then(
-        () => { if (okMsg) this._toast(okMsg); return true; },
-        (err) => {
-          console.warn("[cadence-card]", data, err);
-          this._pend = null;
-          haptic("failure");
-          this._toast(err?.message || "Cadence did not answer");
-          return false;
-        });
-    }
-    /* another storyline's: like station-cadence-view, wait for Cadence's own answer and show it as it is, a refusal too */
-    async _sendOther(data, okMsg) {
+    /* A command, of any storyline: send it, wait for Cadence's own answer and show it as it is, a refusal too. said: for an accepted one with
+       no words of its own; or a function, for words made of the state as it then is, in place of Cadence's ("" when it does not say so) */
+    async _send(data, said) {
       if (this._busy) return false;
       this._busy = true;
       const res = await this._asked(data);
       this._busy = false;
-      if (!res.ok) this._pend = null;
       if (!this.isConnected) return res.ok; // closed meanwhile, or another storyline's now
+      this.hass = getHass() || this.hass; // (the state the answer came with)
       haptic(res.ok ? "success" : "failure");
-      this._toast(res.message || (res.ok ? okMsg || "Done" : "Cadence refused that"), true);
+      this._toast((res.ok && typeof said === "function" && said()) || res.message || (!res.ok ? "Cadence refused that" : typeof said === "string" ? said : "Done"), true);
       return res.ok;
     }
     /* send, then wait for Cadence's own answer (last_command, of the storyline addressed): {ok, message} */
@@ -1104,22 +1100,17 @@
         return { ok: false, message: err?.message || "Cadence did not answer" };
       }
     }
-    /* the switch: on at once, as Resume; off asks for how long */
+    /* the switch: on at once, as Resume. Off asks for how long, also while it is off: one way can be made the other */
     _setOn(on, m) {
-      if (on === this._shownOn(m) || !this._may("basic")) return;
-      const who = this._who, send = (mode, said) => {
-        this._pend = { on, ts: Date.now() };
-        setTimeout(() => { this._pend = null; }, 6000);
-        this._send({ command: "switch", mode }, said);
-      };
-      if (on) { haptic("medium"); send("on", "Cadence is on"); return; }
+      const isOff = m.state === "off", who = this._who;
+      if ((on && !isOff) || !this._may("basic")) return;
+      const send = (mode) => this._send({ command: "switch", mode }, () => { const now = this._read().m; return isSwitched(now, mode) ? switchText(this.hass, now) : ""; });
+      if (on) { haptic("medium"); send("on"); return; }
       this._ask({
-        icon: "mdi:robot-off-outline", tone: "danger", title: `Switch Cadence off${who ? ` for ${who}` : ""}?`,
-        text: `Cadence stops changing ${who || "lights and music"}. Everything stays as it is now.`,
-        ways: [
-          { go: "Until I switch it back on", run: () => send("off", "Cadence is off") },
-          { go: "For the rest of today", run: () => send("off_today", "Cadence is off for the rest of today") },
-        ],
+        icon: "mdi:robot-off-outline", tone: "danger", title: `${isOff ? "Keep" : "Switch"} Cadence off${who ? ` for ${who}` : ""}?`,
+        text: isOff ? `It is off until ${m.paused?.until ? fmtT(this.hass, m.paused.until) : "someone switches it on"}. Nothing changes now.`
+          : `Cadence stops changing ${who || "lights and music"}. Everything stays as it is now.`,
+        ways: [{ go: "Until I switch it back on", run: () => send("off") }, { go: "For the rest of today", run: () => send("off_today") }],
       });
     }
     _resume() {
@@ -1203,9 +1194,6 @@
       haptic("heavy");
       way.run();
     }
-    /* what the switch shows: on, or off */
-    _shownOn(m) { return this._pend && Date.now() - this._pend.ts < 6000 ? this._pend.on : m.state !== "off"; }
-
     /* ---------- swipe to close ---------- */
     _hDown = (e) => { this._sd = { y: e.clientY, sub: false }; e.currentTarget.setPointerCapture(e.pointerId); };
     _hDownSub = (e) => { this._sd = { y: e.clientY, sub: true }; e.currentTarget.setPointerCapture(e.pointerId); };
@@ -1314,8 +1302,8 @@
         offline: ["mdi:lan-disconnect", "Cadence is not running", "The Cadence app stopped publishing its status. Check the app in Settings → Apps."],
         missing: ["mdi:help-circle-outline", "Cadence status not found",
           admin
-            ? `No ${eidOf(null)} yet and the Cadence app's ingress API did not answer${Ingress.err ? ` (${Ingress.err})` : ""}. Update Cadence to 0.5.0 or later.`
-            : `No ${eidOf(null)} yet. Cadence 0.5.0 or later publishes it; ask an admin to update the app.`],
+            ? `No ${eidOf(null)} yet and the Cadence app's ingress API did not answer${Ingress.err ? ` (${Ingress.err})` : ""}. Update Cadence to 0.31.0 or later.`
+            : `No ${eidOf(null)} yet. Cadence publishes it; ask an admin to update the app to 0.31.0 or later.`],
       }[via] || ["mdi:help-circle-outline", "Cadence status not found", ""];
       return html`<div class="empty-state"><ha-icon .icon=${msg[0]}></ha-icon><div class="es-t">${msg[1]}</div><div class="es-x">${msg[2]}</div></div>`;
     }
@@ -1323,21 +1311,21 @@
     /* Now: status, chapter, ribbon, the switch, senses */
     _now(m, via) {
       const st = m.state;
-      const off = st === "off" ? offText(this.hass, m) : "";
+      const off = st === "off" ? offText(this.hass, m) : "", to = offTo(m);
       const sub = off ? `Nothing changes by itself${m.paused?.until ? " until then" : ""}` : presLine(this.hass, m);
       const ch = m.chapter;
       const chColor = (ch && (m.timeline.find((r) => r.id === ch.id)?.color || ch.color)) || "var(--cad-idle)";
-      const nxt = m.next;
+      const nxt = m.next && offBy(to, m.next.pending ? null : minIn(m, m.next.at)) ? null : m.next; // (none that comes while it is off)
       const nxtR = nxt && rowOf(m, nxt.id);
       const nxtColor = nxtR?.color || (isDefault(nxt?.id) && m.beneath?.color) || "var(--cad-idle)";
       // the chapter runs to its own end, else to the next one; no bar for the default, nor while nobody can say when it ends
       const run = dayOf(this.hass, m).pieces.find((x) => x.cur), waits = !!run?.r.end_pending && run.open;
-      const ends = !ch || isDefault(ch.id) || waits ? null : run?.own || (nxt?.at && !nxt.pending ? nxt.at : null);
+      const end = !ch || isDefault(ch.id) || waits ? null : run?.own || (nxt?.at && !nxt.pending ? nxt.at : null), ends = offBy(to, minIn(m, end)) ? null : end;
       const progress = ch?.start && ends
         ? Math.min(1, Math.max(0, (Date.now() - Date.parse(ch.start)) / (Date.parse(ends) - Date.parse(ch.start)))) : null;
       // its own end, said where nothing takes over from it then
-      const stops = waits ? (isDefault(nxt?.id) ? "" : " · ends when it is ready") : run?.own && Date.parse(run.own) !== Date.parse(nxt?.at) ? ` · until ${fmtT(this.hass, run.own)}` : "";
-      const shown = this._shownOn(m), all = this._may("all"), who = this._who;
+      const stops = offBy(to, minIn(m, run?.own)) ? "" : waits ? (isDefault(nxt?.id) ? "" : " · ends when it is ready") : run?.own && Date.parse(run.own) !== Date.parse(nxt?.at) ? ` · until ${fmtT(this.hass, run.own)}` : "";
+      const all = this._may("all"), who = this._who;
       const next = nxt ? html`<span class="nx-dot" style="background:${nxtColor}"></span>
               <span class="nx-k">Next</span><span class="nx-n">${nxt.name}</span><span class="nx-t">${nextText(this.hass, m)}</span>` : "";
       return html`
@@ -1346,7 +1334,7 @@
         <section class="hero" style="--sc:${STATE_COLOR[st]}">
           <div class="hero-ic"><ha-icon .icon=${STATE_ICON[st]}></ha-icon></div>
           <div class="hero-t">
-            <div class="hero-title">${off ? `Cadence is ${off}` : st === "hold" ? holdPaused(m) : st === "running" && who ? `Running ${who}` : TITLES[st]}</div>
+            <div class="hero-title">${off ? switchText(this.hass, m) : st === "hold" ? holdPaused(m) : st === "running" && who ? `Running ${who}` : TITLES[st]}</div>
             ${sub ? html`<div class="hero-sub">${sub}</div>` : ""}
             ${m.dry_run && !this._dialog ? html`<span class="chip warn hero-dry" title="Cadence logs what it would do and leaves the lights alone"><ha-icon icon="mdi:test-tube"></ha-icon>Dry run · logging only</span>` : ""}
           </div>
@@ -1389,10 +1377,10 @@
         </section>
 
         ${this._may("basic") ? html`<section class="section">
-          <div class="sec-head"><span>Cadence</span>${off && !shown ? html`<span class="sec-sub">${cap(off)}</span>` : ""}</div>
+          <div class="sec-head"><span>Cadence</span>${off ? html`<span class="sec-sub">${cap(off)}</span>` : ""}</div>
           <div class="seg big" role="radiogroup" aria-label=${who ? `Cadence for ${who}` : "Cadence"}>
             ${[[true, "on", "mdi:robot-outline", "On"], [false, "off", "mdi:robot-off-outline", "Off"]].map(([on, k, icon, l]) => html`
-              <button role="radio" aria-checked=${shown === on ? "true" : "false"} class="${shown === on ? "on" : ""} k-${k}" ?disabled=${this._busy} @click=${() => this._setOn(on, m)}>
+              <button role="radio" aria-checked=${on === !off ? "true" : "false"} class="${on === !off ? "on" : ""} k-${k}" ?disabled=${this._busy} @click=${() => this._setOn(on, m)}>
                 <ha-icon .icon=${icon}></ha-icon>${l}</button>`)}
           </div>
         </section>` : ""}
@@ -1404,7 +1392,7 @@
             <ha-icon class="r-go" icon="mdi:chevron-right"></ha-icon>
           </button>` : ""}
         ${this._dialog ? this._upcoming(m) : html`<div class="senses">${this._senses(m)}</div>`}
-        ${via === "ingress" ? html`<div class="muted small">Read from the Cadence app directly (admin). Cadence 0.5.0+ publishes ${eidOf(null)} for every account.</div>` : ""}
+        ${via === "ingress" ? html`<div class="muted small">Read from the Cadence app directly (admin). Cadence publishes ${eidOf(null)} for every account.</div>` : ""}
       `;
     }
 
@@ -1466,7 +1454,8 @@
     _today(m) {
       const { rows, pieces, nowMin: min } = dayOf(this.hass, m), nowMin = rows.length ? min : null;
       const on = m.nights ? pieces.find((x) => x.pre && x.cur) : null; // what runs on from yesterday
-      const nx = m.next, till = !on ? "" : isDefault(nx?.id) && nx.pending ? `${nx.name} starts` : on.b < 1440 ? minLabel(this.hass, on.b) : "";
+      const nx = m.next, waits = isDefault(nx?.id) && nx.pending, to = offTo(m);
+      const till = !on || offBy(to, waits ? null : on.b) ? "" : waits ? `${nx.name} starts` : on.b < 1440 ? minLabel(this.hass, on.b) : "";
       return html`
         ${hasDay(m) ? html`<section class="section">${ribbon(this.hass, m, { fit: !this._dialog, onPick: this._picks })}</section>` : ""}
         ${this._isAway(m) ? html`<div class="muted small aw-why"><ha-icon .icon=${awayIcon(m.away)}></ha-icon><span>${m.template_kind === "away"
@@ -1475,17 +1464,17 @@
         ${on ? html`
           <div class="muted small">← ${on.r.name} from yesterday${till ? ` runs until ${till}` : ""}</div>`
           : !m.nights && m.carry_over && m.carry_over.until && nowMin != null && minOf(m.carry_over.until) > nowMin ? html`
-          <div class="muted small">← ${m.carry_over.name} from yesterday runs until ${fmtT(this.hass, m.carry_over.until)}</div>` : ""}
+          <div class="muted small">← ${m.carry_over.name} from yesterday${offBy(to, minOf(m.carry_over.until)) ? "" : ` runs until ${fmtT(this.hass, m.carry_over.until)}`}</div>` : ""}
         <div class="list">
           ${rows.length ? rows.map((x) => this._row(x)) : html`<div class="muted">No chapters today${m.template ? "" : ": no template runs"}.</div>`}
         </div>`;
     }
 
-    /* Next few chapters, for the roomy tablet Now page */
+    /* Next few chapters, for the roomy tablet Now page: none that comes while Cadence is off */
     _upcoming(m) {
-      const { rows } = dayOf(this.hass, m);
+      const { rows } = dayOf(this.hass, m), off = offTo(m);
       const i = rows.findIndex((x) => x.cur);
-      const next = rows.filter((x, j) => j > i && !x.past).slice(0, 4);
+      const next = rows.filter((x, j) => j > i && !x.past && !offBy(off, x.a)).slice(0, 4);
       if (!next.length) return "";
       return html`
         <section class="section">
@@ -1521,7 +1510,7 @@
           ${cur ? html`<span class="chip st" style="--sc:var(--cad-on)">Running now${m.variant ? ` · ${m.variant.label}` : ""}</span>` : ""}
           ${r.held_by ? html`<span class="chip">Held by ${r.held_by}</span>` : ""}
         </div>
-        ${m?.state === "off" ? html`<div class="muted small">Cadence is ${offText(this.hass, m)}. Starting a chapter fires its scenes once; Cadence won't follow up until it is back on.</div>` : ""}
+        ${m?.state === "off" ? html`<div class="muted small">${switchText(this.hass, m)}. Starting a chapter fires its scenes once; Cadence won't follow up until it is back on.</div>` : ""}
         ${m?.dry_run ? html`<div class="muted small">Dry run: Cadence logs what it would do and leaves the building alone.</div>` : ""}
         <button class="act" ?disabled=${this._busy} @click=${() => this._apply(r, null)}><ha-icon icon="mdi:play"></ha-icon>Start ${r.name} now</button>
         ${(r.looks ?? r.variants.length) > 1 && r.variants.length ? html`
@@ -1582,7 +1571,7 @@
       return html`
         <section class="away">
           ${link ? html`<button class="aw-head" @click=${() => this._openAway()} aria-label="Away: schedule and queue">${head}</button>` : html`<div class="aw-head">${head}</div>`}
-          ${m.state === "off" ? html`<div class="muted small">Cadence is ${offText(this.hass, m)}, so it is not changing the lights. Away keeps its place until it is back on.</div>`
+          ${m.state === "off" ? html`<div class="muted small">${switchText(this.hass, m)}, so it is not changing the lights. Away keeps its place until it is back on.</div>`
             : m.hold?.active ? html`<div class="muted small">Cadence is paused after a change by hand. ${holdLeft(m) == null ? holdText(this.hass, m) : holdLeft(m) <= 0 ? "Carries on any moment" : `Carries on in ${holdSpan(holdLeft(m))}`}.</div>` : ""}
           ${this._may("all") ? html`<div class="aw-btns">
             ${a.state === "visit" ? html`<button class="pill" ?disabled=${busy} @click=${() => this._awayNow()}><ha-icon icon="mdi:exit-run"></ha-icon>Away lights now</button>` : ""}
@@ -2171,6 +2160,8 @@
       // a key left blank in YAML is null, and one emptied in the editor is undefined: that is the first storyline's tile again
       if (config?.storyline === null) throw new Error("storyline is empty: give the id, or take the line out");
       if (config?.storylines !== undefined) throw new Error('"storylines" is for a phone view or a wall tablet: a tile shows one storyline, named with "storyline"');
+      const keys = Object.keys(POP_DEFAULTS.phone), unknown = config?.popup && typeof config.popup === "object" && Object.keys(config.popup).find((k) => !keys.includes(k));
+      if (unknown) throw new Error(`popup: unknown key "${unknown}". It takes ${keys.slice(0, -1).join(", ")} and ${keys[keys.length - 1]}`);
       const story = storyOf(config || {});
       this._config = { ...(config || {}) };
       this._story = story; // whose tile it is, and what its pop-up may do: {sid, name, controls, entity}
@@ -2234,7 +2225,7 @@
         const whose = name || (st === "off" ? "Cadence" : ""); // (off is said of Cadence, not of the chapter)
         primary = whose || (m.chapter ? m.chapter.name : "Cadence");
         const dry = this._story.sid && m.dry_run ? ["dry run"] : []; // early in the line, where it is not cut off; the first storyline has its badge
-        const lead = st === "hold" ? holdPaused(m) : st === "off" ? cap(offText(this.hass, m)) : SHORT[st], bits = [lead, ...dry];
+        const lead = st === "hold" ? holdPaused(m) : st === "off" ? offUnder(primary, this.hass, m) : SHORT[st], bits = [lead, ...dry];
         if (m.variant && st !== "off" && !isDefault(m.chapter?.id)) bits.push(m.variant.label);
         if (m.next && st !== "off" && st !== "hold") bits.push(`next ${m.next.name}${m.next.at && !m.next.pending ? ` ${fmtT(this.hass, m.next.at)}` : ""}`);
         if (whose && m.chapter) bits.splice(1 + dry.length, 0, m.chapter.name);

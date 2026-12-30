@@ -564,7 +564,7 @@ if (CHECK) {
     const seen = [await give({ dry_run: true }), head()[0], await give({ paused: { since: at("17:25"), until: null } }, "off"), head()[0], await give({ paused: { since: at("17:25"), until: at("07:42", addDays(todayStr(), 1)) } }, "off"), head()[0]];
     delete v.requestUpdate;
     ok("the panel is not drawn again for what it does not show of Exterior", quiet.every((k) => k === 0), quiet);
-    ok("it is for a dry run and for its switch, which the heading says, and until when", seen[0] > 0 && seen[2] > 0 && seen[4] > 0 && same([seen[1], seen[3], seen[5]], ["Exterior · dry run", "Exterior · dry run · off", "Exterior · dry run · off until 7:42 AM"]), seen);
+    ok("it is for a dry run and for its switch, which the heading says, and until when", seen[0] > 0 && seen[2] > 0 && seen[4] > 0 && same([seen[1], seen[3], seen[5]], ["Exterior · dry run", "Exterior · dry run · Cadence off", "Exterior · dry run · Cadence off until 7:42 AM"]), seen);
     push(); await settle();
 
     // on hold, not there, and a view from before it
