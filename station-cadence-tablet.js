@@ -3,15 +3,15 @@
  * ---------------------------------------------------------------------------
  * Wraps a tablet's block of zone tiles and gives it two looks:
  *
- *   Cadence   (auto mode on) two columns: the Cadence panel on the left (chapter, how far it
+ *   Cadence   (Cadence on) two columns: the Cadence panel on the left (chapter, how far it
  *             has run, where the building stands, today's chapters), the zones as condensed
  *             rows on the right. The rows are the same zone cards with `layout: row`, made
  *             from the tiles' own settings, so there is no second list to keep.
  *   Zones     the zone tiles, exactly as the card you hand it draws them. This is what shows
- *             while auto mode is off or Cadence is not running, and after the toggle button
+ *             while Cadence is switched off or not running, and after the toggle button
  *             is tapped. Left untouched for `idle_minutes` it goes back to Cadence.
  *
- * The panel is view-only: no Turn off auto, Skip ahead, template or Away controls. "Resume"
+ * The panel is view-only: no Switch off, Skip ahead, template or Away controls. "Resume"
  * stays, because the zone buttons on the same screen are what put Cadence on hold. Another
  * storyline on hold has a line of its own there, with its own Resume.
  *
@@ -50,8 +50,9 @@
  *   entity: sensor.cadence_status                            (default)
  *   zones_title: Light Zones                                 (default)
  *   While Cadence shows it reads "Light Zones · 6 of 8 lit" and brings the tiles; while the
- *   tiles show it reads "Cadence · <chapter>" and brings Cadence back. With auto mode off it
- *   reads "Cadence · Auto off" and does nothing.
+ *   tiles show it reads "Cadence · <chapter>" and brings Cadence back. While Cadence is switched
+ *   off it reads "Cadence · Off", or "Cadence · Off until 6:46 AM" when it comes back on by
+ *   itself, and does nothing.
  *
  * While a hold is on, the toggle (with the zone tiles showing) reads "Paused · 32 min left" and
  * follows the clock each minute.
@@ -68,6 +69,8 @@
  * 1.3.1: `show: track` for a storyline, drawn by the panel: a thin line on the right with a row to itself for each start. Needs
  *   station-cadence-view 1.16.0, and an older one refuses it: name it once every screen has that file. `hide_text`: words to leave out of
  *   names, in the panel and on the toggle.
+ * 1.4.0: the zone tiles show while Cadence is switched off (its one switch, Cadence 0.31.0+), and the toggle says until when, if that is
+ *   known. Goes with station-cadence-view 1.17.0.
  */
 (async () => {
   if (window.__stationCadenceTablet) return;
@@ -83,7 +86,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.3.1";
+  const VERSION = "1.4.0";
   const DEF = { entity: "sensor.cadence_status", script: "script.cadence_command", zonesTitle: "Light Zones", idle: 5 };
   const DEAD = ["unavailable", "unknown"];
   const GAP_VAR = "--ha-view-sections-column-gap";
@@ -191,10 +194,12 @@
     const st = hass?.states?.[eid];
     if (!st) return { state: "none", missing: true };
     if (DEAD.includes(st.state)) return { state: "none" };
-    const a = st.attributes || {};
-    const state = !a.auto_active ? "off" : a.hold?.active ? "hold" : !a.chapter ? "idle" : "auto";
-    return { state, chapter: a.chapter?.name || "", away: !!a.away?.active, hold: state === "hold" ? holdOf(a) : null };
+    const a = st.attributes || {}, state = stateOf({ state: st.state, paused: a.paused });
+    return { state, chapter: a.chapter?.name || "", away: !!a.away?.active, hold: state === "hold" ? holdOf(a) : null, until: a.paused?.until || null };
   }
+  /* off, hold, idle or running: the status entity's own word; one it does not know is running. Written alike in station-cadence-view.js and
+     cadence-card.js */
+  const stateOf = (m) => (!m || m.state === "off" || m.paused ? "off" : m.state === "hold" || m.state === "idle" ? m.state : "running");
   /* what the toggle needs of a hold: when it lets go (its end, or the next chapter's time when it holds until then), as a time or null */
   function holdOf(a) {
     // the same maths as station-cadence-view.js (holdEnd) and cadence-card.js: keep the three identical
@@ -209,9 +214,14 @@
     const min = Math.floor((c.hold.at - now) / 60000);
     return min < 1 ? "Paused · under a minute left" : `Paused · ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`} left`;
   }
-  const isAuto = (state) => state === "auto" || state === "hold" || state === "idle";
-  const STATE_COLOR = { auto: "var(--success-color, #43a047)", hold: "var(--orange-color, #ff9800)", idle: "#7d8ea3", off: "var(--disabled-color, #8a8a8a)", none: "var(--disabled-color, #8a8a8a)" };
-  const STATE_ICON = { auto: "mdi:robot-outline", hold: "mdi:hand-back-left-outline", idle: "mdi:robot-confused-outline", off: "mdi:robot-off-outline", none: "mdi:robot-off-outline" };
+  /* how it is switched off: "Off", or "Off until 6:46 AM" when it comes back on by itself */
+  function offText(hass, c) {
+    const o = { hour: "numeric", minute: "2-digit", timeZone: hass.config?.time_zone || undefined };
+    return c.until ? `Off until ${new Date(c.until).toLocaleTimeString(hass.locale?.language || [], o)}` : "Off";
+  }
+  const isOn = (state) => state !== "off" && state !== "none";   // Cadence runs, and is not switched off
+  const STATE_COLOR = { running: "var(--success-color, #43a047)", hold: "var(--orange-color, #ff9800)", idle: "#7d8ea3", off: "var(--disabled-color, #8a8a8a)", none: "var(--disabled-color, #8a8a8a)" };
+  const STATE_ICON = { running: "mdi:robot-outline", hold: "mdi:hand-back-left-outline", idle: "mdi:robot-confused-outline", off: "mdi:robot-off-outline", none: "mdi:robot-off-outline" };
 
   /* the cards inside the zones card: the leaves, whatever stacks or grids hold them */
   function leaves(cfg, out = []) {
@@ -266,9 +276,9 @@
 
     set hass(h) {
       this._hass = h;
-      const auto = isAuto(cadence(h, this._eid()).state);
-      if (auto && this._wasAuto === false) store.set("cadence");   // auto mode came on: show Cadence
-      this._wasAuto = auto;
+      const on = isOn(cadence(h, this._eid()).state);
+      if (on && this._wasOn === false) store.set("cadence");   // switched on: show Cadence
+      this._wasOn = on;
       if (this._wants() !== this._shown) this.requestUpdate();
       else this._feed();
     }
@@ -332,9 +342,9 @@
       this.requestUpdate();
     }
 
-    /* Cadence shows when the page says so, auto mode is on and the panel is there to show */
+    /* Cadence shows when the page says so, it is on and the panel is there to show */
     _wants() {
-      return !!this._viewEl && !!this._rowEls && store.mode === "cadence" && isAuto(cadence(this._hass, this._eid()).state);
+      return !!this._viewEl && !!this._rowEls && store.mode === "cadence" && isOn(cadence(this._hass, this._eid()).state);
     }
     /* only the set on the page gets the new state */
     _feed() {
@@ -422,7 +432,7 @@
     }
 
     _tap() {
-      if (!isAuto(cadence(this._hass, this._eid()).state)) return;
+      if (!isOn(cadence(this._hass, this._eid()).state)) return;
       store.set(store.mode === "cadence" ? "zones" : "cadence");
     }
 
@@ -430,10 +440,10 @@
       if (!this._config || !this._hass) return html``;
       const h = this._hass;
       const c = cadence(h, this._eid());
-      const auto = isAuto(c.state);
+      const on = isOn(c.state);
       this._ticker(c.state === "hold" && this.isConnected);
       let icon, name, sub, color;
-      if (auto && store.mode === "cadence") {
+      if (on && store.mode === "cadence") {
         const ids = store.lightIds;
         const lit = ids.filter((id) => isLit(h.states[id]?.state)).length;
         icon = "mdi:lightbulb-group-outline";
@@ -445,18 +455,18 @@
         color = STATE_COLOR[c.state];
         name = "Cadence";
         sub = c.state === "none" ? (c.missing ? "Status sensor not found" : "Not running")
-          : c.state === "off" ? "Auto off"
+          : c.state === "off" ? offText(h, c)
           : c.state === "idle" ? "Nothing scheduled"
           : c.state === "hold" ? pausedText(c)
           : `${store.hide ? store.hide.name(c.chapter) : c.chapter}${c.away ? " · away" : ""}`;
       }
-      const label = auto ? `Show ${store.mode === "cadence" ? name : "Cadence"}: ${sub}` : `${name}: ${sub}`;
+      const label = on ? `Show ${store.mode === "cadence" ? name : "Cadence"}: ${sub}` : `${name}: ${sub}`;
       return html`
-        <ha-card class=${auto ? "" : "still"} role=${auto ? "button" : "status"} tabindex=${auto ? "0" : "-1"} aria-label=${label} style="--c:${color}"
+        <ha-card class=${on ? "" : "still"} role=${on ? "button" : "status"} tabindex=${on ? "0" : "-1"} aria-label=${label} style="--c:${color}"
           @click=${() => this._tap()} @keydown=${(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this._tap(); } }}>
           <div class="icon"><ha-icon .icon=${icon}></ha-icon></div>
           <div class="text"><span class="name">${name}</span><span class="sub">${sub}</span></div>
-          ${auto ? html`<ha-icon class="go" icon="mdi:swap-horizontal"></ha-icon>` : ""}
+          ${on ? html`<ha-icon class="go" icon="mdi:swap-horizontal"></ha-icon>` : ""}
         </ha-card>`;
     }
 
@@ -483,7 +493,7 @@
 
   window.customCards = window.customCards || [];
   [
-    { type: "station-cadence-tablet", name: "Cadence + light zones (tablet)", description: "Wall tablets: the Cadence panel beside condensed zone rows while auto mode runs, the zone tiles otherwise." },
+    { type: "station-cadence-tablet", name: "Cadence + light zones (tablet)", description: "Wall tablets: the Cadence panel beside condensed zone rows while Cadence is on, the zone tiles otherwise." },
     { type: "station-cadence-tablet-button", name: "Cadence / light zones toggle (tablet)", description: "Small tile that flips station-cadence-tablet between Cadence and the zone tiles." },
   ].forEach((c) => { if (!window.customCards.some((x) => x.type === c.type)) window.customCards.push(c); });
   console.info(`%c station-cadence-tablet %c ${VERSION} `, "background:#43a047;color:#fff;border-radius:3px 0 0 3px", "background:#333;color:#fff;border-radius:0 3px 3px 0");

@@ -1,14 +1,14 @@
 /**
- * station-cadence-view — Cadence auto mode + light zones for phones
+ * station-cadence-view — Cadence + light zones for phones
  * ---------------------------------------------------------------------------
- * Wraps the phone's zone rows and swaps the layout with Cadence auto mode.
+ * Wraps the phone's zone rows and swaps the layout with Cadence's switch.
  *
- *   Auto mode on (auto, hold or idle):
+ *   Cadence on (running, hold or idle):
  *     Cadence panel fills the space: current chapter + variant (the round
- *     icon a ring that fills while a fade runs), how far it has run, why auto
- *     is on, a "Turn off auto" button (asks first; during a hold a pill of
- *     Resume and power, and an amber box saying what was changed, since when,
- *     until when and what comes next), and today as a
+ *     icon a ring that fills while a fade runs), how far it has run, a
+ *     "Switch off" button (asks: until I switch it back on, or for the rest of
+ *     today; during a hold a pill of Resume and power, and an amber box saying
+ *     what was changed, since when, until when and what comes next), and today as a
  *     vertical timeline that scrolls: the chapters with the day's activity
  *     under each (Cadence 0.10.0+), sunrise / sunset, a band for the
  *     building's state, a brace round the running chapter, Now as a pill and
@@ -20,17 +20,18 @@
  *     Above it one card that alternates: "Light Zones" while Cadence shows;
  *     tap it and the zone rows fold out under it while the card turns into
  *     a one-line Cadence summary; tap that to swap back.
- *   Auto mode off (or Cadence not running):
+ *   Cadence off (or not running):
  *     A one-line Cadence strip (tap = Cadence sheet) above the zone rows,
- *     which stay open as before.
+ *     which stay open as before. It says until when Cadence is off, when that
+ *     is known, and has "Switch on".
  *   Away mode (Cadence 0.9.0+; nothing shows on older versions):
  *     While an away period runs, a banner says until when and what the
  *     building is doing (away lights on, someone is here, going back), with
  *     "End away" (asks first) and, during a visit, "Away lights now". It sits
  *     in the Cadence panel; while the zone rows show, the Cadence tile on top
  *     reads "Away until …" and nothing else is added there.
- *     An "Away" button (beside the template button; in the strip while auto
- *     mode is off) opens a sheet: where it stands,
+ *     An "Away" button (beside the template button; in the strip while
+ *     Cadence is off) opens a sheet: where it stands,
  *     the away times queued (removing one asks first) and "Add away time":
  *     start today or on a date, end after 1 day to 2 weeks or on a date.
  *     Whole days in Home Assistant's time zone. A queued away time shows as
@@ -46,8 +47,8 @@
  *                                                      script that passes `storyline` on)
  *   name: Exterior                                    (what the card's storyline is called; default: as its entity is, "Cadence
  *                                                      (Exterior)", and "Cadence" for the first)
- *   controls: full                                    (what the card does to that storyline: full; basic = Resume, and auto off and
- *                                                      on for today; none = it only shows)
+ *   controls: full                                    (what the card does to that storyline: full; basic = Resume, and Cadence off
+ *                                                      and on; none = it only shows)
  *   storylines:                                       (others to show with the first, each with a half of its own on a switch at the
  *     - id: exterior                                   top of the panel; not with `storyline`)
  *       name: Exterior                                (default: as its entity is)
@@ -76,7 +77,7 @@
  *       tap_action: { action: perform-action, perform_action: script.x, data: {...},
  *                     confirmation: { title, text, go } }   (asked in Cadence's own prompt)
  *   With `actions` the top is one row of equal tiles: the Light Zones / Cadence tile (double
- *   wide, alternates as before; with auto off it shows Cadence and opens its sheet) and one
+ *   wide, alternates as before; with Cadence off it shows Cadence and opens its sheet) and one
  *   square tile per action. Without `actions` the card looks as it always has.
  *
  * Data: sensor.cadence_status (Cadence app 0.5+). Commands go through
@@ -89,7 +90,7 @@
  * 1.4.0: smaller header; template button beside "Today" (Cadence 0.8.1+) opens a sheet of
  *        templates, then a stacked sheet: Now, Fade over 2/5/10/20 min, From the next chapter,
  *        Keep music as is. Confirms by watching last_command on the status sensor.
- * 1.4.1: Turn off auto and Resume also wait for last_command and show Cadence's own answer.
+ * 1.4.1: switching Cadence off and Resume also wait for last_command and show Cadence's own answer.
  * 1.5.0: timeline shows music (Cadence 0.8.2+ timeline[].music): cover + playlist on the chapter
  *        that starts it, zone fade-ups under it, "plays on" on later chapters, "Music stops".
  * 1.5.1: the chapter running now asks the player itself: "is paused" / "is not playing" instead of
@@ -112,12 +113,12 @@
  * 1.9.0: on a day that runs only when occupied, a line says where the building stands (in use, quiet and
  *   when the lights fade off, fading off, empty). A chapter running into one that waits on a condition
  *   "ends by" that one's latest start (Cadence 0.9.1+) instead of counting down to its earliest time.
- * 1.10.0: panel_only (the Cadence panel alone, nothing while auto mode is off) and readonly (no Turn off
- *   auto, Skip ahead, template or Away controls; Resume stays), for station-cadence-tablet.
+ * 1.10.0: panel_only (the Cadence panel alone, nothing while Cadence is off) and readonly (no Switch off,
+ *   Skip ahead, template or Away controls; Resume stays), for station-cadence-tablet.
  * 1.11.0: run only when occupied: a quiet margin under the running chapter. Once nobody is seen the "now"
  *   marker moves into it (countdown, fade-off, lights off) and goes back when someone is seen again (until 1.12.0).
- * 1.12.0: the day's activity under each chapter: motion, holds, fades, the building empty, auto and away mode
- *   (needs Cadence 0.10.0; with an older one the timeline is the plan alone, as before). A band shows the
+ * 1.12.0: the day's activity under each chapter: motion, holds, fades, the building empty, Cadence off and on,
+ *   away mode (needs Cadence 0.10.0; with an older one the timeline is the plan alone, as before). A band shows the
  *   building's state; the round icon fills as a ring while a fade runs ("Transitioning"); Resume and power share
  *   one pill during a hold; a brace marks the running chapter; tomorrow's chapters follow today's; Now is a pill
  *   and a line kept in the middle of the timeline, not the top of the chapter. The quiet margin is gone: the hero
@@ -137,6 +138,9 @@
  * 1.16.0: `show: track` for an entry of `storylines`: a thin line down the right of the first one's timeline, in the colours of what that
  *   storyline runs, a dot and a row for each start (never on a line with the first one's words), its name once above. No brace beside it.
  *   `hide_text`: words to leave out of names, for the first one, and for each entry of `storylines` its own. They are handed on to the pop-up.
+ * 1.17.0: one switch, Cadence on or off, for each storyline (Cadence 0.31.0+). "Switch off" asks: until I switch it back on, or for the rest of
+ *   today; "Switch on" stands in the strip, and in another storyline's panel. The card says until when it is off, and beside the first one's
+ *   timeline only a start that comes before then is marked as one that will not. Why Cadence drives is no longer said: it drives unless it is off.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -152,7 +156,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.16.0";
+  const VERSION = "1.17.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -200,7 +204,6 @@
     const m = String(iso || "").match(/T(\d{2}):(\d{2})/);
     return m ? +m[1] * 60 + +m[2] : null;
   };
-  const hhmmMin = (s) => { const m = String(s || "").match(/^(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : null; };
   const minLabel = (hass, min) => (min == null ? "" : fmtHHMM(hass, `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`));
   const nowParts = (hass, ms = Date.now()) => {
     const d = new Date(ms);
@@ -394,9 +397,8 @@
     const tl = rows(a.timeline || [], 0);
     return {
       state, date: a.date, dry_run: !!a.dry_run,
-      auto_active: !!a.auto_active, auto_reason: a.auto_reason || "", auto_override: a.auto_override || "none",
-      auto_mode: a.auto_mode || "windows", auto_source: a.auto_source || null, auto_entity: a.auto_entity || null,
-      auto_windows: a.auto_windows || [], template: a.template,
+      paused: a.paused || null,   // only while Cadence is switched off: {since, until}; until null: until someone switches it on
+      template: a.template,
       chapter: a.chapter || null, variant: a.variant || null, next: a.next || null,
       hold: a.hold || { active: false }, carry_over: a.carry_over || null,
       sunrise: a.sunrise, sunset: a.sunset, timeline: tl,
@@ -422,83 +424,20 @@
   /* the same status as a Cadence older than 0.10.0 would give it: what the timeline falls back to */
   const older = (m) => ({ ...m, events: null, tomorrow: null, beneath: null, after: [], carry_over: m.carry_over && { ...m.carry_over, since: null }, next: isDefault(m.next?.id) ? null : m.next,
     timeline: m.timeline.map(({ end, end_pending, light_from, ...r }) => r) });
-  const stateOf = (m) => (!m || !m.auto_active ? "off" : m.hold?.active ? "hold" : !m.chapter ? "idle" : "auto");
-  const STATE_COLOR = { auto: "var(--cad-auto)", hold: "var(--cad-hold)", off: "var(--cad-off)", idle: "var(--cad-idle)" };
-  const STATE_ICON = { auto: "mdi:robot-outline", hold: "mdi:hand-back-left-outline", off: "mdi:robot-off-outline", idle: "mdi:robot-confused-outline" };
+  /* off, hold, idle or running: the status entity's own word; one it does not know is running. Written alike in cadence-card.js and
+     station-cadence-tablet.js */
+  const stateOf = (m) => (!m || m.state === "off" || m.paused ? "off" : m.state === "hold" || m.state === "idle" ? m.state : "running");
+  /* how it is switched off: "off", or "off until 6:46 AM" when it comes back on by itself */
+  const offText = (hass, m) => `off${m.paused?.until ? ` until ${fmtT(hass, m.paused.until)}` : ""}`;
+  /* until when it is off, in minutes since its day's midnight: null while it is on, Infinity when someone has to switch it on */
+  const offTo = (m) => (stateOf(m) !== "off" ? null : m.paused?.until ? daysApart(m.date, m.paused.until) * 1440 + minOf(m.paused.until) : Infinity);
+  const STATE_COLOR = { running: "var(--cad-on)", hold: "var(--cad-hold)", off: "var(--cad-off)", idle: "var(--cad-idle)" };
+  const STATE_ICON = { running: "mdi:robot-outline", hold: "mdi:hand-back-left-outline", off: "mdi:robot-off-outline", idle: "mdi:robot-confused-outline" };
   const KIND = {
     clock: ["mdi:clock-outline", "at a set time"], sun: ["mdi:weather-sunset", "with the sun"], motion: ["mdi:motion-sensor", "on motion"],
     asleep: ["mdi:sleep", "when the building is asleep"], sensor: ["mdi:radar", "on a sensor"],
   };
 
-  /* Auto band for the day: [{a, b, kind: on | entity}] in minutes (cadence-card's rule) */
-  function autoBand(m) {
-    const full = [{ a: 0, b: 1440, kind: "on" }];
-    if (m.auto_override === "on") return full;
-    if (m.auto_override === "off") return [];
-    if (m.auto_mode === "on") return full;
-    if (m.auto_mode === "off") return [];
-    if (m.auto_source === "always") return full;
-    const wins = [];
-    for (const w of m.auto_windows || []) {
-      const s = hhmmMin(w.start), e = hhmmMin(w.end);
-      if (s == null || e == null) continue;
-      if (s < e) wins.push({ a: s, b: e, kind: "on" });
-      else if (s === e) wins.push({ a: 0, b: 1440, kind: "on" });
-      else { wins.push({ a: s, b: 1440, kind: "on" }); wins.push({ a: 0, b: e, kind: "on" }); }
-    }
-    if (m.auto_source === "entity") return m.auto_entity ? [{ a: 0, b: 1440, kind: "entity" }] : [];
-    if (m.auto_source === "schedule" || !m.auto_entity) return wins;
-    wins.sort((x, y) => x.a - y.a);
-    const out = [];
-    let t = 0;
-    for (const w of wins) {
-      if (w.a > t) out.push({ a: t, b: w.a, kind: "entity" });
-      out.push(w);
-      t = Math.max(t, w.b);
-    }
-    if (t < 1440) out.push({ a: t, b: 1440, kind: "entity" });
-    return out;
-  }
-  function windowEdge(m, nowMin) {
-    const band = autoBand(m).filter((x) => x.kind === "on").sort((x, y) => x.a - y.a);
-    const inside = band.find((x) => x.a <= nowMin && nowMin < x.b);
-    if (inside) {
-      const end = inside.b === 1440 && band.some((x) => x.a === 0) ? band.find((x) => x.a === 0).b : inside.b;
-      return { inside: true, at: end % 1440 };
-    }
-    const next = band.find((x) => x.a > nowMin) || band[0];
-    return { inside: false, at: next ? next.a : null };
-  }
-  /* an entity by its name, never its id */
-  const entName = (hass, id) => hass?.states?.[id]?.attributes?.friendly_name || "a sensor";
-  /* the engine's auto_reason in words, where no clock is needed */
-  function whyText(hass, r) {
-    r = typeof r === "string" ? r : "";
-    if (/^manual override: on/.test(r)) return "Turned on for today";
-    if (/^manual override: off/.test(r)) return "Turned off for today";
-    if (r === "day plan: auto on") return "On all day (day plan)";
-    if (r === "day plan: auto off") return "Off today (day plan)";
-    if (r === "always on") return "Always on";
-    if (r === "schedule window") return "In the schedule window";
-    if (r.startsWith("outside schedule")) { const em = r.match(/, (\S+\.\S+) off$/); return `Outside the schedule${em ? ` · ${entName(hass, em[1])} off` : ""}`; }
-    const em = r.match(/^(\S+\.\S+) is (on|off)$/);
-    if (em) return cap(`${entName(hass, em[1])} is ${em[2]}`);
-    if (r === "no schedule or entity configured") return "No schedule or auto entity set up";
-    return cap(r.replace(/\b[a-z_]+\.[a-z0-9_]+\b/g, (id) => entName(hass, id)));
-  }
-  function reasonText(hass, m) {
-    const r = m.auto_reason || "";
-    if (r === "schedule window") {
-      const now = nowParts(hass).min, e = windowEdge(m, now);
-      return e.inside && e.at && e.at !== now ? `In the schedule until ${minLabel(hass, e.at)}` : "In the schedule window";
-    }
-    if (r.startsWith("outside schedule")) {
-      const e = windowEdge(m, nowParts(hass).min);
-      const ent = m.auto_entity ? ` · ${entName(hass, m.auto_entity)} off` : "";
-      return (e.at != null && !e.inside ? `Outside the schedule · back at ${minLabel(hass, e.at)}` : "Outside the schedule") + ent;
-    }
-    return whyText(hass, r);
-  }
   /* The hold box (newer versions of Cadence send hold.since and hold.timed; an older one leaves them out, and a missing timed reads as false) */
   // ": holding until 13:15", " — holding until …", a bare "holding until 13:15" or one on a line of its own: the box's own line says when
   const HOLD_TAIL = /(?:^|\s*[:;,.\u2014\u2013-]+|\s*\n)\s*holding until\b[\s\S]*$/i;
@@ -578,7 +517,7 @@
     return ["mdi:timer-sand", p.off_at ? `Quiet · lights fade off at ${fmtT(hass, p.off_at)}` : "In use"];
   }
   /* Today's events (Cadence 0.10.0+): type -> [icon, (hass, e) => [lead, rest]] */
-  const BAND_WORDS = { lit: ["Lights on"], hold: ["Paused"], fading: ["Fading off"], empty: ["Empty", "lights off"], off: ["Auto mode off"], away: ["Away lights on"] };
+  const BAND_WORDS = { lit: ["Lights on"], hold: ["Paused"], fading: ["Fading off"], empty: ["Empty", "lights off"], off: ["Nothing scheduled"], away: ["Away lights on"] };
   const RELEASED = { resume: "resumed", chapter: "new chapter", timeout: "time up", away: "away mode", template: "new template", in_use: "someone came in", empty: "building empty" };
   const AWAY_WORDS = { started: ["Away", "away lights on"], visit: ["Someone came in"], returning: ["Going back", "to the away lights"], ended: ["Away ended"] };
   const EVENT = {
@@ -592,7 +531,7 @@
     chapter_hold_released: ["mdi:lock-open-outline", (h, e) => [`${e.name || "Chapter"} released`, { sensor_cleared: "sensor cleared", hard_end: "reached its end" }[e.why]]],
     applied: ["mdi:check-circle-outline", (h, e) => ["Applied", [e.name, e.variant].filter(Boolean).join(" · ")]],
     template: ["mdi:calendar-sync-outline", (h, e) => ["Template changed", `${e.name || ""}${e.when === "next_chapter" ? " from the next chapter" : ""}`.trim()]],
-    auto: ["mdi:robot-outline", (h, e) => [e.on ? "Auto mode on" : "Auto mode off", whyText(h, e.why)]],
+    pause: ["mdi:robot-outline", (h, e) => (e.off ? ["Cadence switched off", "", "mdi:robot-off-outline"] : ["Cadence is back on"])],
     music_failed: ["mdi:music-note-off-outline", (h, e, zone) => ["Music did not start", [e.label || (e.entity_id && zone(e.entity_id)), e.error && musicError(e.error)].filter(Boolean).join(": ")]],
     away: [AWAY_ICON, (h, e) => { const [lead, rest] = AWAY_WORDS[e.what] || ["Away"]; return [lead, rest || e.cause]; }],
     sensor: ["mdi:radar", (h, e) => [e.down ? "Sensors unavailable" : "Sensors back", e.which === "away" ? "away mode" : "presence"]],
@@ -814,9 +753,16 @@
   /* until when a heading runs that nothing follows, when that is known: its own end, or tomorrow's first start after a chapter of the
      night; null where nobody can say, and for one that the day's own end cuts off */
   const knownEnd = (h) => (h.stop != null ? h.stop : h.open || h.x < 1440 ? null : h.b);
+  /* whether a storyline is switched off at a row still ahead, so that nothing of its will come there. Where it comes back on, what starts
+     there does come; what ran before (`from`: its heading) is not drawn again at that row */
+  function offAt(o, x, from = x) {
+    if (o.off == null || !(x.k === "now" || x.band === "ahead")) return false;
+    const min = Math.floor(rowMin(x));
+    return min < o.off || (min === o.off && from.x < o.off);
+  }
   /* The other storylines' starts among the first one's rows: thin rows {k: "mk", t, x, band, parts: [{sid, who, off, hs}]}, those
      within 10 minutes on one, but never one that has been with one still to come. A storyline with a lane has its day in every row
-     up to Tomorrow (up to Now while its auto mode is off): `ln`, one for each lane: null, or {c: colour, top: it begins here, low:
+     up to Tomorrow (not from Now to where it is switched off until: `offAt`): `ln`, one for each lane: null, or {c: colour, top: it begins here, low:
      the default, part: how much of the way to the next row, when it ends before that}. Where nobody says when a chapter ends (a `loose`
      heading) that is a stub, half of the way whatever comes next, and then nothing until the next start.
      A storyline with a track has a row for each start, whatever stands near it (`on`: which track; `left`: the state of the band, which is
@@ -824,7 +770,7 @@
      one for each track: null, or as in a lane, with `dot`: it starts here, `ahead`: what the line stands for has not started, or is
      tomorrow's part, and `line`: false where only the dot is left, for a start that will not come. A track goes on under Tomorrow as far as
      the end of what runs then is known.
-     others: [{sid, who, lane, track, off, dry, heads}] (headsOf). The first one's rows are not changed, but for `ln` and `tk`. */
+     others: [{sid, who, lane, track, off, dry, heads}] (offTo, headsOf). The first one's rows are not changed, but for `ln` and `tk`. */
   function weave(rows, others) {
     const nowAt = rows.find((x) => x.k === "now")?.x ?? null, lined = [], lanes = others.filter((o) => o.lane), tracks = others.filter((o) => o.track);
     const one = (o, h) => lined.push({ k: "mk", t: h.t, x: h.x, parts: [{ ...o, hs: [h] }] });
@@ -845,12 +791,11 @@
       if (x.k === "mk") x.band = band;
       if (x.on == null) drawn = x.band; else x.left = drawn;
       tmr ||= x.k === "day";
-      const quiet = (o) => o.off && (x.k === "now" || x.band === "ahead");   // its auto mode is off: nothing of what follows will come
       if (lanes.length) x.ln = lanes.map((o, i) => {
         const h = x.k === "mk" ? x.parts.find((p) => p.sid === o.sid)?.hs.slice(-1)[0] : null;
         if (h) run[i] = h;
         else if (tmr || (run[i]?.stop != null && x.x >= run[i].stop)) run[i] = null;
-        const l = run[i] && !quiet(o) ? { c: run[i].r.color, top: !!h, low: run[i].k === "dfl", stop: run[i].stop, stub: run[i].r.loose } : null;
+        const l = run[i] && !offAt(o, x, run[i]) ? { c: run[i].r.color, top: !!h, low: run[i].k === "dfl", stop: run[i].stop, stub: run[i].r.loose } : null;
         if (run[i]?.r.loose) run[i] = null;
         return l;
       });
@@ -859,7 +804,7 @@
         if (starts) runs[i] = { h: x.parts[0].hs[0], ahead: x.band === "ahead" };
         const { h, ahead } = runs[i] || {}, stop = h && knownEnd(h);
         if (h && !starts && (stop != null ? rowMin(x) >= stop : tmr)) runs[i] = null;
-        const line = !!runs[i] && !quiet(o);
+        const line = !!runs[i] && !offAt(o, x, h);
         if (h?.r.loose) runs[i] = null;
         return line || (starts && !x.top) ? { c: h.r.color, low: h.k === "dfl", dot: starts && !x.top, ahead: ahead || tmr, line, stop, stub: h.r.loose } : null;
       });
@@ -888,7 +833,7 @@
     if (k == null) {
       const a = st.attributes || {}, list = (l, f) => (Array.isArray(l) ? l.filter(Boolean).map(f) : null);
       const row = (r) => [r.id, r.name, r.color, r.kind, r.start, r.nominal, r.pending, r.latest, r.end, r.end_pending, r.enabled];
-      k = JSON.stringify([DEAD.includes(st.state), a.friendly_name, a.date, a.auto_active, !!a.dry_run, a.hold?.active && [a.hold.until, a.hold.timed], a.chapter, a.next, a.carry_over, a.beneath,
+      k = JSON.stringify([st.state, a.friendly_name, a.date, a.paused && [a.paused.until], !!a.dry_run, a.hold?.active && [a.hold.until, a.hold.timed], a.chapter, a.next, a.carry_over, a.beneath,
         list(a.timeline, row), list(a.after_midnight, row), list(a.tomorrow?.chapters, (c) => [c.kind, c.nominal, c.latest]),
         list(Array.isArray(a.events) ? a.events.filter((e, i) => !i || e?.type === "chapter") : null, (e) => [e.t, e.type === "chapter" && [e.id, e.name, e.color]])]);
       besides.set(st, k);
@@ -1020,7 +965,7 @@
       --bg: var(--ha-card-background, var(--card-background-color, #1c1c1c));
       --soft: rgba(var(--rgb-primary-text-color, 225, 225, 225), 0.06);
       --soft2: rgba(var(--rgb-primary-text-color, 225, 225, 225), 0.11);
-      --cad-auto: var(--success-color, #43a047);
+      --cad-on: var(--success-color, #43a047);
       --cad-hold: var(--orange-color, #ff9800);
       --cad-hold-text: color-mix(in srgb, var(--cad-hold) 50%, var(--primary-text-color, #e1e1e1));
       --cad-off: var(--disabled-color, #8a8a8a);
@@ -1084,7 +1029,8 @@
   `;
 
   /* ================================================================== */
-  /* "Turn off auto mode?" prompt (body-level)                          */
+  /* "Switch Cadence off?" prompt (body-level). opts.go is the one way to */
+  /* go on (true), or opts.ways are several, each {go, answer}           */
   /* ================================================================== */
   class CadenceConfirm extends Base {
     static get properties() { return { _closing: { state: true } }; }
@@ -1101,16 +1047,16 @@
       setTimeout(() => { this.remove(); this.resolve?.(yes); }, yes ? 0 : 120);
     }
     render() {
-      const c = this.opts || {};
+      const c = this.opts || {}, ways = c.ways || [{ go: c.go || "OK", answer: true }];
       return html`
         <div class="cf-scrim" @click=${() => this._answer(false)}></div>
         <div class="cf" role="alertdialog" aria-label=${c.title} style="--tone:${c.tone || "var(--danger)"}">
           <div class="cf-icon"><ha-icon .icon=${c.icon || "mdi:robot-off-outline"}></ha-icon></div>
           <div class="cf-title">${c.title}</div>
           <div class="cf-text">${c.text}</div>
-          <div class="cf-btns">
+          <div class="cf-btns ${ways.length > 1 ? "stack" : ""}">
             <button class="cf-cancel" @click=${() => this._answer(false)}>Cancel</button>
-            <button class="cf-go" @click=${() => this._answer(true)}>${c.go || "OK"}</button>
+            ${ways.map((w) => html`<button class="cf-go" @click=${() => this._answer(w.answer)}>${w.go}</button>`)}
           </div>
         </div>`;
     }
@@ -1128,6 +1074,8 @@
         .cf-title { margin-top: 4px; font-size: 17px; font-weight: 600; }
         .cf-text { max-width: 360px; font-size: 13px; line-height: 1.45; color: var(--secondary-text-color); }
         .cf-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; margin-top: 8px; }
+        .cf-btns.stack { grid-template-columns: 1fr; }   /* several ways: one under the other, and Cancel last */
+        .cf-btns.stack .cf-cancel { order: 1; }
         .cf-btns button { border: none; border-radius: 12px; padding: 13px; font-weight: 600; cursor: pointer; }
         .cf-btns button:active { filter: brightness(.92); }
         .cf-cancel { background: var(--soft2); }
@@ -1340,7 +1288,7 @@
         .it-sub { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
         .tag { flex-shrink: 0; padding: 0 7px; border-radius: 999px; font-size: 10px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; line-height: 17px;
           color: var(--secondary-text-color); background: var(--soft2); }
-        .check { --mdc-icon-size: 20px; color: var(--cad-auto); }
+        .check { --mdc-icon-size: 20px; color: var(--cad-on); }
         .go { --mdc-icon-size: 20px; color: var(--secondary-text-color); flex-shrink: 0; }
         .warn, .err { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; line-height: 17px; background: var(--soft); }
         .warn ha-icon, .err ha-icon { --mdc-icon-size: 18px; flex-shrink: 0; }
@@ -1374,7 +1322,7 @@
         .sw { position: relative; width: 42px; height: 26px; flex-shrink: 0; border-radius: 13px; background: var(--soft2); transition: background-color .2s; }
         .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
           box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s cubic-bezier(.3,.9,.3,1); }
-        .toggle input:checked + .sw { background: var(--cad-auto); }
+        .toggle input:checked + .sw { background: var(--cad-on); }
         .toggle input:checked + .sw::after { transform: translateX(16px); }
         .toggle input:focus-visible + .sw { outline: 2px solid var(--primary-color); outline-offset: 2px; }
         .cancel { width: 100%; padding: 12px; border-radius: 12px; font-size: 14px; font-weight: 600; background: var(--soft2); }
@@ -1614,7 +1562,7 @@
         .rm ha-icon { --mdc-icon-size: 18px; color: var(--secondary-text-color); }
         .rm:active:not(:disabled) { background: color-mix(in srgb, var(--danger) 16%, transparent); }
         .rm:disabled { opacity: .5; }
-        .warn.ok ha-icon { color: var(--cad-auto); }
+        .warn.ok ha-icon { color: var(--cad-on); }
         .field { display: flex; flex-direction: column; padding: 2px 4px; }
         .chip { cursor: pointer; }
         .chip:disabled { opacity: .55; }
@@ -1695,7 +1643,7 @@
       const given = this._stories.get(sid)?.name, fn = String(this._hass?.states?.[this._eid(sid)]?.attributes?.friendly_name || "");
       return given || fn.match(/^Cadence \((.+)\)$/)?.[1] || cap(sid.replace(/_+/g, " ").trim());
     }
-    /* what may be done to a storyline, by its `controls`: "all", or "basic" (Resume, and auto off and on for today).
+    /* what may be done to a storyline, by its `controls`: "all", or "basic" (Resume, and switching Cadence off and on).
        A readonly card may do neither: it offers Resume alone, of any storyline (_mayResume) */
     _may(what, sid = this._sid) {
       const c = sid ? this._stories.get(sid)?.controls : "full";
@@ -1762,7 +1710,7 @@
       if (had?.st !== st) this._seen.set(sid, (had = { st, m: norm(st.state, shorter(st.attributes || {}, this._hides(sid))) }));
       return { m: had.m };
     }
-    /* the storylines beside the card's own whose starts its timeline shows: [{sid, who, lane, track, off, dry, held, heads}]. Their rows are
+    /* the storylines beside the card's own whose starts its timeline shows: [{sid, who, lane, track, off, offText, dry, held, heads}]. Their rows are
        worked out once a minute, or when their entity changes; one whose day cannot be read is left out, and the timeline stands; so is one
        with a track and nothing to draw on it */
     _beside(m) {
@@ -1777,15 +1725,15 @@
         }
         const track = s.show === "track";
         if (!had.heads || (track && !had.heads.from && !had.heads.list.length)) return null;
-        return { sid: s.id, who: this._who(s.id), lane: s.show === "lane", track, off: !o.auto_active, dry: o.dry_run, held: stateOf(o) === "hold", heads: had.heads };
+        return { sid: s.id, who: this._who(s.id), lane: s.show === "lane", track, off: offTo(o), offText: offText(this._hass, o), dry: o.dry_run, held: stateOf(o) === "hold", heads: had.heads };
       }).filter(Boolean);
     }
 
     willUpdate() {
-      const m = this._model().m, auto = !!this._model(this._own).m?.auto_active;   // what shows, and whether the card's own has a panel
-      // auto mode switched on: fold the zones away and show Cadence
-      if (auto && this._wasAuto === false) { this._zopen = false; this._wantScroll = true; }
-      this._wasAuto = auto;
+      const m = this._model().m, on = stateOf(this._model(this._own).m) !== "off";   // what shows, and whether the card's own is on
+      // switched on: fold the zones away and show Cadence
+      if (on && this._wasOn === false) { this._zopen = false; this._wantScroll = true; }
+      this._wasOn = on;
       const paused = this._ro ? this._others.filter((s) => stateOf(this._model(s.id).m) === "hold").length : 0;   // their lines take room from the timeline
       const chKey = `${m?.chapter ? `${m.chapter.id}@${m.chapter.start}` : ""}${paused ? ` ${paused}` : ""}`;
       if (chKey !== this._chKey) { this._chKey = chKey; this._wantScroll = true; }
@@ -1896,31 +1844,24 @@
       );
     }
     get _ro() { return !!this._config?.readonly; }
-    async _autoOff(e) {
+    /* Cadence's own switch, of the storyline shown (the strip names its own): off asks for how long, on is at once, as Resume */
+    async _switchOff(e) {
       e?.stopPropagation();
       if (this._busy || !this._may("basic")) return;
       const sid = this._sid, who = this._who();   // as it was asked: the storyline shown may change before the answer
-      const yes = await ask({
+      const mode = await ask({
         icon: "mdi:robot-off-outline",
-        title: who ? `Turn auto mode off for ${who} today?` : "Turn auto mode off for today?",
-        text: sid ? `Cadence stops changing ${who} until midnight. Everything stays as it is now.`
-          : "Cadence stops changing lights and music until midnight. Everything stays as it is now; the light zones open up for hand control.",
-        go: "Turn off",
+        title: `Switch Cadence off${who && who !== "Cadence" ? ` for ${who}` : ""}?`,
+        text: `Cadence stops changing ${sid ? who : "lights and music"}. Everything stays as it is now${sid ? "" : "; the light zones open up for hand control"}.`,
+        ways: [{ go: "Until I switch it back on", answer: "off" }, { go: "For the rest of today", answer: "off_today" }],
       }, this);
-      if (yes) this._send({ command: "auto", mode: "off" }, "Auto mode off for today", sid);
+      if (mode) this._send({ command: "switch", mode }, "Cadence is off", sid);
     }
-    /* another storyline's: its panel is there with auto mode off too (the first one's opens its pop-up for this) */
-    async _autoOn(e) {
+    _switchOn(e, sid = this._sid) {
       e?.stopPropagation();
-      if (this._busy || !this._may("basic")) return;
-      const sid = this._sid, who = this._who();
-      const yes = await ask({
-        icon: "mdi:robot-outline", tone: "var(--cad-auto)",
-        title: `Turn auto mode on for ${who} today?`,
-        text: `Cadence starts driving ${who} right away and keeps its chapters going until midnight.`,
-        go: "Turn on",
-      }, this);
-      if (yes) this._send({ command: "auto", mode: "on" }, "Auto mode on for today", sid);
+      if (this._busy || !this._may("basic", sid)) return;
+      haptic("medium");
+      this._send({ command: "switch", mode: "on" }, "Cadence is on", sid);
     }
     _resume(e, sid = this._sid) {
       e?.stopPropagation();
@@ -2011,25 +1952,25 @@
       const own = this._own, other = this._sid !== own;
       const { m, missing } = this._model(own);
       const st = stateOf(m);
-      const auto = st !== "off" || !!own;   // another storyline always has its panel: it says when its auto mode is off, or when it is not there
-      const zopen = auto ? !!this._zopen : !other;
+      const on = st !== "off" || !!own;   // another storyline always has its panel: it says when it is switched off, or when it is not there
+      const zopen = on ? !!this._zopen : !other;
       this._zones = zopen;
       const tiles = Array.isArray(c.actions);
       const pg = len(c.panel_gap), zg = len(c.zones_gap);
       const zgap = !/^0(px)?$/.test(zg);
       const foot = !!c.zones_footer;
       const dark = !!this._hass.themes?.darkMode;
-      const cls = `wrap ${auto ? "is-auto" : "is-off"} ${!auto && other ? "strip-on" : ""} ${zopen ? "zopen" : ""} ${zgap ? "zgap" : ""} ${foot ? "has-foot" : ""} ${dark ? "dark" : ""}`;
+      const cls = `wrap ${on ? "is-on" : "is-off"} ${!on && other ? "strip-on" : ""} ${zopen ? "zopen" : ""} ${zgap ? "zgap" : ""} ${foot ? "has-foot" : ""} ${dark ? "dark" : ""}`;
       const toast = this._toastMsg ? html`<div class="toast ${this._stories.size ? "whole" : ""}" role="status">${this._toastMsg}</div>` : "";
-      const segs = this._segs(), above = auto ? "" : segs;   // in the panel, or on its own while the card's own storyline has none
-      const panel = () => { const p = this._model().m; return p ? this._panel(p, stateOf(p), auto ? segs : "") : this._notRunning(auto ? segs : ""); };
-      if (c.panel_only) return auto || segs ? html`<div class="wrap is-auto" style="--h:${c.height || "100%"}">${above}${auto || other ? html`<div class="slot panel-slot">${panel()}</div>` : this._strip(m, st, missing)}${toast}</div>` : html``;
+      const segs = this._segs(), above = on ? "" : segs;   // in the panel, or on its own while the card's own storyline has none
+      const panel = () => { const p = this._model().m; return p ? this._panel(p, stateOf(p), on ? segs : "") : this._notRunning(on ? segs : ""); };
+      if (c.panel_only) return on || segs ? html`<div class="wrap is-on" style="--h:${c.height || "100%"}">${above}${on || other ? html`<div class="slot panel-slot">${panel()}</div>` : this._strip(m, st, missing)}${toast}</div>` : html``;
       return html`
         <div class=${cls} style="--h:${c.height || DEF.height};--gap-panel:${pg};--gap-zones:${zg}">
-          ${tiles ? this._tiles(m, st, zopen, missing) : auto ? this._switch(m, st, zopen) : ""}
+          ${tiles ? this._tiles(m, st, zopen, missing) : on ? this._switch(m, st, zopen) : ""}
           ${above}
-          ${tiles || auto ? "" : html`<div class="slot strip-slot">${this._strip(m, st, missing)}</div>`}
-          ${auto || other ? html`<div class="slot panel-slot" ?inert=${zopen}>${panel()}</div>` : ""}
+          ${tiles || on ? "" : html`<div class="slot strip-slot">${this._strip(m, st, missing)}</div>`}
+          ${on || other ? html`<div class="slot panel-slot" ?inert=${zopen}>${panel()}</div>` : ""}
           <div class="slot zones" ?inert=${!zopen} aria-hidden=${zopen ? "false" : "true"} @scroll=${(e) => this._onZScroll(e)}><div class="ztop" aria-hidden="true"></div>${this._zonesEl || ""}${foot ? this._foot() : ""}</div>
           ${toast}
         </div>`;
@@ -2074,7 +2015,7 @@
           <ha-icon icon=${AWAY_ICON}></ha-icon><span>${txt}</span><ha-icon class="aq-go" icon="mdi:chevron-right"></ha-icon>
         </button>`;
     }
-    /* the Away button as a pill: beside the template button, and in the strip while auto mode is off; for another storyline
+    /* the Away button as a pill: beside the template button, and in the strip while Cadence is off; for another storyline
        only where its Away is set up */
     _awayPill(m, cls, sid = this._sid) {
       const a = awayOf(m);
@@ -2087,18 +2028,11 @@
         </button>`;
     }
 
-    /* one-line strip above the zones while the first storyline's auto mode is off (or Cadence is missing) */
+    /* one-line strip above the zones while the first storyline is switched off (or Cadence is missing) */
     _strip(m, st, missing) {
       const color = m ? STATE_COLOR[st] : "var(--cad-off)";
       const icon = m ? STATE_ICON[st] : "mdi:robot-off-outline";
-      let primary, secondary;
-      if (!m) {
-        primary = this._who(null) || "Cadence";
-        secondary = missing ? "Status sensor not found" : "Not running";
-      } else if (st === "off") {
-        primary = `${this._who(null) || "Cadence"} · Auto off`;
-        secondary = reasonText(this._hass, m);
-      }
+      const primary = this._who(null) || "Cadence", secondary = m ? cap(offText(this._hass, m)) : missing ? "Status sensor not found" : "Not running";
       const tap = () => this._openSheet("now", null, null);
       return html`
         <ha-card class="strip" role="button" tabindex="0" style="--sc:${color}"
@@ -2110,7 +2044,9 @@
             <span class="s-sub">${secondary}</span>
           </div>
           ${this._awayPill(m, "awaybtn", null)}
-          <ha-icon class="s-go" icon="mdi:chevron-right"></ha-icon>
+          ${m && this._may("basic", null) ? html`
+            <button class="offbtn onbtn" ?disabled=${this._busy} @click=${(e) => this._switchOn(e, null)} @keydown=${(e) => e.stopPropagation()} aria-label="Switch Cadence on"><span>Switch on</span></button>`
+            : html`<ha-icon class="s-go" icon="mdi:chevron-right"></ha-icon>`}
         </ha-card>`;
     }
 
@@ -2141,7 +2077,7 @@
           </div>`)}` };
     }
 
-    /* segs: the switch, when it stands in the panel. With auto mode off only another storyline has a panel */
+    /* segs: the switch, when it stands in the panel. Switched off, only another storyline has a panel */
     _panel(m, st, segs = "") {
       const h = this._hass, off = st === "off";
       const aw = awayOf(m)?.active;
@@ -2176,8 +2112,8 @@
                 ${tr ? html`<svg class="h-ring" viewBox="0 0 44 44" style="--c:${m.chapter?.color || cur?.r.color || "var(--sc)"}"><circle cx="22" cy="22" r="20"/><circle class="h-arc" cx="22" cy="22" r="20" stroke-dasharray=${RING} stroke-dashoffset=${RING * (1 - tr.done)}/></svg>` : ""}
                 <ha-icon .icon=${STATE_ICON[st]}></ha-icon>
               </button>
-              ${off ? html`<div class="h-text"><span class="h-line"><span class="h-name">Auto off</span>${dry}</span><span class="h-why">${reasonText(h, m)}</span></div>` : html`<div class="h-text">
-                <span class="h-kicker">${kick ? html`<span class="k-pre">Auto mode · </span><span class="k-st">${kick}</span>` : html`<span class="k-st">Auto mode</span>`}</span>
+              ${off ? html`<div class="h-text"><span class="h-line"><span class="h-name">Cadence is ${offText(h, m)}</span>${dry}</span><span class="h-why">Nothing changes by itself${m.paused?.until ? " until then" : ""}</span></div>` : html`<div class="h-text">
+                <span class="h-kicker">${kick ? html`<span class="k-pre">Cadence · </span><span class="k-st">${kick}</span>` : html`<span class="k-st">Cadence</span>`}</span>
                 <span class="h-line">
                   <span class="h-name">${m.chapter ? m.chapter.name : "Nothing scheduled now"}</span>
                   ${m.variant && m.chapter ? html`<span class="h-var"><i class="dot" style="--c:${m.chapter.color || cur?.r.color || "var(--sc)"}"></i>${m.variant.label}</span>` : ""}
@@ -2185,14 +2121,14 @@
                 </span>
               </div>`}
               ${off ? (this._may("basic") ? html`
-                <button class="offbtn onbtn" ?disabled=${this._busy} @click=${(e) => this._autoOn(e)} aria-label="Turn auto mode on for today">
-                  <ha-icon icon="mdi:power"></ha-icon><span>Turn on auto</span>
+                <button class="offbtn onbtn" ?disabled=${this._busy} @click=${(e) => this._switchOn(e)} aria-label="Switch Cadence on">
+                  <ha-icon icon="mdi:power"></ha-icon><span>Switch on</span>
                 </button>` : "") : !this._mayResume ? "" : st !== "hold" ? html`
-                <button class="offbtn" ?disabled=${this._busy} @click=${(e) => this._autoOff(e)} aria-label="Turn auto mode off for today">
-                  <ha-icon icon="mdi:power"></ha-icon><span>Turn off auto</span>
+                <button class="offbtn" ?disabled=${this._busy} @click=${(e) => this._switchOff(e)} aria-label="Switch Cadence off">
+                  <ha-icon icon="mdi:power"></ha-icon><span>Switch off</span>
                 </button>` : this._ro ? resume : html`
                 <div class="h-pill">
-                  ${resume}<button class="h-power" ?disabled=${this._busy} @click=${(e) => this._autoOff(e)} aria-label="Turn off auto mode"><ha-icon icon="mdi:power"></ha-icon></button>
+                  ${resume}<button class="h-power" ?disabled=${this._busy} @click=${(e) => this._switchOff(e)} aria-label="Switch Cadence off"><ha-icon icon="mdi:power"></ha-icon></button>
                 </div>`}
             </div>
             ${cur && frac != null && !off ? html`
@@ -2267,7 +2203,7 @@
     /* above the timeline, once: whose the tracks are, in their order, and what is so of each: its rows do not say it */
     _trackHead(tracks) {
       return html`<div class="tk-head">${tracks.map((o) => {
-        const so = [o.dry && "dry run", o.off ? "auto off" : o.held && "paused"].filter(Boolean).map((w) => ` · ${w}`).join("");
+        const so = [o.dry && "dry run", o.off != null ? o.offText : o.held && "paused"].filter(Boolean).map((w) => ` · ${w}`).join("");
         return html`<span class="tk-o"><span class="tk-w">${o.who}</span>${so ? html`<span class="tk-s">${so}</span>` : ""}</span>`;
       })}</div>`;
     }
@@ -2278,8 +2214,8 @@
     /* a start on a track: its name and its time, beside the line and nothing at the left. The heading says whose it is; a screen reader is
        told here, as on a line */
     _trackRow(x) {
-      const p = x.parts[0], s = p.hs[0], ahead = x.band === "ahead", when = x.top ? "" : startOf(this._hass, s), gone = p.off && ahead;
-      const says = `${p.who}: ${[s.r.name, when].filter(Boolean).join(", ")}${gone ? " · auto off" : ""}${p.dry ? " · dry run" : ""}`, cls = `mk ${s.cur || x.top ? "on" : ""}`;
+      const p = x.parts[0], s = p.hs[0], ahead = x.band === "ahead", when = x.top ? "" : startOf(this._hass, s), gone = offAt(p, x);
+      const says = `${p.who}: ${[s.r.name, when].filter(Boolean).join(", ")}${gone ? " · off" : ""}${p.dry ? " · dry run" : ""}`, cls = `mk ${s.cur || x.top ? "on" : ""}`;
       const body = html`<span class="tk-n">${s.r.name}</span>${when ? html`<span class="tk-t">${when}</span>` : ""}`;
       return html`
         <div class="row k-mk on-track ${ahead ? "b-ahead" : ""} b-${x.left || x.band} ${x.left ? "" : "first"} ${x.top ? "top" : ""} ${gone ? "gone" : ""}" role="listitem" data-t=${x.t}>
@@ -2298,7 +2234,7 @@
           <div class="gutter"><span class="t">${when(x.parts[0].hs[0])}</span></div>
           <div class="band"><span class="node"></span></div>${this._lanes(x)}
           <div class="blk">${x.parts.map((p) => {
-            const names = p.hs.map((s) => s.r.name).join(", "), off = p.off && ahead ? " · auto off" : "", dry = p.dry ? " · dry run" : "";
+            const names = p.hs.map((s) => s.r.name).join(", "), off = offAt(p, x) ? " · off" : "", dry = p.dry ? " · dry run" : "";
             const body = html`<span class="dots">${p.hs.map((s) => html`<i class="dot" style="--c:${s.r.color || "var(--rail-done)"}"></i>`)}</span><span class="mk-t"><span class="mk-w">${p.who}</span><span class="mk-n"> · ${names}${off}</span>${dry ? html`<span class="mk-d">${dry}</span>` : ""}</span>`;
             const cls = `mk ${p.hs.some((s) => s.cur) ? "on" : ""}`;   // what it runs now
             return this._ro ? html`<span class=${cls}>${body}</span>`
@@ -2465,23 +2401,23 @@
       const { lit, lights, n } = this._lit();
       const zTitle = this._config.zones_title || DEF.zonesTitle;
       const zSub = n ? (lit ? `${lit} of ${n} lit${lights ? ` · ${lights} lights` : ""}` : "All zones off") : "Tap to show";
-      const own = this._own, who = this._who(own), auto = !!own || (!!m && st !== "off");   // whether it swaps with a panel
+      const own = this._own, who = this._who(own) || "Cadence", on = !!own || (!!m && st !== "off");   // whether it swaps with a panel
       let cName, cSub;
-      if (!m) { cName = who || "Cadence"; cSub = missing && !own ? "Status sensor not found" : "Not running"; }
-      else if (st === "off") { cName = `${who || "Cadence"} · Auto off`; cSub = reasonText(h, m); }
+      if (!m) { cName = who; cSub = missing && !own ? "Status sensor not found" : "Not running"; }
+      else if (st === "off") { cName = who; cSub = cap(offText(h, m)); }
       else {
         const aw = awayOf(m)?.active ? m.away : null;
-        cName = m.chapter ? `${m.chapter.name}${m.variant ? ` · ${m.variant.label}` : ""}` : who || "Cadence";
+        cName = m.chapter ? `${m.chapter.name}${m.variant ? ` · ${m.variant.label}` : ""}` : who;
         cSub = st === "hold" ? holdPaused(m)
           : aw ? awayUntil(h, aw, false)
-          : st === "idle" ? "Auto · nothing scheduled"
-          : m.next?.at && !m.next.pending ? `Auto · until ${fmtT(h, m.next.at)}` : `Auto · ${reasonText(h, m)}`;
+          : st === "idle" ? "Nothing scheduled"
+          : `Running${m.next?.at && !m.next.pending ? ` · until ${fmtT(h, m.next.at)}` : ""}`;
       }
       const color = m ? STATE_COLOR[st] : "var(--cad-off)";
       const icon = m ? STATE_ICON[st] : "mdi:robot-off-outline";
-      const showCad = zopen || !auto;
-      const tap = () => (auto ? this._setZones(!zopen) : this._openSheet("now", null, own));
-      const label = showCad ? (auto ? `Show Cadence: ${cName}, ${cSub}` : `${cName}, ${cSub}. Open Cadence`) : `Show ${zTitle}: ${zSub}`;
+      const showCad = zopen || !on;
+      const tap = () => (on ? this._setZones(!zopen) : this._openSheet("now", null, own));
+      const label = showCad ? (on ? `Show Cadence: ${cName}, ${cSub}` : `${cName}, ${cSub}. Open Cadence`) : `Show ${zTitle}: ${zSub}`;
       return html`
         <ha-card class="tile wide ${showCad ? "flip" : ""}" role="button" tabindex="0" style="--sc:${color}" aria-label=${label}
           @click=${tap} @keydown=${(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tap(); } }}>
@@ -2491,7 +2427,7 @@
             <span class="t-sub ${lit ? "on" : ""}">${zSub}</span>
           </div>
           <div class="face cad" aria-hidden=${showCad ? "false" : "true"}>
-            <div class="t-icon c"><ha-icon .icon=${icon}></ha-icon>${m?.dry_run ? html`<span class="t-badge dry" title="Dry run"><ha-icon icon="mdi:test-tube"></ha-icon></span>` : auto ? html`<span class="t-badge"><ha-icon icon="mdi:chevron-up"></ha-icon></span>` : ""}</div>
+            <div class="t-icon c"><ha-icon .icon=${icon}></ha-icon>${m?.dry_run ? html`<span class="t-badge dry" title="Dry run"><ha-icon icon="mdi:test-tube"></ha-icon></span>` : on ? html`<span class="t-badge"><ha-icon icon="mdi:chevron-up"></ha-icon></span>` : ""}</div>
             <span class="t-name">${cName}</span>
             <span class="t-sub">${cSub}</span>
           </div>
@@ -2529,11 +2465,11 @@
       const zTitle = this._config.zones_title || DEF.zonesTitle;
       const zSub = ids.length ? (lit ? `${lit} of ${ids.length} zones lit${lights ? ` · ${lights} lights` : ""}` : "All zones off") : "Tap to show";
       const who = this._who(this._own) || "Cadence";
-      const cPrimary = m && st === "off" ? `${who} · Auto off` : m?.chapter ? `${m.chapter.name}${m.variant ? ` · ${m.variant.label}` : ""}` : who;
+      const cPrimary = m?.chapter && st !== "off" ? `${m.chapter.name}${m.variant ? ` · ${m.variant.label}` : ""}` : who;
       const aw = awayOf(m)?.active ? m.away : null;
       const pres = m?.presence && m.presence.state !== "in_use" ? presOf(h, m) : null;   // empty or fading off says more than what is next
-      const cSub = !m ? "Not running" : st === "off" ? reasonText(h, m) : st === "hold" ? holdPaused(m) : aw ? `${awayUntil(h, aw)} · ${awayLine(h, aw)}` : pres ? pres[1]
-        : st === "idle" ? "Auto · nothing scheduled now" : `Auto · ${nextShort(h, m) || reasonText(h, m)}`;
+      const cSub = !m ? "Not running" : st === "off" ? cap(offText(h, m)) : st === "hold" ? holdPaused(m) : aw ? `${awayUntil(h, aw)} · ${awayLine(h, aw)}` : pres ? pres[1]
+        : st === "idle" ? "Nothing scheduled now" : ["Running", nextShort(h, m)].filter(Boolean).join(" · ");
       const flip = () => this._setZones(!zopen);
       return html`
         <ha-card class="switch" role="button" tabindex="0" style="--sc:${STATE_COLOR[st]}"
@@ -2569,11 +2505,11 @@
         .strip-slot { max-height: 0; opacity: 0; overflow: hidden; margin-bottom: -8px; flex-shrink: 0;
           transition: max-height .32s cubic-bezier(.3,.9,.3,1), opacity .25s, margin .32s; }
         .zopen .strip-slot, .strip-on .strip-slot { max-height: 90px; opacity: 1; margin-bottom: 0; }
-        /* auto mode: the switch card on top, then whichever body is open */
-        .is-auto > .switch { order: 0; }
-        .is-auto > .zones { order: 1; }
-        .is-auto > .panel-slot { order: 2; }
-        .is-auto.zopen > .panel-slot { margin-top: -8px; }
+        /* Cadence on: the switch card on top, then whichever body is open */
+        .is-on > .switch { order: 0; }
+        .is-on > .zones { order: 1; }
+        .is-on > .panel-slot { order: 2; }
+        .is-on.zopen > .panel-slot { margin-top: -8px; }
         /* bottom space under each body, set apart: panel_gap under the Cadence card, zones_gap under the zone list */
         .wrap:not(.zopen) > .panel-slot { margin-bottom: var(--gap-panel, 0px); }
         .zopen > .zones { margin-bottom: var(--gap-zones, 0px); }
@@ -2623,7 +2559,10 @@
         .s-sub { font-size: 12.5px; line-height: 17px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .s-sub.on { color: color-mix(in srgb, var(--lamp) 50%, var(--primary-text-color)); }
         .s-go { color: var(--secondary-text-color); --mdc-icon-size: 22px; }
-        .awaybtn { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; padding: 7px 12px 7px 9px; border: none; border-radius: 999px;
+        /* until when Cadence is off is never cut: the Away button gives way to it, its label out of sight and its icon left, as beside the template */
+        .strip .s-text { flex: 1 1 auto; }
+        .awaybtn { display: inline-flex; flex: 0 1000000 auto; flex-wrap: wrap; align-items: center; align-content: flex-start; justify-content: center; gap: 8px 5px; overflow: hidden;
+          min-width: 38px; height: 31px; padding: 7px 12px 7px 9px; border: none; border-radius: 999px;
           background: var(--soft2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: transform .1s; }
         .awaybtn ha-icon { --mdc-icon-size: 17px; color: var(--secondary-text-color); }
         .awaybtn:active { transform: scale(.95); }
@@ -2690,7 +2629,7 @@
         .h-ring { position: absolute; inset: -4px; width: 44px; height: 44px; transform: rotate(-90deg); fill: none; stroke: var(--soft2); stroke-width: 3.5; }
         .h-arc { stroke: var(--c); stroke-linecap: round; transition: stroke-dashoffset .6s; }
         .h-text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
-        /* the state word first: "Auto mode · " wraps out of sight (one line tall) when both do not fit */
+        /* the state word first: "Cadence · " wraps out of sight (one line tall) when both do not fit */
         .h-kicker { display: flex; flex-flow: row-reverse wrap; justify-content: flex-end; max-width: 100%; height: 14px; overflow: hidden;
           font-size: 10.5px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; color: var(--sc); line-height: 14px; white-space: pre; }
         .k-st { order: -1; }
@@ -2699,7 +2638,7 @@
         .h-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; max-width: 100%; }
         .h-line .dry { margin: 0; text-transform: uppercase; }
         .h-name { min-width: 0; font-size: 16px; font-weight: 600; line-height: 21px; overflow: hidden;
-          display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+          display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; text-wrap: balance; }
         .h-why { font-size: 12.5px; line-height: 17px; color: var(--secondary-text-color); }
         .h-var { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; padding: 0 8px 0 7px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
           line-height: 19px; color: var(--secondary-text-color); background: var(--soft); }
@@ -2708,7 +2647,7 @@
           background: var(--soft2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: transform .1s, background-color .15s, color .15s; }
         .offbtn ha-icon { --mdc-icon-size: 17px; color: var(--secondary-text-color); }
         .offbtn:active { transform: scale(.95); background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
-        .onbtn:active { background: color-mix(in srgb, var(--cad-auto) 18%, transparent); color: inherit; }
+        .onbtn:active { background: color-mix(in srgb, var(--cad-on) 18%, transparent); color: inherit; }
         .h-pill { display: flex; flex-shrink: 0; border-radius: 999px; background: var(--soft2); }
         .h-resume { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; height: 40px; padding: 0 14px 0 11px; border: none; border-radius: 999px;
           background: var(--cad-hold); color: #241300 !important; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; }
@@ -2834,7 +2773,7 @@
         .tk-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
         .tk-t { flex: none; font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
         .on-track .mk.on .tk-n { font-weight: 600; color: var(--primary-text-color); }
-        .gone .track b { opacity: .55; }   /* what will not start, for its auto mode is off: a faint ring and no line. Its words can be read as any */
+        .gone .track b { opacity: .55; }   /* what will not start, for its storyline is off then: a faint ring and no line. Its words can be read as any */
         .tk-head { display: flex; flex-shrink: 0; justify-content: flex-end; gap: 14px; height: 16px; margin: -3px 0 3px; padding: 0 18px 0 14px; font-size: 12px; line-height: 16px; white-space: pre; }
         .tk-o { display: flex; align-items: baseline; min-width: 0; }
         .tk-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
@@ -2938,7 +2877,7 @@
   if (!customElements.get("station-cadence-view")) customElements.define("station-cadence-view", CadenceView);
   window.customCards = window.customCards || [];
   if (!window.customCards.some((x) => x.type === "station-cadence-view")) {
-    window.customCards.push({ type: "station-cadence-view", name: "Cadence view + light zones", description: "Phone layout: Cadence auto mode timeline, folds the zone rows away while auto mode runs." });
+    window.customCards.push({ type: "station-cadence-view", name: "Cadence view + light zones", description: "Phone layout: Cadence's timeline, folds the zone rows away while Cadence is on." });
   }
 
   console.info(`%c STATION-CADENCE-VIEW %c ${VERSION} `,

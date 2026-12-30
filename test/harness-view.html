@@ -37,9 +37,9 @@
                           (&early=1: 11:59:40 PM here, and Cadence already on the next day: Home Assistant's date is not the plan's)
            odd            5:00 PM, an unknown event type, an event before the first chapter, 7 events dropped,
                           a sensor back with no "down" before it, two restarts (one changes the band, one does not),
-                          auto mode off and on, away lights on and off: every band state between its events
+                          Cadence switched off and on, away lights on and off: every band state between its events
                           (&empty=1: `events` is there and empty), and an event whose time is not a date
-           broken         5:00 PM, activity's day with wrong-typed fields in four events (a hold's reason, a type, an auto's why, a nameless chapter)
+           broken         5:00 PM, activity's day with wrong-typed fields in four events (a hold's reason, a type, a switch's off, a nameless chapter)
                           (&throw=events: one event throws when read: the rows an older Cadence gets;
                            &throw=all: a published chapter throws as well: no rows at all. Only the scene's own checks run)
            change         6:29:30 PM here: Evening's chapter event (6:30:04, Cadence's clock) is in, the planned start not yet reached
@@ -73,7 +73,7 @@
            both-lines     5:50 PM, Exterior's starts as thin rows in Station's timeline
            both-lane      5:50 PM, the same rows and a lane
            both-switch    5:50 PM, the switch: what it shows, and whose the commands are
-           both-off       5:50 PM, Station's auto mode is off
+           both-off       5:50 PM, Station is switched off
            both-hold      8:00 PM, Exterior is on hold: the dot on the switch
            both-small     2:00 AM, Exterior's Small hours runs
            both-long      5:50 PM, long names, and a third storyline, Garden, eight minutes behind Exterior
@@ -86,7 +86,8 @@
            both-track-mixed      8:30 PM, Exterior in lines, Garden a track, and a fourth storyline, Yard, nine minutes behind Exterior, a lane
            both-track-dry        8:30 PM, Exterior is in a dry run
            both-track-hold       8:00 PM, ... on hold
-           both-track-off        8:30 PM, ... its auto mode is off
+           both-track-off        8:30 PM, ... switched off, until someone switches it on
+           both-track-offtoday   8:30 PM, ... for the rest of today, until 7:42 AM
            both-track-yesterday  12:20 AM, last evening's Late runs on until 1:00 AM
            both-track-small      2:00 AM, Small hours runs; tonight's ends after midnight, at sunrise
            both-track-missing    8:30 PM, Exterior's entity is not there
@@ -95,7 +96,8 @@
            both-hide             8:30 PM, both on one card, Exterior with a track
            both-hide-popup       ... and cadence-card's own pop-up, opened from it
            ext-hide              8:00 PM, Exterior alone, on hold
-  &auto=off     auto mode turned off for today (strip layout, or the tile row with &tiles)
+  &off=1        the card's storyline is switched off, until someone switches it on (strip layout, or the tile row with &tiles)
+                (&off=today: for the rest of today, until 6:46 AM; Exterior until 7:42 AM)
   &tiles=3      the tile row (config `actions`) with that many action tiles, 1 to 3, instead of the strip / switch card.
   &dark         dark theme
   &dry          Cadence in dry run
@@ -242,7 +244,7 @@ const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active",
   "hold-reason", "hold-long", "hold-timed", "hold-none", "hold-pending", "hold-open", "hold-ends", "ends",
   "ext-day", "ext-dusk", "ext-late", "ext-small", "ext-hold", "ext-dry", "ext-missing",
   "both-lines", "both-lane", "both-switch", "both-off", "both-hold", "both-small", "both-long",
-  ...["", "-late", "-long", "-two", "-mixed", "-dry", "-hold", "-off", "-yesterday", "-small", "-missing"].map((k) => `both-track${k}`), "both-hide", "both-hide-popup", "ext-hide"];
+  ...["", "-late", "-long", "-two", "-mixed", "-dry", "-hold", "-off", "-offtoday", "-yesterday", "-small", "-missing"].map((k) => `both-track${k}`), "both-hide", "both-hide-popup", "ext-hide"];
 /* the hold scenes: [the reason as Cadence sends it, when it ends ("HH:MM" or null), timed] */
 const HOLDS = {
   "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control: holding until 18:30", "18:30", false],
@@ -267,14 +269,15 @@ const FIRST = "sensor.cadence_status", OTHER = "sensor.cadence_exterior_status",
 const EID = EXT ? OTHER : FIRST;   // the status entity the card of this scene reads
 const TZ = Q.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;
 const CHECK = Q.has("check");
-const flags = { auto: Q.get("auto") === "off", tiles: Q.has("tiles") ? Math.min(3, Math.max(1, +Q.get("tiles") || 3)) : 0, dark: Q.has("dark"), empty: Q.has("empty"), tall: Q.has("tall") };
+const flags = { off: Q.get("off"), tiles: Q.has("tiles") ? Math.min(3, Math.max(1, +Q.get("tiles") || 3)) : 0, dark: Q.has("dark"), empty: Q.has("empty"), tall: Q.has("tall") };
 document.documentElement.classList.toggle("dark", flags.dark);
 if (Q.has("tablet") && !Q.has("w")) document.getElementById("ha").style.cssText = "width:415px;max-width:none";
 if (+Q.get("w") > 0) document.getElementById("ha").style.cssText = `width:${+Q.get("w")}px;max-width:none`;
 const link = (over) => { const q = new URLSearchParams(Q); Object.entries(over).forEach(([k, v]) => (v == null ? q.delete(k) : q.set(k, v))); return `?${q}`; };
 document.getElementById("nav").innerHTML =
   SCENES.map((s) => `<a class="${s === scene ? "on" : ""}" href="${link({ scene: s })}">${s}</a>`).join("") + "<span>·</span>" +
-  `<a class="${flags.auto ? "on" : ""}" href="${link({ auto: flags.auto ? null : "off" })}">auto off</a>` +
+  `<a class="${flags.off === "1" ? "on" : ""}" href="${link({ off: flags.off === "1" ? null : "1" })}">off</a>` +
+  `<a class="${flags.off === "today" ? "on" : ""}" href="${link({ off: flags.off === "today" ? null : "today" })}">off today</a>` +
   `<a class="${flags.tiles === 2 ? "on" : ""}" href="${link({ tiles: flags.tiles === 2 ? null : "2" })}">2 tiles</a>` +
   `<a class="${flags.tiles === 3 ? "on" : ""}" href="${link({ tiles: flags.tiles === 3 ? null : "3" })}">3 tiles</a>` +
   `<a class="${flags.dark ? "on" : ""}" href="${link({ dark: flags.dark ? null : "1" })}">dark</a>` +
@@ -339,6 +342,14 @@ const CHAPTERS = {
 };
 const COLORS = ["#7d8ea3", "#f2b24a", "#93c47d", "#e06666", "#8e7cc3"];
 const today0 = todayStr();
+// the switch, as the status says it while Cadence is off: until someone switches it on, or for the rest of today, until `at` tomorrow
+const switchedOff = (today, at = "06:46") => ({ since: inMin(-20), until: today ? wall(addDays(todayStr(), 1), at) : null });
+// the status entity's own word, and such an entity with some attributes replaced, its word as well
+const wordOf = (a) => (a.paused ? "off" : a.hold?.active ? "hold" : a.chapter ? "running" : "idle");
+const withA = (st, over) => { const attributes = { ...st.attributes, ...over }; return { ...st, state: wordOf(attributes), attributes }; };
+// what Cadence says to the command `switch`, whose mode names how it is then to be: [ok, its words]
+const SWITCHED = { on: "Cadence is on", off: "Cadence is off" };
+const switchSays = (mode, at) => (SWITCHED[mode] || mode === "off_today" ? [true, SWITCHED[mode] || `Cadence is off until ${at}`] : [false, `mode must be on, off or off_today, not '${mode}'`]);
 const S = {
   hasAway: scene !== "off",
   configured: !["off", "unconfigured"].includes(scene),
@@ -347,7 +358,7 @@ const S = {
   sensor_active: false, sensor_down: false, back_at: null, fade_ends_at: null, cause: null,
   since: inMin(-95),
   normalId: "vacant_day", normalKind: "rule",
-  auto_override: flags.auto || scene === "both-off" ? "off" : "none",
+  off: flags.off && !EXT || scene === "both-off" ? switchedOff(flags.off === "today") : null,   // null while it is on
   last_command: null,
   hold: false,                 // the both- scenes: Station on hold as well
 };
@@ -398,7 +409,6 @@ function attributes() {
   const idx = tl.reduce((best, r, i) => (Date.parse(r.start) <= now ? i : best), -1);
   waiting(tl, idx, today);
   const ch = tl[idx] || null, nx = tl[idx + 1] || null;
-  const autoOn = S.auto_override !== "off";
   let away;
   if (S.hasAway) {
     away = {
@@ -414,17 +424,15 @@ function attributes() {
     };
   }
   const attrs = {
-    friendly_name: "Cadence", icon: autoOn ? "mdi:robot-outline" : "mdi:robot-off-outline", version: S.hasAway ? "0.9.0" : "0.8.3",
-    date: today, timezone: TZ, dry_run: Q.has("dry"), ha_connected: true,
-    auto_active: autoOn, auto_reason: !autoOn ? "manual override: off" : cur ? "away mode" : PRESENCE ? "run only when occupied" : "always on", auto_override: S.auto_override,
-    auto_mode: "windows", auto_source: "always", auto_entity: null, auto_windows: [],
+    friendly_name: "Cadence", icon: S.off ? "mdi:robot-off-outline" : "mdi:robot-outline", version: "0.31.0",
+    date: today, timezone: TZ, dry_run: Q.has("dry"), ha_connected: true, ...(S.off ? { paused: S.off } : {}),
     template: running?.name || null, template_kind: onAwayLights ? "away" : S.normalKind,
     template_reason: onAwayLights ? `Away mode until ${dayLabel(cur.end)}` : S.normalKind === "rule" ? "Rule: off season" : null,
     chapter: ch ? { id: ch.id, name: ch.name, color: ch.color, start: ch.start, kind: ch.kind } : null,
     variant: ch?.variants.length ? ch.variants[0] : null, scenes: [],
     next: nx ? { id: nx.id, name: nx.name, at: nx.start || nx.nominal, pending: !!nx.pending } : null,
     hold: { active: false, since: null, until: null, reason: null }, chapter_hold: null, carry_over: null,
-    sky: "clear", weather: "sunny", motion: S.sensor_active, presence: autoOn ? presence() : null,
+    sky: "clear", weather: "sunny", motion: S.sensor_active, presence: S.off ? null : presence(),
     ...(S.hasAway ? { away } : {}),
     occupied: S.sensor_active, occupied_reason: null, asleep: false,
     sunrise: wall(today, "07:42"), sunset: wall(today, "16:45"),
@@ -435,7 +443,7 @@ function attributes() {
     ...(scene === "away" && Q.has("fade") ? { transition: { since: inMin(-5), until: inMin(15), what: "chapter", label: ch?.name || null } } : {}),
   };
   if (scene === "ends") return endsDay(attrs, today, now);
-  return PINNED[scene] ? activityDay(attrs, scene === "midnight" && Q.has("early") ? addDays(today, 1) : today, now, autoOn) : attrs;
+  return PINNED[scene] ? activityDay(attrs, scene === "midnight" && Q.has("early") ? addDays(today, 1) : today, now) : attrs;
 }
 
 /* ---------- the activity scenes: what the building did today ---------- */
@@ -474,7 +482,7 @@ const chapterEv = (day, hms, band, id) => {
   const [, name, color] = Object.values(DAY_CHAPTERS).flat().find((c) => c[0] === id);
   return ev(day, hms, "chapter", band, { id, name, color });
 };
-function activityDay(a, today, now, autoOn) {
+function activityDay(a, today, now) {
   const tid = scene === "swap" ? "open_house" : "weekday";
   const tl = dayTimeline(tid, today);
   if (scene === "fading" && Q.has("moved")) Object.assign(tl.find((r) => r.id === "evening"), { start: wall(today, "18:34"), nominal: wall(today, "18:34") });
@@ -509,15 +517,15 @@ function activityDay(a, today, now, autoOn) {
       ev(today, "10:00:00", "sensor", "lit", { which: "presence", down: false }),                       // trouble that began yesterday
       ev(today, "12:00:00", "state", "lit"),                                                            // a restart, same band: not drawn
       ev(today, "12:05:00", "state", "empty"),                                                          // a restart, new band: drawn
-      ev(today, "14:00:00", "auto", "off", { on: false, why: "turned off for today" }),                  // the bands not seen elsewhere: off ...
-      ev(today, "14:30:00", "auto", "lit", { on: true, why: "back on its schedule" }),
+      ev(today, "14:00:00", "pause", "off", { off: true }),                                             // the bands not seen elsewhere: off ...
+      ev(today, "14:30:00", "pause", "lit", { off: false }),
       ev(today, "15:00:00", "away", "away", { what: "started" }),                                       // ... and away
       ev(today, "16:00:00", "away", "lit", { what: "ended", cause: "by hand" }));
   }
   if (scene === "broken") {
     events.push(ev(today, "16:10:00", "hold", "hold", { reason: 42, until: wall(today, "18:30") }),
       ev(today, "16:20:00", 7, "hold"),
-      ev(today, "16:30:00", "auto", "hold", { on: true, why: {} }),
+      ev(today, "16:30:00", "pause", "hold", { off: {} }),
       ev(today, "16:40:00", "chapter", "hold"));
     if (Q.get("throw")) events.push(Object.defineProperty(ev(today, "16:50:00", "chapter", "hold", { id: "daytime" }), "name", { enumerable: true, get() { throw new Error("an event that cannot be read"); } }));
   }
@@ -534,8 +542,6 @@ function activityDay(a, today, now, autoOn) {
   const out = {
     ...a,
     date: today,
-    version: scene === "old" ? "0.9.1" : "0.10.0",
-    auto_reason: autoOn ? "run only when occupied" : a.auto_reason,
     template: tpl.name, template_id: tpl.id, template_kind: tid === "weekday" ? "default" : "custom", template_reason: null,
     templates: [WEEKDAY, OPEN_HOUSE, TEMPLATES[0]],
     chapter: ch ? { id: ch.id, name: ch.name, color: ch.color, start: ch.start, kind: ch.kind } : null,
@@ -543,7 +549,7 @@ function activityDay(a, today, now, autoOn) {
     next: nx ? { id: nx.id, name: nx.name, at: nx.start || nx.nominal, pending: !!nx.pending } : null,
     hold: BOTH && S.hold ? { active: true, since: wall(today, "17:40"), until: wall(today, "18:30"), reason: "Lamp B changed at a wall control: holding until 18:30", timed: false } : hd ? { active: true, since: wall(today, "17:10:08"), until: hd[1] ? wall(today, hd[1]) : null, reason: hd[0], timed: hd[2] }
       : held ? { active: true, since: wall(today, "13:39:12"), until: wall(today, "18:30"), reason: "lights changed by hand" } : { active: false, since: null, until: null, reason: null },
-    presence: autoOn ? { timeout_minutes: 15, fade_ends_at: null, by_hand: false, sensor: "Building in use (group)", sensor_down: false, cause: null, ...pres } : null,
+    presence: !S.off ? { timeout_minutes: 15, fade_ends_at: null, by_hand: false, sensor: "Building in use (group)", sensor_down: false, cause: null, ...pres } : null,
     timeline: tl,
     events: scene === "odd" && flags.empty ? [] : events,
     events_dropped: scene === "odd" ? 7 : 0,
@@ -586,7 +592,7 @@ function endsDay(a, today, now) {
 }
 
 /* ---------- another storyline, Exterior: its own entity, its own day, its own answers ---------- */
-const X = { hold: scene === "ext-hold" || scene === "both-hold" || TRACK === "hold" || scene === "ext-hide", auto_override: flags.auto || TRACK === "off" ? "off" : "none", template_id: "ext_evenings", last_command: null, mute: false };
+const X = { hold: scene === "ext-hold" || scene === "both-hold" || TRACK === "hold" || scene === "ext-hide", off: flags.off && EXT || TRACK.startsWith("off") ? switchedOff(flags.off === "today" || TRACK === "offtoday", "07:42") : null, template_id: "ext_evenings", last_command: null, mute: false };
 const EXT_TEMPLATES = [{ id: "ext_evenings", name: HIDE ? "Unoccupied night" : "Evenings", color: "#e06666", description: "On at dusk, down after 10:30 PM", default: true }, { id: "ext_dark", name: "Lights off tonight", color: "#7d8ea3", description: "", default: false }];
 const EXT_AWAY = { configured: false, active: false, state: null, periods: [], problem: "no Away template is chosen" };
 const LONG = { Dusk: "Dusk, unoccupied, with the front steps and the car park lit", Dark: "Dark, unoccupied, with the front steps and the car park lit", Late: "Late, unoccupied", "Small hours": "Small hours, unoccupied, only the lamps at the doors" };
@@ -603,11 +609,10 @@ function exteriorDay() {
   const ran = [[wall(yday, "22:30"), late, is(small, "01:00")], [at("01:00"), small, is(DEFAULT, "07:42")], [at("07:42"), DEFAULT, is(dusk, "17:33")],
     [at("17:21"), dusk, is(dark, "18:13"), "light"], [at("18:13"), dark, is(late, "22:30")], [at("22:30"), late, is(small, "01:00", tmr)]].filter(([t]) => gone(t));
   const [start, cur, next] = lastOf(ran), night = ran.length < 2;
-  const autoOn = X.auto_override !== "off", tpl = EXT_TEMPLATES.find((t) => t.id === X.template_id);
+  const tpl = EXT_TEMPLATES.find((t) => t.id === X.template_id);
   const hold = X.hold ? { active: true, since: at("19:40"), until: at("22:30"), reason: HIDE ? `The lights of ${cur.name} were changed by hand: holding until 22:30` : "Lamp A changed at a wall control: holding until 22:30", timed: false } : { active: false, since: null, until: null, reason: null, timed: false };
-  return [!autoOn ? "off" : X.hold ? "hold" : "auto", {
-    friendly_name: "Cadence (Exterior)", icon: "mdi:robot-outline", version: "0.27.0", date: today, timezone: TZ, dry_run: scene === "ext-dry" || TRACK === "dry" || Q.has("dry"), ha_connected: true,
-    auto_active: autoOn, auto_reason: autoOn ? "always on" : "manual override: off", auto_override: X.auto_override, auto_mode: "windows", auto_source: "always", auto_entity: null, auto_windows: [],
+  return {
+    friendly_name: "Cadence (Exterior)", icon: "mdi:robot-outline", version: "0.31.0", date: today, timezone: TZ, dry_run: scene === "ext-dry" || TRACK === "dry" || Q.has("dry"), ha_connected: true, ...(X.off ? { paused: X.off } : {}),
     template: tpl.name, template_kind: tpl.default ? "default" : "custom", template_reason: null,
     chapter: chapterOf(cur, start), variant: HIDE && cur !== DEFAULT ? looks.variants[0] : { key: "on", label: "On" }, scenes: HIDE ? [cur.name] : [], next, hold, chapter_hold: null,
     carry_over: night ? { chapter_id: "late", name: name("Late"), color: late.color, until: at("01:00") } : { chapter_id: "small", name: name("Small hours"), color: small.color, until: at("07:42"), since: at("01:00") },
@@ -619,21 +624,21 @@ function exteriorDay() {
     events_dropped: 0, transition: null,
     tomorrow: { date: tmr, template: "Evenings", template_id: "ext_evenings", template_kind: "default", pending: false, away: false, beneath: BENEATH,
       chapters: [[dusk, "17:34", { light_from: at("14:34", tmr) }], [dark, "18:14"], [late, "22:30"]].map(([r, t, more]) => ({ id: r.id, name: r.name, color: r.color, kind: r.kind, nominal: at(t, tmr), latest: null, fade: r.fade, ...more })) },
-  }];
+  };
 }
 /* a third storyline, and a fourth: Exterior's day, each start eight minutes later (nine), under other names */
 function gardenDay(who = "Garden", min = 8, color = "#93c47d") {
   const later = (v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) ? isoAt(Date.parse(v) + min * 60000) : Array.isArray(v) ? v.map(later) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "last_command" ? x : later(x)])) : v);
-  const [state, a] = exteriorDay(), g = later(a);
+  const g = later(exteriorDay());
   g.events = g.events.filter((e) => Date.parse(e.t) <= Date.now());
-  return [state, { ...g, friendly_name: `Cadence (${who})`, timeline: g.timeline.map((r) => ({ ...r, name: `${who} ${r.name.toLowerCase()}`, color })), events: g.events.map((e) => (e.type === "chapter" && e.id !== DEFAULT.id ? { ...e, name: `${who} ${e.name.toLowerCase()}`, color } : e)) }];
+  return { ...g, friendly_name: `Cadence (${who})`, timeline: g.timeline.map((r) => ({ ...r, name: `${who} ${r.name.toLowerCase()}`, color })), events: g.events.map((e) => (e.type === "chapter" && e.id !== DEFAULT.id ? { ...e, name: `${who} ${e.name.toLowerCase()}`, color } : e)) };
 }
 function exteriorCommand(data) {
   if (X.mute) return;
   let ok = true, message = "Done";
-  if (data.command === "auto") {
-    X.auto_override = data.mode === "off" ? "off" : data.mode === "on" ? "on" : "none";
-    message = { on: "Auto mode on for today", off: "Auto mode off for today", none: "Auto mode back on its schedule" }[X.auto_override];
+  if (data.command === "switch") {
+    [ok, message] = switchSays(data.mode, "07:42");
+    if (ok) X.off = data.mode === "on" ? null : switchedOff(data.mode === "off_today", "07:42");
   } else if (data.command === "resume") { X.hold = false; message = "Hold released"; }
   else if (data.command === "template") {
     const t = EXT_TEMPLATES.find((e) => e.id === data.template_id);
@@ -652,13 +657,13 @@ let hass;
 const calls = [];   // what the card sent: { domain, service, data } or { ws }
 function push() {
   const at = new Date(Date.now() - 4 * 60000).toISOString();
-  const [xState, xAttrs] = EXT || BOTH ? exteriorDay() : [], [gState, gAttrs] = scene === "both-long" || ["two", "mixed"].includes(TRACK) ? gardenDay() : [], [yState, yAttrs] = TRACK === "mixed" ? gardenDay("Yard", 9, "#c27ba0") : [];
+  const entity = (id, a) => ({ [id]: { entity_id: id, state: wordOf(a), attributes: a, last_changed: at } });
   const states = {
-    ...(yAttrs ? { [FOURTH]: { entity_id: FOURTH, state: yState, attributes: yAttrs, last_changed: at } } : {}),
-    ...(gAttrs ? { [THIRD]: { entity_id: THIRD, state: gState, attributes: gAttrs, last_changed: at } } : {}),
-    ...(!(EXT || BOTH) || (scene === "ext-missing" || TRACK === "missing") && Q.get("gone") !== "unavailable" ? {} : { [OTHER]: scene === "ext-missing" || TRACK === "missing"
-      ? { entity_id: OTHER, state: "unavailable", attributes: { friendly_name: "Cadence (Exterior)" }, last_changed: at } : { entity_id: OTHER, state: xState, attributes: xAttrs, last_changed: at } }),
-    "sensor.cadence_status": { entity_id: "sensor.cadence_status", state: S.auto_override === "off" ? "off" : "auto", attributes: attributes(), last_changed: at },
+    ...(TRACK === "mixed" ? entity(FOURTH, gardenDay("Yard", 9, "#c27ba0")) : {}),
+    ...(scene === "both-long" || ["two", "mixed"].includes(TRACK) ? entity(THIRD, gardenDay()) : {}),
+    ...(!(EXT || BOTH) || (scene === "ext-missing" || TRACK === "missing") && Q.get("gone") !== "unavailable" ? {} : scene === "ext-missing" || TRACK === "missing"
+      ? { [OTHER]: { entity_id: OTHER, state: "unavailable", attributes: { friendly_name: "Cadence (Exterior)" }, last_changed: at } } : entity(OTHER, exteriorDay())),
+    ...entity(FIRST, attributes()),
     "script.cadence_command": { entity_id: "script.cadence_command", state: "off", attributes: { friendly_name: "Cadence command" }, last_changed: at },
   };
   ZONES.forEach(([t, n, occ]) => {
@@ -732,9 +737,9 @@ function cadence(data) {
       else if (S.state !== "visit") message = "Already on the away lights";
       else { S.state = "returning"; S.fade_ends_at = inMin(10); S.since = isoAt(Date.now()); S.sensor_active = false; S.back_at = null; message = "Going to the away lights over 10 min"; }
     } else [ok, message] = [false, `Unknown away action '${action}'`];
-  } else if (data.command === "auto") {
-    S.auto_override = data.mode === "off" ? "off" : data.mode === "on" ? "on" : "none";
-    message = { on: "Auto mode on for today", off: "Auto mode off for today", none: "Auto mode back on its schedule" }[S.auto_override];
+  } else if (data.command === "switch") {
+    [ok, message] = switchSays(data.mode, "06:46");
+    if (ok) S.off = data.mode === "on" ? null : switchedOff(data.mode === "off_today");
   } else if (data.command === "template") {
     const t = TEMPLATES.find((x) => x.id === data.template_id);
     if (data.template_id === "default") { S.normalId = "vacant_day"; S.normalKind = "rule"; message = "Today is back on its rule"; }
@@ -785,7 +790,7 @@ card.setConfig(CONFIG);
 card.hass = hass;
 document.getElementById("ha").appendChild(card);
 window.harness = { card, S, X, push, cadence, calls, get hass() { return hass; } };
-say(`scene ${scene}${flags.auto ? ", auto off" : ""}${flags.tiles ? `, ${flags.tiles} action tiles` : ""} · time zone ${TZ}` +
+say(`scene ${scene}${flags.off ? ", off" : ""}${flags.tiles ? `, ${flags.tiles} action tiles` : ""} · time zone ${TZ}` +
   (CLOCK[scene] ? ` · clock pinned at ${CLOCK[scene]} today${CHECK ? ", standing still" : ""}` : ""));
 setInterval(push, 30000); // the clock moves: chapters and "min left" follow
 
@@ -803,8 +808,9 @@ setInterval(push, 30000); // the clock moves: chapters and "min left" follow
      t.sheets               what the card asked window.openCadenceSheet for, oldest first
      t.withHass(over)       show the card a `hass` with some of its keys replaced, then settle (t.push() puts it back)
      t.withConfig(over)     give the card its config with some keys replaced (undefined: left out), then settle; {} puts it back
-     t.withOther(over)      show the card Exterior's entity with some attributes replaced (undefined: left out; null: no such entity)
-     t.withAttrs(over)      show the card that status entity with some attributes replaced, then settle
+     t.withOther(over)      show the card Exterior's entity with some attributes replaced (undefined: left out; null: no such entity),
+                            its state the word that Cadence has for them
+     t.withAttrs(over)      show the card that status entity with some attributes replaced, its state as well, then settle
                             (t.push() puts the scene's own state back)
      t.scene, t.empty, t.card, t.S, t.X (Exterior's side of the mock) */
 const txt = (el) => (el?.textContent || "").replace(/\s+/g, " ").trim();
@@ -843,7 +849,7 @@ const dayPill = (t) => txt(t.$(".tl .row.k-day .d-tpl"));
 // the hold box's three lines and the kicker, as read
 const holdBox = (t) => ({ kick: txt(t.$(".h-kicker")), what: txt(t.$(".h-hold .hb-what")), line: txt(t.$(".h-hold .hb-line")), then: txt(t.$(".h-hold .hb-then")) });
 const RESUME_CALL = { domain: "script", service: "cadence_command", data: { command: "resume" } };
-const AUTO_OFF_CALL = { domain: "script", service: "cadence_command", data: { command: "auto", mode: "off" } };
+const OFF_CALL = { domain: "script", service: "cadence_command", data: { command: "switch", mode: "off" } };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const confirmEl = () => document.querySelector("station-cadence-confirm");
 // a hold running: the pill (Resume, then power), the amber line, no hold box
@@ -856,9 +862,9 @@ const pillChecks = [
   (t) => {
     const r = t.$(".h-pill .h-resume"), w = t.$(".h-pill .h-power");
     t.ok("Resume has an icon and its label; power is the power icon, named, with no text", txt(r) === "Resume" && !!r.querySelector("ha-icon")
-      && w?.getAttribute("aria-label") === "Turn off auto mode" && !txt(w) && w.querySelector("ha-icon")?.icon === "mdi:power", [txt(r), w?.getAttribute("aria-label"), txt(w)]);
+      && w?.getAttribute("aria-label") === "Switch Cadence off" && !txt(w) && w.querySelector("ha-icon")?.icon === "mdi:power", [txt(r), w?.getAttribute("aria-label"), txt(w)]);
   },
-  (t) => t.ok("the hold box and the labelled Turn off auto are gone", !t.$(".holdbox, .resume, .hb-text, .offbtn"), t.$(".holdbox, .resume, .hb-text, .offbtn")?.className),
+  (t) => t.ok("the hold box and the labelled Switch off are gone", !t.$(".holdbox, .resume, .hb-text, .offbtn"), t.$(".holdbox, .resume, .hb-text, .offbtn")?.className),
   (t) => {
     const r = t.$(".h-pill .h-resume"), w = t.$(".h-pill .h-power"), [rb, wb] = [r, w].map((x) => x?.getBoundingClientRect());
     t.ok("tap targets: both halves 40 px tall at least, power 40 px wide at least", rb?.height >= 40 && wb?.height >= 40 && wb?.width >= 40, rb && [rb.height, wb.height, wb.width]);
@@ -942,7 +948,7 @@ const kicker = async (t) => {
       await t.settle();
       const k = t.$(".h-kicker"), st = k.querySelector(".k-st") || k, pre = k.querySelector(".k-pre"), d = t.$(".hero .dry");
       const word = st.scrollWidth <= st.clientWidth && unclipped(st, hero) && (st === k || inside(st, k));
-      const shown = pre ? inside(pre, k) : k.scrollWidth <= k.clientWidth && /^Auto mode · /.test(txt(k));
+      const shown = pre ? inside(pre, k) : k.scrollWidth <= k.clientWidth && /^Cadence · /.test(txt(k));
       const whole = !pre || shown || pre.getBoundingClientRect().top >= k.getBoundingClientRect().bottom - 0.5;   // the prefix shows whole or not at all
       const badge = !dry || (!!d && unclipped(d, t.$(".panel")) && txt(d) === "Dry run");
       const fine = word && whole && badge && (w !== 390 || dry || shown);
@@ -1308,20 +1314,12 @@ const BY_SCENE = {
     ...pillChecks,
     kicker,
     async (t) => {
-      const d = t.attrs.date, H = "binary_sensor.hall_occupancy";
-      const cases = [["manual override: on for today", true, "Turned on for today"], ["manual override: off for today", false, "Turned off for today"],
-        ["day plan: auto on", true, "On all day (day plan)"], ["day plan: auto off", false, "Off today (day plan)"], ["always on", true, "Always on"],
-        ["away mode", true, "Away mode"], ["run only when occupied", true, "Run only when occupied"], ["schedule window", true, "In the schedule window"],
-        ["outside schedule", false, "Outside the schedule"], [`outside schedule, ${H} off`, false, "Outside the schedule · Hall Occupancy off"],
-        ["outside schedule, input_boolean.unnamed_switch off", false, "Outside the schedule · a sensor off"], [`${H} is on`, true, "Hall Occupancy is on"],
-        ["switch.unnamed_switch is off", false, "A sensor is off"], ["no schedule or entity configured", false, "No schedule or auto entity set up"],
-        ["waiting on sensor.front_door", true, "Waiting on a sensor"], [{}, true, ""], [null, false, ""]];
-      const evs = cases.map(([why, on], i) => ({ t: wall(d, `16:${pad(10 + i)}:00`), type: "auto", band: "hold", on, why }));
+      const d = t.attrs.date;
+      const evs = [["16:10", "pause", "off", { off: true }], ["16:11", "pause", "hold", { off: false }], ["16:12", "state", "off", {}]].map(([hm, type, band, more]) => ({ t: wall(d, hm), type, band, ...more }));
       await t.withAttrs({ events: [...t.attrs.events, ...evs] });
       const got = evs.map((e) => txt(rowAt(t, e.t, ".k-ev")?.querySelector(".blk")));
-      const ids = rows(t).map(txt).filter((x) => /\b[a-z_]+\.[a-z0-9_]+\b/.test(x));
       await t.push();
-      t.ok("auto rows word the engine's reason as the hero does, and never show an entity id", same(got, cases.map(([, on, w]) => `Auto mode ${on ? "on" : "off"}${w ? ` · ${w}` : ""}`)) && !ids.length, [got, ids]);
+      eq(t, "the switch has its rows, off and on; that nothing runs any more is no switch", got, ["Cadence switched off", "Cadence is back on", "Nothing scheduled"]);
     },
     async (t) => {
       const d = t.attrs.date, h = t.card.hass, base = h.config.time_zone, other = base === "Asia/Tokyo" ? "Europe/London" : "Asia/Tokyo";
@@ -1381,15 +1379,34 @@ const BY_SCENE = {
     },
     async (t) => {
       const n = t.calls.length;
+      t.advance(1000);
       t.$(".h-pill .h-power").click();
       await t.settle();
-      const cf = confirmEl(), asked = !!cf && t.calls.length === n && /Turn auto mode off/.test(cf.shadowRoot?.textContent || "");
+      const cf = confirmEl(), asked = !!cf && t.calls.length === n && same([".cf-title", ".cf-text", ".cf-go", ".cf-cancel"].map((q) => [...cf.shadowRoot.querySelectorAll(q)].map(txt).join("|")), ["Switch Cadence off?",
+        "Cadence stops changing lights and music. Everything stays as it is now; the light zones open up for hand control.", "Until I switch it back on|For the rest of today", "Cancel"]);
       cf?.shadowRoot.querySelector(".cf-go").click();
       await t.until(() => t.calls.length > n, 2000);
-      t.ok("power asks first, as Turn off auto did, then sends what it sent", asked && t.calls.length === n + 1 && same(t.calls[n], AUTO_OFF_CALL), [asked, t.calls.slice(n)]);
-      await t.until(() => t.attrs.auto_active === false, 2000);
-      t.S.auto_override = "none";
-      await t.push();
+      t.ok("power asks for how long, as Switch off does, then sends that", asked && t.calls.length === n + 1 && same(t.calls[n], OFF_CALL), [asked, t.calls.slice(n)]);
+      await t.until(() => !!t.attrs.paused && !t.card._busy, 3000); await t.settle();
+      // off, "for the rest of today", and on again: the strip (or tile) says which, and the strip has Switch on
+      const strip = () => [txt(t.$(".strip .s-name, .face.cad .t-name")), txt(t.$(".strip .s-sub, .face.cad .t-sub")), txt(t.$(".toast")), !!t.$(".panel"), t.$(".wrap").classList.contains("zopen")], got = [strip()];
+      t.S.off = switchedOff(true); await t.push(); got.push(strip().slice(0, 2));
+      if (!flags.tiles) {
+        const box = document.getElementById("ha"), was = box.style.cssText, cut = {};
+        for (const w of [430, 390, 374, 344]) {
+          Object.assign(box.style, { width: `${w}px`, maxWidth: "none" }); await t.settle();
+          const s = t.$(".strip .s-sub"), b = t.$(".strip .offbtn"), a = t.$(".strip .awaybtn");
+          cut[w] = [s.scrollWidth > s.clientWidth, b.scrollWidth > b.clientWidth, a.getBoundingClientRect().width >= 38 && inside(a.querySelector("ha-icon"), a), b.getBoundingClientRect().right <= t.$(".strip").getBoundingClientRect().right - 10];
+        }
+        box.style.cssText = was; await t.settle();
+        eq(t, "the strip's words, until when it is off, and Switch on are whole at every phone's width; the Away button gives way, and keeps its icon", cut, Object.fromEntries([344, 374, 390, 430].map((w) => [w, [false, false, true, true]])));
+      }
+      t.advance(1000);
+      const m = t.calls.length;
+      if (flags.tiles) t.card._switchOn(); else t.$(".strip .offbtn").click();
+      await t.until(() => !t.attrs.paused && !t.card._busy, 3000); await t.settle();
+      eq(t, "switched off: the zones, and a strip or tile that says until when; Switch on sends at once, and the panel is back", [got, t.calls.slice(m).map((c) => c.data), !!confirmEl(), !!t.$(".panel"), txt(t.$(".toast"))],
+        [[["Cadence", "Off", "Cadence is off", false, true], ["Cadence", "Off until 6:46 AM"]], [{ command: "switch", mode: "on" }], false, true, "Cadence is on"]);
     },
     async (t) => {   // the audio zones' names: as they are, or without the words of `hide_text`
       const a = t.attrs, h = t.card.hass, zones = { porch: "Living Audio Porch", hall: "LIVING AUDIO MainHall", all: "Living Audio", den: "Den Living Audio", phile: "Living Audiophile", under: "Living Audio_Foyer" };
@@ -1415,7 +1432,7 @@ const BY_SCENE = {
     },
     (t) => t.ok("the kicker says transitioning", /transitioning/i.test(txt(t.$(".h-kicker"))), txt(t.$(".h-kicker"))),
     kicker,
-    (t) => t.ok("the hold released: no Resume, no amber line, Turn off auto as before", !t.$(".h-resume, .h-pill, .h-hold") && txt(t.$(".h-top .offbtn")) === "Turn off auto", txt(t.$(".h-top"))),
+    (t) => t.ok("the hold released: no Resume, no amber line, Switch off as before", !t.$(".h-resume, .h-pill, .h-hold") && txt(t.$(".h-top .offbtn")) === "Switch off", txt(t.$(".h-top"))),
     (t) => {
       const l = t.$(".hero .h-icon")?.getAttribute("aria-label") || "";
       t.ok("the ring's label names the chapter and the minutes left, and still says what the button does", l === "Transitioning to Evening, 12 min left. Open Cadence", l);
@@ -1450,7 +1467,7 @@ const BY_SCENE = {
     async (t) => {
       t.advance(13 * 60000);   // 6:51 PM: the fade ended at 6:50; the card's own timer has to notice
       const gone = await t.until(() => !t.$(".h-ring"), 20000);
-      t.ok("past its end the ring goes by itself, the kicker is back and no timer is left", gone && txt(t.$(".h-kicker")) === "Auto mode" && !t.$(".hero .h-icon.ring")
+      t.ok("past its end the ring goes by itself, the kicker is back and no timer is left", gone && txt(t.$(".h-kicker")) === "Cadence" && !t.$(".hero .h-icon.ring")
         && !t.card._trT, [gone, txt(t.$(".h-kicker")), !!t.card._trT]);
     },
     async (t) => {
@@ -1472,18 +1489,27 @@ const BY_SCENE = {
       await t.push();
       t.ok("a hold during Away: the pill and the amber line, the away box stays", pill && (until ? /^Lights changed by hand Paused since .* · carries on in / : /^Lights changed by hand Paused since [^·]*$/).test(line) && box && /paused/i.test(kick) && !t.$(".h-pill"), [pill, line, box, kick]);
     },
-    (t) => t.ok("Away, no hold: Turn off auto with its label, as before", txt(t.$(".h-top .offbtn")) === "Turn off auto" && !t.$(".h-pill, .h-hold"), txt(t.$(".h-top"))),
+    (t) => t.ok("Away, no hold: Switch off with its label, as before", txt(t.$(".h-top .offbtn")) === "Switch off" && !t.$(".h-pill, .h-hold"), txt(t.$(".h-top"))),
     (t) => {
       if (!Q.has("fade")) return;
-      t.ok("away with a fade running: the kicker keeps its Away wording, the ring still draws", txt(t.$(".h-kicker")) === "Auto mode · away" && !!t.$(".h-ring"), txt(t.$(".h-kicker")));
+      t.ok("away with a fade running: the kicker keeps its Away wording, the ring still draws", txt(t.$(".h-kicker")) === "Cadence · away" && !!t.$(".h-ring"), txt(t.$(".h-kicker")));
     },
   ],
   quiet: [
     (t) => t.ok("no ring", !t.$(".h-ring"), "an .h-ring"),
     (t) => {
       const b = t.$(".h-top .offbtn");
-      t.ok("no hold: no pill, no amber line; the Turn off auto button with its label", !t.$(".h-pill, .h-resume, .h-power, .h-hold") && txt(b) === "Turn off auto"
-        && b.getAttribute("aria-label") === "Turn auto mode off for today", [txt(b), t.$(".h-pill, .h-resume, .h-power, .h-hold")?.className]);
+      t.ok("no hold: no pill, no amber line; the Switch off button with its label", !t.$(".h-pill, .h-resume, .h-power, .h-hold") && txt(b) === "Switch off"
+        && b.getAttribute("aria-label") === "Switch Cadence off", [txt(b), t.$(".h-pill, .h-resume, .h-power, .h-hold")?.className]);
+    },
+    async (t) => {   // the entity's own word: one that is not known is running; off without a word of until when; and off goes before a hold
+      const st = hass.states[EID], got = {}, held = { active: true, since: wall(t.attrs.date, "16:40"), until: null, reason: "" };
+      for (const [k, state, over] of [["unknown", "driving", {}], ["idle", "idle", { chapter: null, variant: null }], ["off", "off", {}], ["held", "off", { hold: held, paused: switchedOff(false) }]]) {
+        await t.withHass({ states: { ...hass.states, [EID]: { ...st, state, attributes: { ...st.attributes, ...over } } } });
+        got[k] = [!!t.$(".panel"), txt(t.$(".h-kicker")), txt(t.$(".h-name")), txt(t.$(".strip .s-sub")), !!t.$(".h-resume")];
+      }
+      await t.push();
+      eq(t, "the state is the entity's own word, and any that is not known is running", got, { unknown: [true, "Cadence", "Daytime", "", false], idle: [true, "Cadence", "Nothing scheduled now", "", false], off: [false, "", "", "Off", false], held: [false, "", "", "Off", false] });
     },
     (t) => t.ok("the hero still says when the lights fade off", /lights fade off at /.test(txt(t.$(".hero .pres"))), txt(t.$(".hero .pres"))),
     (t) => t.ok("six event rows (no afternoon hold)", rows(t, ".k-ev").length === 6, evText(t)),
@@ -1661,8 +1687,8 @@ const holdScene = [
   },
   (t) => {
     const b = holdBox(t), w = HOLD_WANT[t.scene];
-    t.ok("the kicker says Auto mode · paused, in the hold's amber, and the hero no longer says holding or changed by hand",
-      b.kick === "Auto mode · paused" && look(t.$(".h-kicker")).color === paint(t.$(".hero"), "var(--cad-hold)") && !/holding|changed by hand ·/i.test(txt(t.$(".hero"))) && /^Auto mode · paused$/.test(b.kick), [b.kick, txt(t.$(".hero"))]);
+    t.ok("the kicker says Cadence · paused, in the hold's amber, and the hero no longer says holding or changed by hand",
+      b.kick === "Cadence · paused" && look(t.$(".h-kicker")).color === paint(t.$(".hero"), "var(--cad-hold)") && !/holding|changed by hand ·/i.test(txt(t.$(".hero"))) && /^Cadence · paused$/.test(b.kick), [b.kick, txt(t.$(".hero"))]);
     t.ok("the box says what was changed, since when and until when, and what comes next", same([b.what, b.line, b.then], w), b);
   },
   (t) => {
@@ -1799,11 +1825,11 @@ BY_SCENE["hold-reason"] = [...holdScene,
   },
   async (t) => {
     await t.withAttrs({ hold: { active: false, since: null, until: null, reason: null, timed: false } });
-    t.ok("no hold: no box, no Resume, the kicker as before, Turn off auto", !t.$(".h-hold") && !t.$(".h-resume") && txt(t.$(".h-kicker")) === "Auto mode" && txt(t.$(".h-top .offbtn")) === "Turn off auto", [txt(t.$(".h-kicker")), !!t.$(".h-hold")]);
-    await t.withAttrs({ auto_active: false });
-    // with auto mode off the card draws no Cadence panel (the strip stands in): there must be a card, and no hold anywhere in it
+    t.ok("no hold: no box, no Resume, the kicker as before, Switch off", !t.$(".h-hold") && !t.$(".h-resume") && txt(t.$(".h-kicker")) === "Cadence" && txt(t.$(".h-top .offbtn")) === "Switch off", [txt(t.$(".h-kicker")), !!t.$(".h-hold")]);
+    await t.withAttrs({ paused: switchedOff(false) });
+    // switched off the card draws no Cadence panel (the strip stands in): there must be a card, and no hold anywhere in it
     const drawn = t.$(".strip-slot, .tiles, .switch");
-    t.ok("auto mode off: the card is drawn without its panel, no hold box, nothing paused", !!drawn && !t.$(".panel") && !t.$(".h-hold") && !/paused/i.test(txt(t.panel)), [!!drawn, !!t.$(".panel"), txt(drawn)]);
+    t.ok("switched off: the card is drawn without its panel, no hold box, nothing paused", !!drawn && !t.$(".panel") && !t.$(".h-hold") && !/paused/i.test(txt(t.panel)), [!!drawn, !!t.$(".panel"), txt(drawn)]);
     await t.push();
   },
 ];
@@ -1823,7 +1849,7 @@ const goTo = async (t, hhmm) => { t.advance(Date.parse(wall(today0, hhmm)) - Dat
 const eq = (t, name, got, want) => t.ok(name, same(got, want), got);
 BY_SCENE.ends = [
   (t) => eq(t, "a chapter with an end: it runs to that end, not to the next chapter, in the hero's bar too", [hero(t), cut(t, "7:00 AM", 1), curRow(t)],
-    [{ kick: "Auto mode", name: "Morning", bar: "7:00 AM to 9:30 AM" }, ["7:00 AM | Morning | since 7:00 AM · 1 h 30 min left"], "7:00 AM Morning"]),
+    [{ kick: "Cadence", name: "Morning", bar: "7:00 AM to 9:30 AM" }, ["7:00 AM | Morning | since 7:00 AM · 1 h 30 min left"], "7:00 AM Morning"]),
   (t) => {
     const f = t.$(".hero .p-fill");
     t.ok("the bar is filled by the chapter's own end: 1 h of 2 h 30 min", Math.abs(parseFloat(f?.style.width) - 40) < 0.5, f?.style.width);
@@ -1850,7 +1876,7 @@ BY_SCENE.ends = [
       "18:00": ["Dusk", null, "5:00 PM Dusk", ""],
       "22:15": ["Dusk", null, "5:00 PM Dusk", ""],
       "23:45": ["Daytime: all off", null, "*11:30 PM Daytime: all off", ""] });
-    if (!flags.tiles) eq(t, "... and what is next is said as ever", strip, ["Auto · next Morning 7:00 AM", "Auto · next Dusk 5:00 PM", "Auto · next Daytime: all off", "Auto · next Daytime: all off", "Auto · next Morning 7:00 AM"]);
+    if (!flags.tiles) eq(t, "... and what is next is said as ever", strip, ["Running · next Morning 7:00 AM", "Running · next Dusk 5:00 PM", "Running · next Daytime: all off", "Running · next Daytime: all off", "Running · next Morning 7:00 AM"]);
     eq(t, "Dusk waits to end: until the default starts, which may be from 10:00 PM on, then at any time; once ended, it was until then", pend, [
       ["5:00 PM | Dusk | since 5:00 PM · until Daytime: all off starts", "Now", "*~10:00 PM | Daytime: all off", "Tomorrow"],
       ["5:00 PM | Dusk | since 5:00 PM · until Daytime: all off starts", "Now", "*any time | Daytime: all off", "Tomorrow"],
@@ -1909,7 +1935,7 @@ BY_SCENE.ends = [
 
 /* Exterior's card */
 const EXT_RESUME = { domain: "script", service: "cadence_command", data: { command: "resume", storyline: "exterior" } };
-const EXT_AUTO_OFF = { domain: "script", service: "cadence_command", data: { command: "auto", mode: "off", storyline: "exterior" } };
+const EXT_OFF = { domain: "script", service: "cadence_command", data: { command: "switch", mode: "off", storyline: "exterior" } };
 const NO_FIELD = 'script.cadence_command does not pass "storyline" on yet: see the README';
 const extChecks = [
   (t) => t.ok("the card reads Exterior's entity and is of that storyline", t.card._sid === "exterior" && t.card._eid() === OTHER && hero(t).name === t.attrs.chapter.name && txt(t.$(".tpl-name, .tl-tpl")) === t.attrs.template,
@@ -1924,7 +1950,7 @@ const extChecks = [
 const TONIGHT = ["5:33 PM | Dusk | 5:33 PM, or sooner from 2:33 PM", "6:13 PM | Dark | with the sun · 4 h 17 min", "10:30 PM | Late | 2 h 30 min · 15 min fade", "1:00 AM | Small hours | 6 h 42 min · 10 min fade", "Tomorrow",
   "*>7:42 AM | Daytime: all off", ">5:34 PM | Dusk | 5:34 PM, or sooner from 2:34 PM", ">6:14 PM | Dark | with the sun · 4 h 16 min", ">10:30 PM | Late | at a set time · 15 min fade"];
 BY_SCENE["ext-day"] = [...extChecks,
-  (t) => eq(t, "the hero names the default, with no bar", hero(t), { kick: "Auto mode", name: "Daytime: all off", bar: null }),
+  (t) => eq(t, "the hero names the default, with no bar", hero(t), { kick: "Cadence", name: "Daytime: all off", bar: null }),
   (t) => eq(t, "the day: last night's Small hours, the default from sunrise, tonight's chapters, the one after midnight before Tomorrow, and the default again", lines(t),
     ["1:00 AM | Small hours | until 7:42 AM", "*7:42 AM | Daytime: all off", "7:42 AM | Sunrise", "Now", "5:13 PM | Sunset", ...TONIGHT]),
   async (t) => {   // tomorrow's last chapter: how long is known only on a day with nothing after midnight
@@ -1974,21 +2000,22 @@ BY_SCENE["ext-day"] = [...extChecks,
     await t.push();
     eq(t, "a chapter after midnight shows its music, and the card watches that player", got, ["Night sounds", true]);
   },
-  async (t) => {   // auto mode off
-    X.auto_override = "off"; await t.push();
-    const got = [offPanel(t), txt(t.$(".face.cad .s-name, .face.cad .t-name")), txt(t.$(".face.cad .s-sub, .face.cad .t-sub"))];
-    let said;
+  async (t) => {   // switched off
+    X.off = switchedOff(false); await t.push();
+    const top = () => [txt(t.$(".face.cad .s-name, .face.cad .t-name")), txt(t.$(".face.cad .s-sub, .face.cad .t-sub"))], got = [offPanel(t), ...top()];
+    X.off = switchedOff(true, "07:42"); await t.push(); got.push(offPanel(t).name, offPanel(t).why, ...top());
     t.advance(1000);
-    const on = await sent(t, async () => { t.$(".offbtn").click(); await t.settle(); t.card._sid = null; said = await yes(t); });
-    t.card._sid = "exterior"; await idle(t); await t.settle();
-    const back = [t.attrs.auto_override, hero(t).name];
-    X.auto_override = "off"; await t.push();
+    const on = await sent(t, () => t.$(".offbtn").click()), asked = !!confirmEl();
+    await idle(t); await t.settle();
+    const back = [X.off, hero(t).name, txt(t.$(".toast"))];
+    X.off = switchedOff(false); await t.push();
     const may = {};
     for (const [k, c] of [["basic", { controls: "basic" }], ["none", { controls: "none" }], ["readonly", { readonly: true }]]) { await t.withConfig(c); await t.push(); may[k] = !!t.$(".offbtn"); }
-    X.auto_override = "none"; await t.withConfig({}); await t.push();
-    eq(t, "auto mode off: Exterior's panel is still there, with Auto off, why, and Turn on auto; no bar, no chapter's name", got, [{ name: "Auto off", why: "Turned off for today", bar: false, button: "Turn on auto", rows: true }, "Exterior · Auto off", "Turned off for today"]);
-    eq(t, "Turn on auto asks by name, names Exterior, and is on again", [said, on.map((c) => c.data), back], ["Turn auto mode on for Exterior today?", [{ command: "auto", mode: "on", storyline: "exterior" }], ["on", "Daytime: all off"]]);
-    eq(t, "Turn on auto is offered with basic controls, not with none, nor on a readonly card", may, { basic: true, none: false, readonly: false });
+    X.off = null; await t.withConfig({}); await t.push();
+    eq(t, "switched off: Exterior's panel is still there, says so and until when, with Switch on; no bar, no chapter's name", got, [{ name: "Cadence is off", why: "Nothing changes by itself", bar: false, button: "Switch on", rows: true }, "Exterior", "Off",
+      "Cadence is off until 7:42 AM", "Nothing changes by itself until then", "Exterior", "Off until 7:42 AM"]);
+    eq(t, "Switch on asks nothing, names Exterior, and it is on again", [asked, on.map((c) => c.data), back], [false, [{ command: "switch", mode: "on", storyline: "exterior" }], [null, "Daytime: all off", "Cadence is on"]]);
+    eq(t, "Switch on is offered with basic controls, not with none, nor on a readonly card", may, { basic: true, none: false, readonly: false });
   },
   async (t) => {   // what opens elsewhere: only a pop-up that takes a storyline
     const open = window.openCadenceSheet, n = t.sheets.length, hash = location.hash;
@@ -2011,15 +2038,15 @@ BY_SCENE["ext-day"] = [...extChecks,
   },
 ];
 BY_SCENE["ext-dusk"] = [...extChecks,
-  (t) => eq(t, "Dusk runs, by light, from when it started", [hero(t), cut(t, "5:21 PM", 3), nextTag(t)], [{ kick: "Auto mode", name: "Dusk", bar: "5:21 PM to 6:13 PM" }, ["5:21 PM | Dusk | since 5:21 PM · 23 min left · by light", "Now", "6:13 PM | Dark | with the sun · 4 h 17 min"], ["6:13 PM Dark"]]),
+  (t) => eq(t, "Dusk runs, by light, from when it started", [hero(t), cut(t, "5:21 PM", 3), nextTag(t)], [{ kick: "Cadence", name: "Dusk", bar: "5:21 PM to 6:13 PM" }, ["5:21 PM | Dusk | since 5:21 PM · 23 min left · by light", "Now", "6:13 PM | Dark | with the sun · 4 h 17 min"], ["6:13 PM Dark"]]),
   (t) => t.ok("once it has started nothing says it may come sooner", !/sooner/.test(lines(t).slice(0, lines(t).indexOf("Tomorrow")).join()), lines(t)),
 ];
 BY_SCENE["ext-late"] = [...extChecks,
   (t) => eq(t, "Late runs until the chapter after midnight starts, which is next", [hero(t), cut(t, "10:30 PM", 5), nextTag(t)],
-    [{ kick: "Auto mode", name: "Late", bar: "10:30 PM to 1:00 AM" }, ["10:30 PM | Late | since 10:30 PM · 1 h 50 min left", "Now", "1:00 AM | Small hours | 6 h 42 min · 10 min fade", "Tomorrow", "*>7:42 AM | Daytime: all off"], ["1:00 AM Small hours"]]),
+    [{ kick: "Cadence", name: "Late", bar: "10:30 PM to 1:00 AM" }, ["10:30 PM | Late | since 10:30 PM · 1 h 50 min left", "Now", "1:00 AM | Small hours | 6 h 42 min · 10 min fade", "Tomorrow", "*>7:42 AM | Daytime: all off"], ["1:00 AM Small hours"]]),
 ];
 BY_SCENE["ext-small"] = [...extChecks,
-  (t) => eq(t, "last night's chapter runs from 1:00 AM until sunrise, by its bar too", [hero(t), curRow(t), txt(t.$(".tl > .carry"))], [{ kick: "Auto mode", name: "Small hours", bar: "1:00 AM to 7:42 AM" }, "1:00 AM Small hours", ""]),
+  (t) => eq(t, "last night's chapter runs from 1:00 AM until sunrise, by its bar too", [hero(t), curRow(t), txt(t.$(".tl > .carry"))], [{ kick: "Cadence", name: "Small hours", bar: "1:00 AM to 7:42 AM" }, "1:00 AM Small hours", ""]),
   (t) => eq(t, "the day from there: the default at sunrise, then today's own chapters, and tonight's Small hours, which is not the next one", [lines(t), nextTag(t)],
     [["1:00 AM | Small hours | since 1:00 AM · 5 h 42 min left", "Now", "*7:42 AM | Daytime: all off", "7:42 AM | Sunrise", "5:13 PM | Sunset", ...TONIGHT], []]),
   async (t) => {   // the journal says nothing of it: the carry-over's own `since`
@@ -2042,8 +2069,8 @@ BY_SCENE["ext-small"] = [...extChecks,
     await goTo(t, "07:43"); const day = [hero(t), curRow(t), nextTag(t)];
     await goTo(t, "02:00");
     eq(t, "at 12:20 AM last evening's Late runs on, and last night's Small hours is still to come: next at 1:00 AM, its length not claimed", night,
-      [{ kick: "Auto mode", name: "Late", bar: null }, "← Late from yesterday runs until 1:00 AM", ["Now", "1:00 AM | Small hours | at a set time · 10 min fade", "7:42 AM | Sunrise", "5:13 PM | Sunset"], ["1:00 AM Small hours"]]);
-    eq(t, "at sunrise the default takes over", [last, day], [[{ kick: "Auto mode", name: "Small hours", bar: "1:00 AM to 7:42 AM" }, "1:00 AM Small hours"], [{ kick: "Auto mode", name: "Daytime: all off", bar: null }, "*7:42 AM Daytime: all off", ["5:33 PM Dusk"]]]);
+      [{ kick: "Cadence", name: "Late", bar: null }, "← Late from yesterday runs until 1:00 AM", ["Now", "1:00 AM | Small hours | at a set time · 10 min fade", "7:42 AM | Sunrise", "5:13 PM | Sunset"], ["1:00 AM Small hours"]]);
+    eq(t, "at sunrise the default takes over", [last, day], [[{ kick: "Cadence", name: "Small hours", bar: "1:00 AM to 7:42 AM" }, "1:00 AM Small hours"], [{ kick: "Cadence", name: "Daytime: all off", bar: null }, "*7:42 AM Daytime: all off", ["5:33 PM Dusk"]]]);
   },
   async (t) => {   // a gap in the night, filled by the night's own default: carried, from 12:30 AM
     const d = t.attrs.date, co = { chapter_id: DEFAULT.id, name: DEFAULT.name, color: DEFAULT.color, until: wall(d, "03:00"), since: wall(d, "00:30") };
@@ -2063,10 +2090,10 @@ BY_SCENE["ext-small"] = [...extChecks,
 ];
 BY_SCENE["ext-dry"] = [...extChecks,
   async (t) => {
-    X.auto_override = "off"; await t.push();
+    X.off = switchedOff(false); await t.push();
     const got = [offPanel(t).name, txt(t.$(".hero .dry")), inside(t.$(".hero .dry") || t.$(".h-icon"), t.$(".hero"))];
-    X.auto_override = "none"; await t.push();
-    eq(t, "and with its auto mode off as well", got, ["Auto off", "Dry run", true]);
+    X.off = null; await t.push();
+    eq(t, "and switched off as well", got, ["Cadence is off", "Dry run", true]);
   },
   (t) => t.ok("Exterior alone in a dry run: the chip is in its panel", txt(t.$(".hero .dry")) === "Dry run", txt(t.$(".hero"))),
 ];
@@ -2083,7 +2110,7 @@ BY_SCENE["ext-missing"] = [
     t.ok("... and back", open && !t.$(".wrap").classList.contains("zopen"), open);
   },
   async (t) => {
-    const h = t.card.hass, there = { entity_id: OTHER, state: "auto", attributes: exteriorDay()[1] }, got = [];
+    const h = t.card.hass, there = { entity_id: OTHER, state: "running", attributes: exteriorDay() }, got = [];
     for (const [state, attributes] of [["unavailable", { friendly_name: "Cadence (Outside)" }], ["unknown", {}]]) { await t.withHass({ states: { ...h.states, [OTHER]: { entity_id: OTHER, state, attributes } } }); got.push(txt(t.$(".panel"))); }
     await t.withHass({ states: { ...h.states, [OTHER]: there } });
     got.push(hero(t).name);
@@ -2099,16 +2126,16 @@ BY_SCENE["ext-missing"] = [
       ["Outside is not running", "Exterior is not running", "Daytime: all off", "Exterior is not running", "The outside lights is not running", false, "Cadence Status sensor not found"]);
   },
 ];
-// a storyline's panel while its auto mode is off
+// a storyline's panel while it is switched off
 const offPanel = (t) => ({ name: txt(t.$(".hero .h-name")), why: txt(t.$(".hero .h-why")), bar: !!t.$(".hero .prog"), button: txt(t.$(".h-top .offbtn")), rows: rows(t).length > 5 });
 // one press, and what the card sent for it
 const sent = async (t, act) => { const n = t.calls.length; await act(); await t.until(() => t.calls.length > n, 1500); return t.calls.slice(n); };
-const yes = async (t) => { await t.settle(); const c = confirmEl(), said = txt(c?.shadowRoot.querySelector(".cf-title")); c?.shadowRoot.querySelector(".cf-go").click(); return said; };
+const yes = async (t, way = 0) => { await t.settle(); const c = confirmEl(), said = txt(c?.shadowRoot.querySelector(".cf-title")); c?.shadowRoot.querySelectorAll(".cf-go")[way].click(); return said; };   // (way: which of several)
 const idle = (t) => t.until(() => !t.card._busy, 8000);
 const sheetEl = (k = "templates") => document.querySelector(`station-cadence-${k}`);
 BY_SCENE["ext-hold"] = [...extChecks,
-  (t) => eq(t, "on hold: the box and Resume, as for the first storyline", [hero(t), holdBox(t)], [{ kick: "Auto mode · paused", name: "Dark", bar: "6:13 PM to 10:30 PM" },
-    { kick: "Auto mode · paused", what: "Lamp A changed at a wall control", line: "Paused since 7:40 PM · carries on in 2 h 30 min", then: "Then Late starts at 10:30 PM" }]),
+  (t) => eq(t, "on hold: the box and Resume, as for the first storyline", [hero(t), holdBox(t)], [{ kick: "Cadence · paused", name: "Dark", bar: "6:13 PM to 10:30 PM" },
+    { kick: "Cadence · paused", what: "Lamp A changed at a wall control", line: "Paused since 7:40 PM · carries on in 2 h 30 min", then: "Then Late starts at 10:30 PM" }]),
   async (t) => {
     X.mute = true;
     const got = await sent(t, () => t.$(".h-resume").click());
@@ -2130,11 +2157,12 @@ BY_SCENE["ext-hold"] = [...extChecks,
   async (t) => {
     t.advance(1000);
     let said;
-    const got = await sent(t, async () => { t.$(".h-power").click(); await t.settle(); t.card._sid = null; said = await yes(t); });   // the storyline shown changes while it asks
+    const got = await sent(t, async () => { t.$(".h-power").click(); await t.settle(); t.card._sid = null; said = await yes(t, 1); });   // the storyline shown changes while it asks
     t.card._sid = "exterior";
     await idle(t);
-    X.auto_override = "none"; await t.push();
-    eq(t, "Turn off auto asks by name, and names Exterior though another storyline shows by the time of the answer", [said, got], ["Turn auto mode off for Exterior today?", [EXT_AUTO_OFF]]);
+    const heard = [X.off && X.off.until.slice(11, 16), txt(t.$(".toast"))];
+    X.off = null; await t.push();
+    eq(t, "Switch off asks by name, and names Exterior though another storyline shows by the time of the answer", [said, got.map((c) => c.data), heard], ["Switch Cadence off for Exterior?", [{ ...EXT_OFF.data, mode: "off_today" }], ["07:42", "Cadence is off until 07:42"]]);
   },
   async (t) => {
     t.advance(1000);
@@ -2248,7 +2276,7 @@ BY_SCENE["ext-hold"] = [...extChecks,
   },
   async (t) => {   // the first storyline's card beside it: as ever
     await t.withConfig({ storyline: undefined });
-    const st = hass.states, a = st[FIRST].attributes, held = { ...st, [FIRST]: { ...st[FIRST], attributes: { ...a, hold: { active: true, since: wall(today0, "19:40"), until: null, reason: "" } } } };
+    const st = hass.states, a = st[FIRST].attributes, held = { ...st, [FIRST]: withA(st[FIRST], { hold: { active: true, since: wall(today0, "19:40"), until: null, reason: "" } }) };
     for (const services of [hass.services, undefined]) {
       t.advance(1000);
       await t.withHass({ states: held, services });
@@ -2259,7 +2287,7 @@ BY_SCENE["ext-hold"] = [...extChecks,
     await t.withHass({ states: held });
     let said;
     const off = await sent(t, async () => { t.$(".h-power").click(); said = await yes(t); }); await idle(t);
-    S.auto_override = "none"; t.advance(1000); await t.push();
+    S.off = null; t.advance(1000); await t.push();
     t.$(".tpl:not(.awy)").click(); await t.settle();
     const el = sheetEl(), title = txt(el.shadowRoot.querySelector(".sh-title"));
     [...el.shadowRoot.querySelectorAll(".item")].find((b) => /Open Day/.test(txt(b))).click(); await el.updateComplete;
@@ -2267,8 +2295,8 @@ BY_SCENE["ext-hold"] = [...extChecks,
     await t.until(() => !sheetEl(), 4000);
     const n = t.sheets.length; t.$(".skip").click();
     await t.withConfig({});
-    eq(t, "... and so are its Turn off auto, its template sheet and its Skip ahead", [said, off, title, tpl, t.sheets.slice(n).map((o) => Object.keys(o).join())],
-      ["Turn auto mode off for today?", [AUTO_OFF_CALL], "Today's template", [{ domain: "script", service: "cadence_command", data: { command: "template", template_id: "open_day", fade_minutes: 0 } }], ["tab,from"]]);
+    eq(t, "... and so are its Switch off, its template sheet and its Skip ahead", [said, off, title, tpl, t.sheets.slice(n).map((o) => Object.keys(o).join())],
+      ["Switch Cadence off?", [OFF_CALL], "Today's template", [{ domain: "script", service: "cadence_command", data: { command: "template", template_id: "open_day", fade_minutes: 0 } }], ["tab,from"]]);
   },
   async (t) => {   // controls: what the card offers
     const seen = () => ({ resume: !!t.$(".h-resume"), off: !!t.$(".h-power, .offbtn"), skip: !!t.$(".skip"), tpl: t.$(".tpl:not(.awy)")?.tagName || txt(t.$(".tl-tpl")), away: !!t.$(".awy") });
@@ -2277,10 +2305,10 @@ BY_SCENE["ext-hold"] = [...extChecks,
     for (const controls of ["full", "basic", "none"]) {
       await t.withConfig({ controls });
       await t.push(); got[controls] = [seen()];
-      await t.withHass({ states: { ...st, [OTHER]: { ...st[OTHER], attributes: { ...st[OTHER].attributes, away, hold: { active: false } } } } });
+      await t.withHass({ states: { ...st, [OTHER]: withA(st[OTHER], { away, hold: { active: false } }) } });
       got[controls].push([!!t.$(".offbtn"), !!t.$(".awaybox"), t.$$(".awaybox button").length, !!t.$(".awy")]);
       if (controls !== "full") { t.card._openTemplates(); t.card._openAway(); t.card._awayNow(); await t.card._awayEnd(); }
-      if (controls === "none") { t.card._resume(); await t.card._autoOff(); }
+      if (controls === "none") { t.card._resume(); t.card._switchOn(); await t.card._switchOff(); }
       await t.settle();
       got[controls].push([!!sheetEl(), !!sheetEl("away"), !!confirmEl(), t.calls.length - n]);
       await t.push();
@@ -2290,7 +2318,7 @@ BY_SCENE["ext-hold"] = [...extChecks,
     got.readonly = [!!t.$(".h-resume"), ...[".h-power", ".skip", ".awy"].map((q) => { const e = t.$(q); return !!e && look(e).display !== "none"; })];
     await t.withConfig({}); await t.push();
     const no = [false, false, false, 0];
-    eq(t, "controls: full offers everything, basic Resume and Turn off auto, none only shows; a readonly card Resume alone", got, {
+    eq(t, "controls: full offers everything, basic Resume and the switch, none only shows; a readonly card Resume alone", got, {
       full: [{ resume: true, off: true, skip: true, tpl: "BUTTON", away: false }, [true, true, 3, true], no],
       basic: [{ resume: true, off: true, skip: false, tpl: "Evenings", away: false }, [true, true, 0, false], no],
       none: [{ resume: false, off: false, skip: false, tpl: "Evenings", away: false }, [false, true, 0, false], no], readonly: [true, false, false, false] });
@@ -2427,7 +2455,7 @@ const dryCheck = async (t) => {
       if (e.querySelector(".mk-d").getBoundingClientRect().right > box.right - brace + 0.5 || [...e.querySelectorAll(".mk-n, .mk-d")].some((x) => x.scrollWidth > x.clientWidth)) got.cut.push([w, txt(e)]); });
   }
   ha.style.cssText = was;
-  await t.withOther({ dry_run: true, auto_active: false }); got.off = txt(names().pop());
+  await t.withOther({ dry_run: true, paused: switchedOff(false) }); got.off = txt(names().pop());
   await t.withOther({ dry_run: false }); got.over = names().map(txt).join() === plain.join() && !t.$(".mk-d");
   await t.push();
   return got;
@@ -2435,7 +2463,7 @@ const dryCheck = async (t) => {
 BY_SCENE["both-lines"] = [...bothChecks, reachCheck,
   async (t) => {
     eq(t, "Exterior in a dry run: each of its lines says so, small and quiet, whole at 430, 390 and 360 px; not when it is over", await dryCheck(t),
-      { cut: [], said: Array(6).fill(true), look: [true, true, 400, true], label: "Exterior: Dusk, 5:21 PM · dry run. Open Exterior", off: "Exterior · Small hours · auto off · dry run", over: true });
+      { cut: [], said: Array(6).fill(true), look: [true, true, 400, true], label: "Exterior: Dusk, 5:21 PM · dry run. Open Exterior", off: "Exterior · Small hours · off · dry run", over: true });
   },
   (t) => eq(t, "Exterior's starts of today and tonight stand at their own times in Station's timeline, before Tomorrow", lines(t).slice(0, lines(t).indexOf("Tomorrow")), woven(LINES)),
   (t) => {
@@ -2487,21 +2515,22 @@ BY_SCENE["both-lines"] = [...bothChecks, reachCheck,
     const boom = { toString() { throw new Error("a start that cannot be read"); } };
     await t.withOther({ timeline: [{ ...a.timeline[0], start: boom, nominal: boom }] }); got.broken = [count(), ownRows(t).length > 10, cardErrors.length - n];
     await t.withOther({ timeline: [a.timeline[0], { ...a.timeline[1], kind: "asleep", pending: true, start: null, latest: wall(a.date, "20:00") }, { ...a.timeline[2], kind: "asleep", pending: true, start: null, nominal: wall(a.date, "17:30"), latest: null }], next: null }); got.waits = lines(t).filter((l) => /^\+(~|any)/.test(l));
-    await t.withOther({ auto_active: false }); got.off = lines(t).filter((l) => /^\+(5|6|10)/.test(l));
+    await t.withOther({ paused: switchedOff(false) }); got.off = lines(t).filter((l) => /^\+(5|6|10)/.test(l));
+    await t.withOther({ paused: { since: wall(a.date, "17:00"), until: wall(a.date, "20:00") } }); got.until = lines(t).filter((l) => /^\+(5|6|10)/.test(l));   // (never so in the evening: to see that it goes by the time)
     await t.withConfig({ storylines: [{ id: "exterior", show: "none" }] }); await t.push(); got.none = [count(), t.$$(".segs .seg").length];
     await t.withConfig({ readonly: true }); got.readonly = [count(), t.$$(".k-mk button, .segs").length];
     await t.withConfig({}); await t.push();
-    eq(t, "no rows of a storyline that is not running, or that is on another day for a moment, or whose day cannot be read (Station's stay); a waiting start says so; what will not come while its auto mode is off says that", got, {
+    eq(t, "no rows of a storyline that is not running, or that is on another day for a moment, or whose day cannot be read (Station's stay); a waiting start says so; what will not come while it is off says that, and what comes after it does not", got, {
       missing: 0, unavailable: 0, otherDay: 0, broken: [0, true, 1], waits: ["+any time | Exterior · Late", "+~6:13 PM | Exterior · Dark"],
-      off: ["+5:21 PM | Exterior · Dusk", "+6:13 PM | Exterior · Dark · auto off", "+10:30 PM | Exterior · Late · auto off"], none: [0, 2], readonly: [6, 0] });
+      off: ["+5:21 PM | Exterior · Dusk", "+6:13 PM | Exterior · Dark · off", "+10:30 PM | Exterior · Late · off"], until: ["+5:21 PM | Exterior · Dusk", "+6:13 PM | Exterior · Dark · off", "+10:30 PM | Exterior · Late"], none: [0, 2], readonly: [6, 0] });
   },
   async (t) => {
     const h = t.card.hass, st = h.states[OTHER], a = st.attributes, d = a.date, rowsOn = (over) => a.timeline.map((r) => (r.id === "dark" ? { ...r, ...over } : r));
-    const other = (over) => ({ ...h, states: { ...h.states, [OTHER]: { ...st, attributes: { ...a, ...over } } } }), sees = (over) => t.card._relevant(h, other(over));
+    const other = (over) => ({ ...h, states: { ...h.states, [OTHER]: withA(st, over) } }), sees = (over) => t.card._relevant(h, other(over));
     const quiet = { nothing: {}, sky: { sky: "dark", weather: "rainy", scenes: ["x"] }, look: { variant: { key: "b", label: "B" } }, answer: { last_command: { command: "resume", ok: true, at: d } }, template: { templates: [], template: "Other" }, motion: { events: [...a.events, { t: wall(d, "17:49"), type: "lights_on", band: "lit" }], motion: true },
-      presence: { presence: { state: "in_use" }, away: null }, reason: { auto_reason: "schedule window" }, music: { timeline: rowsOn({ music: [{ kind: "pause" }], fade: 3 }) } };
+      presence: { presence: { state: "in_use" }, away: null }, switched: { template_reason: "x", ha_connected: true }, music: { timeline: rowsOn({ music: [{ kind: "pause" }], fade: 3 }) } };
     const drawn = { time: { timeline: rowsOn({ start: wall(d, "18:20"), nominal: wall(d, "18:20") }) }, name: { timeline: rowsOn({ name: "Night" }) }, colour: { timeline: rowsOn({ color: "#000000" }) }, end: { timeline: rowsOn({ end: wall(d, "19:00"), end_pending: false }) }, night: { after_midnight: undefined },
-      began: { events: [...a.events, { t: wall(d, "17:49"), type: "chapter", id: "x", name: "X" }] }, runs: { chapter: { ...a.chapter, name: "X" } }, beneath: { beneath: undefined }, next: { next: null }, hold: { hold: { active: true, until: wall(d, "18:00") } }, off: { auto_active: false }, dry: { dry_run: true }, called: { friendly_name: "Cadence (Outside)" }, day: { date: addDays(d, 1) } };
+      began: { events: [...a.events, { t: wall(d, "17:49"), type: "chapter", id: "x", name: "X" }] }, runs: { chapter: { ...a.chapter, name: "X" } }, beneath: { beneath: undefined }, next: { next: null }, hold: { hold: { active: true, until: wall(d, "18:00") } }, off: { paused: switchedOff(false) }, dry: { dry_run: true }, called: { friendly_name: "Cadence (Outside)" }, day: { date: addDays(d, 1) } };
     const ask = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, sees(v)])), all = (o, v) => Object.fromEntries(Object.keys(o).map((k) => [k, v]));
     const got = [ask(quiet), ask(drawn), t.card._relevant(h, { ...h, states: { ...h.states, [FIRST]: { ...h.states[FIRST] } } }), t.card._relevant(h, { ...h, states: { ...h.states, [OTHER]: { ...st, state: "unavailable", attributes: { friendly_name: a.friendly_name } } } })];
     t.card._show("exterior"); await t.settle();
@@ -2529,7 +2558,7 @@ const unsaidEnd = async (t, read, sel) => {
 BY_SCENE["both-lane"] = [...bothChecks,
   async (t) => {
     eq(t, "Exterior in a dry run: the lane's names say so, small and quiet beside a bold one too, whole at 430, 390 and 360 px; not when it is over", await dryCheck(t),
-      { cut: [], said: Array(6).fill(true), look: [true, true, 400, true], label: "Exterior: Dusk, 5:21 PM · dry run. Open Exterior", off: "Exterior · Small hours · auto off · dry run", over: true });
+      { cut: [], said: Array(6).fill(true), look: [true, true, 400, true], label: "Exterior: Dusk, 5:21 PM · dry run. Open Exterior", off: "Exterior · Small hours · off · dry run", over: true });
     await goTo(t, "00:20"); await t.withOther({ dry_run: true }); const top = lines(t)[0]; await goTo(t, "17:50");
     t.ok("... at the top of the lane as well", top === "+ | Exterior · Late · dry run", top);
   },
@@ -2575,14 +2604,14 @@ BY_SCENE["both-lane"] = [...bothChecks,
     await t.withOther({ beneath: undefined, events: [], after_midnight: undefined, chapter: { id: "late", name: "Late", color: "#8e7cc3", start: wall(addDays(a.date, -1), "22:30"), kind: "clock" }, carry_over: { chapter_id: "late", name: "Late", color: "#8e7cc3", until: wall(a.date, "01:00") },
       timeline: [{ ...a.timeline[2] }], next: { id: "late", name: "Late", at: wall(a.date, "22:30"), pending: false } });
     const night1 = lanes(t).slice(0, 5);
-    await t.withOther({ auto_active: false });
+    await t.withOther({ paused: switchedOff(false) });
     const off = lanes(t).slice(11, 16);
     await t.withOther(null);
     const gone = [t.$$(".lane").length, ownRows(t).length > 10];
     await t.push();
     t.ok("... or part of the way to the next start when no row stands between, never up to it", half[0] === "6:29 PM" && half[1] > 0.35 && half[1] < 0.65 && soon[1] > 0.05 && soon[1] < 0.35, [half, soon]);
     eq(t, "one from last evening stops at its end as well", night1, [" ^Late", "12:00 AM Late", "12:22 AM Late", "12:23 AM Late", "3:57 AM -"]);
-    eq(t, "Exterior's auto mode off: its lane stops at Now, for nothing of what follows will come", off, ["4:45 PM (off)", "5:21 PM ^Dusk", "Now -", "6:13 PM -", "6:30 PM -"]);
+    eq(t, "Exterior switched off: its lane stops at Now, for nothing of what follows will come", off, ["4:45 PM (off)", "5:21 PM ^Dusk", "Now -", "6:13 PM -", "6:30 PM -"]);
     eq(t, "what runs from last evening has its name at the top, with no time", night, [[" ^Late", "12:00 AM Late", "Now Late", "1:00 AM ^Small", "7:00 AM -"], ["+ | Exterior · Late", "12:00 AM | Nightlight | since 12:00 AM · 6 h 40 min left", "Now", "+1:00 AM | Exterior · Small hours", "7:00 AM | Morning | 1 h 30 min · 20 min fade"]]);
     eq(t, "a chapter that ends with nothing after it: its stretch stops at the first row past its end", end, ["Now Dusk", "6:13 PM ^Dark", "6:30 PM -", "10:30 PM ^Late", "~11:00 PM Late"]);
     eq(t, "Exterior not running: no lane, no room kept for one", gone, [0, true]);
@@ -2596,15 +2625,15 @@ BY_SCENE["both-switch"] = [...bothChecks,
     await press(t, "Exterior"); await scrolled(t);
     const got = [segs(t), hero(t), txt(t.$(".tpl-name")), marks(t).length, curRow(t), top() === was, centred(t)];
     await press(t, "Station"); await scrolled(t);
-    eq(t, "a press shows Exterior in the whole panel: hero, template, timeline, Now in its middle; the top of the card stays Station's", got, [["Station", "[Exterior"], { kick: "Auto mode", name: "Dusk", bar: "5:21 PM to 6:13 PM" }, "Evenings", 0, "5:21 PM Dusk", true, true]);
+    eq(t, "a press shows Exterior in the whole panel: hero, template, timeline, Now in its middle; the top of the card stays Station's", got, [["Station", "[Exterior"], { kick: "Cadence", name: "Dusk", bar: "5:21 PM to 6:13 PM" }, "Evenings", 0, "5:21 PM Dusk", true, true]);
     eq(t, "and back", [segs(t), hero(t).name, txt(t.$(".tpl-name")), centred(t)], [["[Station", "Exterior"], "Daytime", "Weekday", true]);
   },
   async (t) => {   // whose the commands are
     const data = async (act) => (await sent(t, act)).map((c) => c.data), off = async () => { t.$(".offbtn").click(); said.push(await yes(t)); }, said = [], got = [];
-    for (const [name, X0] of [["Station", S], ["Exterior", X]]) { t.advance(1000); await press(t, name); got.push(await data(off)); await idle(t); await t.settle(); got.push(txt(t.$(".toast"))); X0.auto_override = "none"; await t.push(); }
+    for (const [name, X0] of [["Station", S], ["Exterior", X]]) { t.advance(1000); await press(t, name); got.push(await data(off)); await idle(t); await t.settle(); got.push(txt(t.$(".toast"))); X0.off = null; await t.push(); }
     await press(t, "Station");
-    eq(t, "each command names the storyline shown, and the first one's nothing; the prompt says which", [got, said], [[[{ command: "auto", mode: "off" }], "Auto mode off for today", [{ command: "auto", mode: "off", storyline: "exterior" }], "Auto mode off for today"],
-      ["Turn auto mode off for Station today?", "Turn auto mode off for Exterior today?"]]);
+    eq(t, "each command names the storyline shown, and the first one's nothing; the prompt says which", [got, said], [[[{ command: "switch", mode: "off" }], "Cadence is off", [{ command: "switch", mode: "off", storyline: "exterior" }], "Cadence is off"],
+      ["Switch Cadence off for Station?", "Switch Cadence off for Exterior?"]]);
   },
   async (t) => {   // the switch is pressed while a command waits for its answer
     t.advance(1000); t.card._toastMsg = null;
@@ -2613,12 +2642,12 @@ BY_SCENE["both-switch"] = [...bothChecks,
     const n = await sent(t, async () => { t.$(".offbtn").click(); await yes(t); });
     await press(t, "Station");
     t.advance(1000);
-    S.last_command = { command: "auto", ok: true, message: "Station's own answer", at: new Date().toISOString() }; await t.push();
+    S.last_command = { command: "switch", ok: true, message: "Station's own answer", at: new Date().toISOString() }; await t.push();
     await new Promise((r) => setTimeout(r, 600));
     const waiting = [t.card._busy, txt(t.$(".toast"))];
-    X.mute = false; exteriorCommand({ command: "auto", mode: "off" }); await idle(t); await t.settle();
+    X.mute = false; exteriorCommand({ command: "switch", mode: "off" }); await idle(t); await t.settle();
     const heard = txt(t.$(".toast"));
-    X.auto_override = "none"; await t.push();
+    X.off = null; await t.push();
     // and the other way, with a refusal and with no answer at all
     t.advance(1000);
     await press(t, "Exterior");
@@ -2627,7 +2656,7 @@ BY_SCENE["both-switch"] = [...bothChecks,
     const refused = txt(t.$(".toast"));
     await t.push();
     eq(t, "a command sent before the switch keeps its storyline and its answer, and the message says whose it is", [n.map((c) => c.data), waiting, heard, refused],
-      [[{ command: "auto", mode: "off", storyline: "exterior" }], [true, ""], "Exterior: Auto mode off for today", `Exterior: ${NO_FIELD}`]);
+      [[{ command: "switch", mode: "off", storyline: "exterior" }], [true, ""], "Exterior: Cadence is off", `Exterior: ${NO_FIELD}`]);
   },
   async (t) => {   // a sheet that is open when the switch is pressed stays the one it was
     t.advance(1000);
@@ -2700,28 +2729,33 @@ BY_SCENE["both-switch"] = [...bothChecks,
 BY_SCENE["both-off"] = [...bothChecks,
   (t) => {
     const s = t.$(".segs"), below = t.$(".strip, .harness-none") || t.$(".zones");
-    eq(t, "Station's auto mode is off: the switch stands above the strip (or under the tiles), the zones are open", [segs(t), before(s, below), s.getBoundingClientRect().bottom <= below.getBoundingClientRect().top + 1, !!t.$(".panel"), t.$(".wrap").classList.contains("zopen"), flags.tiles ? "" : txt(t.$(".strip .s-name"))],
-      [["[Station", "Exterior"], true, true, false, true, flags.tiles ? "" : "Station · Auto off"]);
+    eq(t, "Station is switched off: the switch between the two stands above the strip (or under the tiles), the zones are open", [segs(t), before(s, below), s.getBoundingClientRect().bottom <= below.getBoundingClientRect().top + 1, !!t.$(".panel"), t.$(".wrap").classList.contains("zopen"), flags.tiles ? "" : txt(t.$(".strip .s-text"))],
+      [["[Station", "Exterior"], true, true, false, true, flags.tiles ? "" : "Station Off"]);
   },
   async (t) => {
     await press(t, "Exterior"); await scrolled(t);
     const z = t.$(".zones"), p = t.$(".panel").getBoundingClientRect();
-    const got = [segs(t), hero(t).name, t.$$(".segs").length, z.hasAttribute("inert"), t.$(".wrap").classList.contains("zopen"), centred(t), flags.tiles ? "" : txt(t.$(".strip .s-name"))], seen = p.height > 300 && (!!flags.tiles || t.$(".strip").getBoundingClientRect().height > 40);
+    const got = [segs(t), hero(t).name, t.$$(".segs").length, z.hasAttribute("inert"), t.$(".wrap").classList.contains("zopen"), centred(t), flags.tiles ? "" : txt(t.$(".strip .s-text"))], seen = p.height > 300 && (!!flags.tiles || t.$(".strip").getBoundingClientRect().height > 40);
     if (!flags.tiles) { const n = t.sheets.length; t.$(".strip").click(); got.push(Object.keys(lastOf(t.sheets.slice(n)) || {}).join()); }
     t.advance(1000);
-    const off = (await sent(t, async () => { t.$(".offbtn").click(); await yes(t); })).map((c) => c.data); await idle(t); await t.settle();
+    const off = (await sent(t, async () => { t.$(".panel .offbtn").click(); await yes(t); })).map((c) => c.data); await idle(t); await t.settle();
     const both = offPanel(t).name;
-    X.auto_override = "none"; await t.push();
+    X.off = null; await t.push();
+    if (!flags.tiles) {   // Station's own switch, in the strip, while Exterior shows
+      t.advance(1000); const n = t.sheets.length, on = (await sent(t, () => t.$(".strip .offbtn").click())).map((c) => c.data); await idle(t); await t.settle();
+      const now = [S.off, t.sheets.length - n, segs(t), txt(t.$(".toast"))]; S.off = switchedOff(false); await t.push();
+      eq(t, "Switch on in the strip is Station's though Exterior shows, and opens nothing", [on, now], [[{ command: "switch", mode: "on" }], [null, 0, ["Station", "[Exterior"], "Station: Cadence is on"]]);
+    }
     await press(t, "Station");
-    eq(t, "Exterior's panel can be shown all the same, the zones folded, the strip still Station's and opening Station's pop-up", got, [["Station", "[Exterior"], "Dusk", 1, true, false, true, flags.tiles ? "" : "Station · Auto off", ...(flags.tiles ? [] : ["tab,from"])]);
+    eq(t, "Exterior's panel can be shown all the same, the zones folded, the strip still Station's and opening Station's pop-up", got, [["Station", "[Exterior"], "Dusk", 1, true, false, true, flags.tiles ? "" : "Station Off", ...(flags.tiles ? [] : ["tab,from"])]);
     t.ok("... with the room it needs", seen, p.height);
-    eq(t, "its commands are Exterior's; with both off its panel says Auto off", [off, both], [[{ command: "auto", mode: "off", storyline: "exterior" }], "Auto off"]);
+    eq(t, "its commands are Exterior's; with both off its panel says so", [off, both], [[{ command: "switch", mode: "off", storyline: "exterior" }], "Cadence is off"]);
     eq(t, "and back to the zones", [!!t.$(".panel"), t.$(".wrap").classList.contains("zopen")], [false, true]);
   },
-  async (t) => {   // the wide tile, which does not swap while Station's auto mode is off
+  async (t) => {   // the wide tile, which does not swap while Station is off
     if (!flags.tiles) return;
     const tile = () => { const w = t.$(".tile.wide"), seen = [...w.querySelectorAll(".face")].filter((f) => f.getAttribute("aria-hidden") === "false"); return [seen.map((f) => txt(f.querySelector(".t-name"))).join(), w.getAttribute("aria-label"), w.classList.contains("flip")]; };
-    const got = {}, says = ["Station · Auto off", "Station · Auto off, Turned off for today. Open Cadence", true];
+    const got = {}, says = ["Station", "Station, Off. Open Cadence", true];
     got.station = tile();
     await press(t, "Exterior"); got.exterior = tile();
     const n = t.sheets.length; t.$(".tile.wide").click(); await t.settle();
@@ -2730,7 +2764,7 @@ BY_SCENE["both-off"] = [...bothChecks,
     const { [FIRST]: _, ...states } = hass.states;
     await t.withHass({ states }); await press(t, "Exterior"); got.missing = tile();
     await t.push(); await press(t, "Station");
-    eq(t, "the wide tile is Station's, whichever storyline shows: it says Auto off, or that it is not there, and a press opens Station's pop-up; Station on the switch brings the zones", got,
+    eq(t, "the wide tile is Station's, whichever storyline shows: it says Off, or that it is not there, and a press opens Station's pop-up; Station on the switch brings the zones", got,
       { station: says, exterior: says, press: [["tab,from"], "exterior"], zones: [true, false, true], missing: ["Station", "Station, Status sensor not found. Open Cadence", true] });
   },
   async (t) => {   // Station's Away, pressed in the strip while Exterior shows
@@ -2747,11 +2781,11 @@ BY_SCENE["both-off"] = [...bothChecks,
   },
   async (t) => {
     await t.withConfig({ panel_only: true });
-    const got = [[segs(t), txt(t.$(".strip .s-name")), !!t.$(".panel")]];
+    const got = [[segs(t), txt(t.$(".strip .s-text")), !!t.$(".panel")]];
     await press(t, "Exterior"); got.push([segs(t), hero(t).name, !!t.$(".strip")]);
     await t.withConfig({ panel_only: true, readonly: true }); got.push(txt(t.$(".wrap")));
     await t.withConfig({}); await t.push();
-    eq(t, "a panel_only card keeps the switch while Station's auto mode is off; a readonly one shows nothing then, as ever", got, [[["[Station", "Exterior"], "Station · Auto off", false], [["Station", "[Exterior"], "Dusk", false], ""]);
+    eq(t, "a panel_only card keeps the switch between the two while Station is off; a readonly one shows nothing then, as ever", got, [[["[Station", "Exterior"], "Station Off", false], [["Station", "[Exterior"], "Dusk", false], ""]);
   },
 ];
 BY_SCENE["both-hold"] = [...bothChecks, reachCheck,
@@ -2760,9 +2794,9 @@ BY_SCENE["both-hold"] = [...bothChecks, reachCheck,
     await press(t, "Exterior"); got.push(segs(t), hero(t).kick, holdBox(t).what);
     S.hold = true; await t.push(); got.push(segs(t));
     await press(t, "Station"); got.push(segs(t));
-    X.auto_override = "off"; await t.push(); got.push(segs(t));
-    X.auto_override = "none"; S.hold = false; await t.push();
-    eq(t, "a dot on the half not shown while that storyline is on hold, in words for a screen reader; none on the one shown, nor for one that is off", got, [["[Station", "Exterior * (Exterior, paused)"], ["Station", "[Exterior"], "Auto mode · paused", "Lamp A changed at a wall control",
+    X.off = switchedOff(false); await t.push(); got.push(segs(t));
+    X.off = null; S.hold = false; await t.push();
+    eq(t, "a dot on the half not shown while that storyline is on hold, in words for a screen reader; none on the one shown, nor for one that is off", got, [["[Station", "Exterior * (Exterior, paused)"], ["Station", "[Exterior"], "Cadence · paused", "Lamp A changed at a wall control",
       ["Station * (Station, paused)", "[Exterior"], ["[Station", "Exterior * (Exterior, paused)"], ["[Station", "Exterior"]]);
     const d = t.$(".segs .held");
     t.ok("the dot is the hold's amber", !!d && look(d).backgroundColor === paint(t.$(".segs"), "var(--cad-hold)"), d && look(d).backgroundColor);
@@ -2786,7 +2820,7 @@ BY_SCENE["both-hold"].push(
     const b = t.$(".o-hold button"), size = b.getBoundingClientRect(), fits = inside(t.$(".o-hold"), t.$(".hero"));
     t.advance(60000); t.card._onTick(); await t.settle(); got.push(holdLine(t)); t.advance(-60000);
     await t.withOther({ hold: { ...a.hold, until: null }, next: null }); got.push(holdLine(t));
-    await t.withOther({ auto_active: false }); got.push(holdLine(t));
+    await t.withOther({ paused: switchedOff(false) }); got.push(holdLine(t));
     await t.withOther({ dry_run: true }); got.push(holdLine(t));
     await t.withOther(null); got.push(holdLine(t));
     await t.withConfig({ readonly: true, storylines: [{ id: "exterior", show: "none" }] }); await t.push(); got.push(holdLine(t));
@@ -3084,8 +3118,8 @@ BY_SCENE["both-track"] = [...trackChecks,
     eq(t, "what runs now, until 7:30 AM: its line past Now up to Tomorrow, and fainter under it", got, [["Now Dark", "~11:00 PM Dark", "Tomorrow Dark...", "12:00 AM Dark...", "7:00 AM Dark...", "8:30 AM -", "6:30 PM -"], []]);
   },
   async (t) => {   // not drawn again for what it does not show
-    const h = t.card.hass, st = h.states[OTHER], a = st.attributes, sees = (over) => t.card._relevant(h, { ...h, states: { ...h.states, [OTHER]: { ...st, attributes: { ...a, ...over } } } });
-    eq(t, "it is drawn again for a hold, a dry run, auto mode and a start that moves, not for its sky, music or answers", [sees({ hold: { active: true, until: null } }), sees({ dry_run: true }), sees({ auto_active: false }), sees({ timeline: a.timeline.slice(1) }), sees({ sky: "dark" }), sees({ last_command: { command: "x", ok: true, at: a.date } }), sees({ scenes: ["x"] })], [true, true, true, true, false, false, false]);
+    const h = t.card.hass, st = h.states[OTHER], a = st.attributes, sees = (over) => t.card._relevant(h, { ...h, states: { ...h.states, [OTHER]: withA(st, over) } });
+    eq(t, "it is drawn again for a hold, a dry run, its switch and a start that moves, not for its sky, music or answers", [sees({ hold: { active: true, until: null } }), sees({ dry_run: true }), sees({ paused: switchedOff(false) }), sees({ timeline: a.timeline.slice(1) }), sees({ sky: "dark" }), sees({ last_command: { command: "x", ok: true, at: a.date } }), sees({ scenes: ["x"] })], [true, true, true, true, false, false, false]);
     const seen = t.card._seen.get("exterior"), was = seen.heads; t.card.requestUpdate(); await t.settle();
     t.ok("... and its rows are not worked out again for a change of Station's", t.card._seen.get("exterior").heads === was, "worked out again");
   },
@@ -3104,8 +3138,8 @@ BY_SCENE["both-track-long"] = [...trackChecks,
   async (t) => {
     const got = await atWidths(t, () => trackRows(t).map((r) => { const n = r.querySelector(".tk-n"); return [n.scrollWidth > n.clientWidth, look(n).textOverflow]; }));
     t.ok("a long name ends in ..., a short one is whole", WIDTHS.every((w) => got[w].filter(([c, o]) => c && o === "ellipsis").length >= 2 && got[w].some(([c]) => !c)), got);
-    await t.withOther({ dry_run: true, auto_active: false });
-    const head = await atWidths(t, () => [...headFaults(t), ...[...t.$$(".tk-s")].filter((e) => !/dry run · auto off$/.test(txt(e)))]);
+    await t.withOther({ dry_run: true, paused: switchedOff(true, "07:42") });
+    const head = await atWidths(t, () => [...headFaults(t), ...[...t.$$(".tk-s")].filter((e) => !/dry run · off until 7:42 AM$/.test(txt(e)))]);
     await t.push();
     t.ok("a long storyline name gives way in the heading, not what is so of it", none(head) && heading(t).startsWith("Exterior, car park and paths"), head);
   },
@@ -3114,7 +3148,7 @@ BY_SCENE["both-track-two"] = [...trackChecks,
   (t) => eq(t, "two tracks beside each other, a row for each start of either, each dot on its own", [entries(t).slice(4, 8), tracks(t, 0).slice(13, 19), tracks(t, 1).slice(13, 19), heading(t)], [["Dusk | 5:21 PM", "Garden dusk | 5:29 PM", "Dark | 6:13 PM *", "Garden dark | 6:21 PM *"],
     ["5:21 PM *Dusk", "5:29 PM Dusk", "6:13 PM *Dark", "6:21 PM Dark", "6:30 PM Dark", "Now Dark"], ["5:21 PM (off)", "5:29 PM *Garden", "6:13 PM Garden", "6:21 PM *Garden", "6:30 PM Garden", "Now Garden"], "ExteriorGarden"]),
   async (t) => {
-    const st = hass.states, over = (id, o) => ({ ...st[id], attributes: { ...st[id].attributes, ...o } });
+    const st = hass.states, over = (id, o) => withA(st[id], o);
     await t.withHass({ states: { ...st, [OTHER]: over(OTHER, { dry_run: true }), [THIRD]: over(THIRD, { hold: { active: true, since: null, until: null, reason: "" } }) } });
     const got = [t.$$(".tk-head > *").map(txt), await atWidths(t, () => headFaults(t))];
     await t.withHass({ states: { ...st, [OTHER]: { ...st[OTHER], state: "unavailable", attributes: {} } } });
@@ -3149,10 +3183,10 @@ BY_SCENE["both-track-dry"] = [...trackChecks,
   async (t) => {
     const a = hass.states[OTHER].attributes, got = [];
     await t.withOther({ hold: { active: true, since: null, until: null, reason: "" } }); got.push(heading(t));
-    await t.withOther({ auto_active: false }); got.push(heading(t));
-    await t.withOther({ auto_active: false, hold: { active: true, since: null, until: null, reason: "" } }); got.push(heading(t));
+    await t.withOther({ paused: switchedOff(false) }); got.push(heading(t));
+    await t.withOther({ paused: switchedOff(true, "07:42"), hold: { active: true, since: null, until: null, reason: "" } }); got.push(heading(t));
     await t.withOther({ dry_run: false }); got.push(heading(t)); await t.push();
-    eq(t, "more than one thing is said one after the other; with auto mode off it is not paused", got, ["Exterior · dry run · paused", "Exterior · dry run · auto off", "Exterior · dry run · auto off", "Exterior"]);
+    eq(t, "more than one thing is said one after the other; switched off it is not paused", got, ["Exterior · dry run · paused", "Exterior · dry run · off", "Exterior · dry run · off until 7:42 AM", "Exterior"]);
   },
 ];
 BY_SCENE["both-track-hold"] = [...trackChecks,
@@ -3164,15 +3198,15 @@ BY_SCENE["both-track-hold"] = [...trackChecks,
     t.ok("on a readonly card the line with its Resume stands in the panel as before", same(line, ["Exterior is paused · 2 h 30 min left"]) && none(fits), [line, fits]);
   },
 ];
-BY_SCENE["both-track-off"] = [...trackChecks.filter((c) => c !== reachCheck),
-  (t) => eq(t, "Exterior's auto mode is off: the track stops at Now; what would still have started stays in the list, its dot without a line", [heading(t), tracks(t).slice(-12)], ["Exterior · auto off", ["5:21 PM *Dusk", "6:13 PM *Dark", "6:30 PM Dark", "Now -", "10:30 PM o-", "~11:00 PM -", "1:00 AM o-", "Tomorrow -", "12:00 AM -", "7:00 AM -", "8:30 AM -", "6:30 PM -"]]),
+BY_SCENE["both-track-off"] = BY_SCENE["both-track-offtoday"] = [...trackChecks.filter((c) => c !== reachCheck),
+  (t) => eq(t, "Exterior is switched off: the track stops at Now; what would still have started stays in the list, its dot without a line", [heading(t), tracks(t).slice(-12)], [TRACK === "off" ? "Exterior · off" : "Exterior · off until 7:42 AM", ["5:21 PM *Dusk", "6:13 PM *Dark", "6:30 PM Dark", "Now -", "10:30 PM o-", "~11:00 PM -", "1:00 AM o-", "Tomorrow -", "12:00 AM -", "7:00 AM -", "8:30 AM -", "6:30 PM -"]]),
   (t) => {
     const by = (s, i = 0) => trackRows(t).filter((r) => entriesOf(r).startsWith(s))[i], bg = look(t.$(".panel")).backgroundColor, faded = (e, c = look(e).color) => { let o = 1; for (let p = e; p && !p.matches(".row"); p = p.parentElement) o *= +look(p).opacity; return over(rgba(c).slice(0, 3).join(", ").replace(/^(.*)$/, `rgba($1, ${o})`), bg); };
     const read = ["Late", "Small"].flatMap((n) => [".tk-n", ".tk-t"].map((q) => contrast(faded(trackRows(t).filter((r) => entriesOf(r).startsWith(n)).pop().querySelector(q)), bg)));
     const ring = by("Late").querySelector(".track b"), inks = contrast(faded(ring, paint(ring, "var(--l)")), bg), full = contrast(paint(ring, "var(--l)"), bg);
     t.ok("... its name and time can be read as well as any grey entry's (4.5:1 or more), and it is told apart by a fainter ring with no line; not a word more in the row: the heading says why", read.length === 4 && read.every((c) => c >= 4.5) && inks < full - 0.8 && !by("Late").querySelector(".track i")
-      && entriesOf(by("Late")) === "Late" && !/auto off/.test(txt(by("Late"))), [read, inks, full, txt(by("Late"))]);
-    eq(t, "... and to a screen reader as a line says it", by("Late").querySelector(".mk").getAttribute("aria-label"), "Exterior: Late, 10:30 PM · auto off. Open Exterior");
+      && entriesOf(by("Late")) === "Late" && !/off/.test(txt(by("Late"))), [read, inks, full, txt(by("Late"))]);
+    eq(t, "... and to a screen reader as a line says it", by("Late").querySelector(".mk").getAttribute("aria-label"), "Exterior: Late, 10:30 PM · off. Open Exterior");
   },
 ];
 BY_SCENE["both-track-yesterday"] = [...trackChecks.filter((c) => c !== reachCheck),
@@ -3198,18 +3232,24 @@ BY_SCENE["both-track-yesterday"] = [...trackChecks.filter((c) => c !== reachChec
 BY_SCENE["both-track-small"] = [...trackChecks,
   (t) => eq(t, "at 2:00 AM: Small hours runs since 1:00 AM; tonight's is the last start, until 7:42 AM tomorrow", [entries(t), tracks(t).slice(0, 8), tracks(t).slice(-8)], [["Small hours | 1:00 AM *", "Daytime: all off | 7:42 AM", "Dusk | 5:33 PM", "Dark | 6:13 PM", "Late | 10:30 PM", "Small hours | 1:00 AM"],
     ["12:00 AM -", "12:22 AM -", "12:23 AM -", "1:00 AM *Small", "Now Small", "7:00 AM Small", "7:42 AM Small", "7:42 AM o(off)..."], NIGHT]),
+  async (t) => {   // switched off at 1:30 AM for the rest of today: until this same morning's 7:42 AM
+    await t.withOther({ paused: { since: wall(today0, "01:30"), until: wall(today0, "07:42") } });
+    const got = [heading(t), tracks(t).slice(3, 8), tracks(t).slice(-8), trackRows(t).filter((r) => r.matches(".gone")).length, trackRows(t)[2].querySelector(".mk").getAttribute("aria-label")];
+    await t.push();
+    eq(t, "off until 7:42 AM: nothing of Small hours past Now, and from 7:42 AM on the day is drawn as ever, for it comes back then", got, ["Exterior · off until 7:42 AM", ["1:00 AM *Small", "Now -", "7:00 AM -", "7:42 AM -", "7:42 AM o(off)..."], NIGHT, 0, "Exterior: Dusk, 5:33 PM. Open Exterior"]);
+  },
 ];
 BY_SCENE["both-track-missing"] = [
   async (t) => {
     const n = cardErrors.length, got = [], see = () => got.push([heading(t), t.$$(".track, .tracks, .on-track, .tl.tracked").length, t.$$(".brace").length, parseFloat(look(t.$(".chap.cur .blk")).paddingRight), rows(t).length > 12]);
     see();
-    const st = exteriorDay()[1], give = (state, attributes) => t.withHass({ states: { ...hass.states, [OTHER]: { entity_id: OTHER, state, attributes } } }), boom = { toString() { throw new Error("a start that cannot be read"); } };
+    const st = exteriorDay(), give = (state, attributes) => t.withHass({ states: { ...hass.states, [OTHER]: { entity_id: OTHER, state, attributes } } }), boom = { toString() { throw new Error("a start that cannot be read"); } };
     await give("unavailable", { friendly_name: "Cadence (Exterior)" }); see();
-    await give("auto", { ...st, date: addDays(st.date, 1) }); see();
-    await give("auto", { ...st, timeline: [{ ...st.timeline[0], start: boom, nominal: boom }] }); see();
-    await give("auto", { friendly_name: "Cadence (Exterior)", date: st.date, auto_active: true }); see();
+    await give("running", { ...st, date: addDays(st.date, 1) }); see();
+    await give("running", { ...st, timeline: [{ ...st.timeline[0], start: boom, nominal: boom }] }); see();
+    await give("running", { friendly_name: "Cadence (Exterior)", date: st.date }); see();
     const errs = cardErrors.length - n;
-    await give("auto", st); const there = [heading(t), t.$$(".brace").length, trackFaults(t)];
+    await give("running", st); const there = [heading(t), t.$$(".brace").length, trackFaults(t)];
     await t.push();
     eq(t, "Exterior not there, unavailable, on another day, with a day that cannot be read, or with nothing on it: no track, no heading, the brace and its room as ever", got, Array(5).fill([null, 0, 1, 26, true]));
     eq(t, "... one error on the console for the day that cannot be read; and it comes with its track", [errs, there], [1, ["Exterior", 0, []]]);
@@ -3254,7 +3294,7 @@ BY_SCENE["both-hide"] = [...trackChecks,
     got.next = [holdThenOf(t), curRow(t)];
     await press(t, "Station");
     eq(t, "the words stand nowhere: not in lines or a lane, not in Exterior's own panel, its hero, chips or timeline; its template keeps its name", got,
-      { track: [[], 6], lines: [[], 6], lane: [[], 6], own: [[], [], "Dark", 0, "Unoccupied night", "Auto mode Dark"], next: ["", "6:13 PM Dark"] });
+      { track: [[], 6], lines: [[], 6], lane: [[], 6], own: [[], [], "Dark", 0, "Unoccupied night", "Cadence Dark"], next: ["", "6:13 PM Dark"] });
   },
   async (t) => {   // without the setting
     const all = CONFIG.storylines.map(({ hide_text, ...s }) => s), names = () => trackRows(t).map((r) => txt(r.querySelector(".tk-n")));
@@ -3331,7 +3371,7 @@ const station = async (t, name) => {
 const holdThenOf = (t) => txt(t.$(".hb-then"));
 BY_SCENE["ext-hide"] = [...extChecks.slice(1),
   (t) => eq(t, "on hold: the chapter, the reason that names its look's scene, what comes next; no look, and no separator without a word", [hero(t), holdBox(t), t.$$(".h-var").length, txt(t.$(".face.cad .s-name, .face.cad .t-name"))],
-    [{ kick: "Auto mode · paused", name: "Dark", bar: "6:13 PM to 10:30 PM" }, { kick: "Auto mode · paused", what: "The lights of Dark were changed by hand", line: "Paused since 7:40 PM · carries on in 2 h 30 min", then: "Then Late starts at 10:30 PM" }, 0, "Dark"]),
+    [{ kick: "Cadence · paused", name: "Dark", bar: "6:13 PM to 10:30 PM" }, { kick: "Cadence · paused", what: "The lights of Dark were changed by hand", line: "Paused since 7:40 PM · carries on in 2 h 30 min", then: "Then Late starts at 10:30 PM" }, 0, "Dark"]),
   (t) => eq(t, "every row of the day, tonight and tomorrow", lines(t).map((l) => l.split(" | ")[1] || l).filter((l) => !/^(Now|Tomorrow|Sun)/.test(l)), ["Small hours", "Daytime: all off", "Dusk", "Dark", "Changed by hand · paused until 10:30 PM", "Late", "Small hours", "Daytime: all off", "Dusk", "Dark", "Late"]),
   (t) => { const got = saying(t.$(".panel"), /occupied/i); eq(t, "the words stand in the template's name alone, which is what one picks by", [...new Set(got.map((s) => s.match(/unoccupied night/i)?.[0]))], ["Unoccupied night"]); },
   async (t) => {   // a scene that was pressed at a keypad
@@ -3424,12 +3464,12 @@ if (CHECK) {
     advance: (ms) => advance?.(ms),
     withAttrs: async (over) => {
       const st = hass.states[EID];
-      card.hass = { ...hass, states: { ...hass.states, [EID]: { ...st, attributes: { ...st.attributes, ...over } } } };
+      card.hass = { ...hass, states: { ...hass.states, [EID]: withA(st, over) } };
       await settle();
     },
     withOther: async (over) => {
       const { [OTHER]: _, ...states } = card.hass.states, st = hass.states[OTHER];
-      card.hass = { ...hass, states: over ? { ...states, [OTHER]: { ...st, attributes: { ...st.attributes, ...over } } } : states };
+      card.hass = { ...hass, states: over ? { ...states, [OTHER]: withA(st, over) } : states };
       await settle();
     },
     withHass: async (over) => { card.hass = { ...hass, ...over }; card.requestUpdate(); await settle(); },
