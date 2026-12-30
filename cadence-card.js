@@ -359,6 +359,7 @@
     try { return new Date(t).toLocaleDateString(hass?.locale?.language || [], o); }
     catch (e) { return String(ymd).slice(0, 10); }
   };
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
   const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
   /* ---------- the model (one shape for both data sources) ---------- */
@@ -374,6 +375,8 @@
       paused: a.paused || null, // only while Cadence is switched off: {since, until}; until null: until someone switches it on
       template: a.template, template_kind: a.template_kind, template_reason: a.template_reason,
       chapter: a.chapter || null, variant: a.variant || null, scenes: a.scenes || [], next: a.next || null,
+      // the last chapter started by hand today, as the day's events have it: {name, variant}
+      applied: (Array.isArray(a.events) ? a.events : []).filter((e) => e?.type === "applied").pop() || null,
       hold: a.hold || { active: false }, chapter_hold: a.chapter_hold || null, carry_over: a.carry_over || null,
       sky: a.sky, weather: a.weather, motion: a.motion, occupied: a.occupied, asleep: a.asleep,
       sunrise: a.sunrise, sunset: a.sunset, timeline: tl, show: a.show || null,
@@ -487,7 +490,7 @@
           chapter_hold: s.chapter_hold ? { chapter: s.chapter_hold.chapter_id, label: s.chapter_hold.label, until: s.chapter_hold.until } : null,
           carry_over: s.carry_over, sky: s.sky?.state, weather: s.sky?.weather, motion: s.motion?.active,
           occupied: s.occupied, asleep: s.asleep, sunrise: s.sun?.sunrise, sunset: s.sun?.sunset, away: s.away, presence: s.presence,
-          timeline: (s.timeline || []).map(row), after_midnight: (s.after_midnight || []).map(row), beneath: s.beneath, tomorrow: s.tomorrow,
+          timeline: (s.timeline || []).map(row), after_midnight: (s.after_midnight || []).map(row), beneath: s.beneath, tomorrow: s.tomorrow, events: s.events,
         } };
         window.dispatchEvent(new Event("cadence-data"));
       } catch (e) {
@@ -496,9 +499,10 @@
         this.busy = false;
       }
     },
-    async command(hass, data) {
+    /* stands: whether the state is as the command asked, when that can be told */
+    async command(hass, data, stands) {
       // the app answers here itself: { ok, message }, or an error carrying the reason
-      const { command: cmd, action } = data;
+      const { command: cmd, action } = data, t0 = Date.now();
       const r = cmd === "away" ? (action === "add" ? await this.api(hass, "api/away/periods", { start: data.start, end: data.end })
           : action === "remove" ? await this.api(hass, `api/away/periods/${encodeURIComponent(data.period_id)}`, undefined, "DELETE")
           : await this.api(hass, action === "now" ? "api/away/now" : "api/away/end", {}))
@@ -506,10 +510,9 @@
         : cmd === "resume" ? await this.api(hass, "api/engine/hold/release", {})
         : cmd === "apply" ? await this.api(hass, "api/engine/apply", { chapter_id: data.chapter_id || null, variant_key: data.variant_key || null })
         : { ok: false, message: `The app's own API takes no "${cmd}"` };
-      const stands = () => isSwitched(this.model && { state: this.model.state, paused: this.model.attributes.paused }, data.mode);
-      if (cmd !== "switch") setTimeout(() => this.refresh(hass), 400);
-      // the status is as of Cadence's last tick: read on until it says so too, so that the answer comes with the state, as it does on the entity
-      else for (let i = 0; i < 10 && !stands(); i++) { await new Promise((next) => setTimeout(next, 400)); await this.refresh(hass); }
+      // the status is as of Cadence's last tick: read it again until it is, so that the answer comes with the state, as it does on the entity;
+      // for 4 s, within the bound of whoever waits for this
+      do { await sleep(400); await this.refresh(hass); } while (stands && !stands() && Date.now() - t0 < 4000);
       return { ok: r?.ok !== false, message: r?.message || "" };
     },
   };
@@ -535,12 +538,12 @@
 
   /* A command for the first storyline goes out as it is given. One for another names it, and only a script that has a
      `storyline` field passes that on: one without would hand the command to the first, so then nothing is sent. */
-  async function command(hass, data, via, sid = null) {
+  async function command(hass, data, via, sid = null, stands = undefined) {
     const script = DEF.script;
     if (sid) {
       data = { ...data, storyline: sid };
       if (hass.states[script] && !hass.services?.script?.[script.split(".")[1]]?.fields?.storyline) throw new Error(`${script} does not pass "storyline" on yet: see the README`);
-    } else if (via === "ingress") return Ingress.command(hass, data);
+    } else if (via === "ingress") return Ingress.command(hass, data, stands);
     if (hass.states[script]) {
       return hass.callService("script", script.split(".")[1], Object.fromEntries(Object.entries(data).filter(([, v]) => v != null && v !== "")));
     }
@@ -655,6 +658,11 @@
   /* how it is switched off: "off", or "off until 6:46 AM" when it comes back on by itself */
   const offText = (hass, m) => `off${m.paused?.until ? ` until ${fmtT(hass, m.paused.until)}` : ""}`;
   const switchText = (hass, m) => `Cadence is ${m.state === "off" ? offText(hass, m) : "on"}`;
+  const SILENT = "Cadence did not answer";
+  /* What is said of a command once it is answered. The card's own sentence (`own`: {stands(m), says(m)}) when Cadence has taken it and the state
+     stands as it asked; else Cadence's own words. Written alike in station-cadence-view.js */
+  const saying = (res, m, own) => (res.ok && own?.stands(m) ? own.says(m) : res.message) || (res.ok ? "Done" : "Cadence refused that");
+  const switching = (hass, mode) => ({ stands: (m) => isSwitched(m, mode), says: (m) => switchText(hass, m) });
   /* the same in short, under a title. The name of a storyline or a place does not say who is off, so the text does: "Cadence off until
      6:46 AM"; under "Cadence" it is "Off until 6:46 AM" */
   const offUnder = (title, hass, m) => (title === "Cadence" ? cap(offText(hass, m)) : `Cadence ${offText(hass, m)}`);
@@ -1075,36 +1083,39 @@
     }
 
     /* ---------- actions ---------- */
-    /* A command, of any storyline: send it, wait for Cadence's own answer and show it as it is, a refusal too. said: for an accepted one with
-       no words of its own; or a function, for words made of the state as it then is, in place of Cadence's ("" when it does not say so) */
-    async _send(data, said) {
+    /* A command, of any storyline: send it, wait for Cadence's answer and say what came of it (`saying`) */
+    async _send(data, own) {
       if (this._busy) return false;
       this._busy = true;
-      const res = await this._asked(data);
+      const res = await this._asked(data, own && (() => own.stands(this._read().m)));
       this._busy = false;
       if (!this.isConnected) return res.ok; // closed meanwhile, or another storyline's now
       this.hass = getHass() || this.hass; // (the state the answer came with)
       haptic(res.ok ? "success" : "failure");
-      this._toast((res.ok && typeof said === "function" && said()) || res.message || (!res.ok ? "Cadence refused that" : typeof said === "string" ? said : "Done"), true);
+      this._toast(saying(res, this._read().m, own), true);
       return res.ok;
     }
-    /* send, then wait for Cadence's own answer (last_command, of the storyline addressed): {ok, message} */
-    async _asked(data) {
-      const { sid } = this._story, eid = this._eid, { via } = this._read();
-      const before = Date.parse(lastCommand(getHass() || this.hass, eid)?.at) || 0;
-      try {
-        const r = await command(this.hass, data, via, sid);
-        return (via === "ingress" ? r : await this._answer(data.command, before, eid)) || { ok: false, message: "Cadence did not answer" };
-      } catch (err) {
-        console.warn("[cadence-card]", data, err);
-        return { ok: false, message: err?.message || "Cadence did not answer" };
+    /* Send, and wait for Cadence's own answer: {ok, message}, from last_command of the storyline addressed, or from the app's API itself. One bound
+       round both: 6 s after the press nobody has answered, whether it is the sending or the answer that hangs. As in station-cadence-view.js */
+    async _asked(data, stands) {
+      const { sid } = this._story, eid = this._eid, { via } = this._read(), t0 = Date.now();
+      const last = () => lastCommand(getHass() || this.hass, eid), before = Date.parse(last()?.at) || 0;
+      let done = null, look = null; // done: what the API answered, or why it could not be sent; look: again at once
+      command(this.hass, data, via, sid, stands).then((r) => { if (via === "ingress") { done = r; look?.(); } },
+        (err) => { console.warn("[cadence-card]", data, err); done = { ok: false, message: err?.message || SILENT }; look?.(); });
+      while (this.isConnected && Date.now() - t0 < 6000) {
+        const lc = last();
+        if (done) return done;
+        if (lc?.command === data.command && Date.parse(lc.at) > before) return lc;
+        await new Promise((next) => { look = next; setTimeout(next, 200); });
       }
+      return { ok: false, message: SILENT };
     }
     /* the switch: on at once, as Resume. Off asks for how long, also while it is off: one way can be made the other */
     _setOn(on, m) {
       const isOff = m.state === "off", who = this._who;
       if ((on && !isOff) || !this._may("basic")) return;
-      const send = (mode) => this._send({ command: "switch", mode }, () => { const now = this._read().m; return isSwitched(now, mode) ? switchText(this.hass, now) : ""; });
+      const send = (mode) => this._send({ command: "switch", mode }, switching(this.hass, mode));
       if (on) { haptic("medium"); send("on"); return; }
       this._ask({
         icon: "mdi:robot-off-outline", tone: "danger", title: `${isOff ? "Keep" : "Switch"} Cadence off${who ? ` for ${who}` : ""}?`,
@@ -1116,18 +1127,21 @@
     _resume() {
       if (!this._may("basic")) return;
       haptic("medium");
-      this._send({ command: "resume" }, "Back on the schedule");
+      this._send({ command: "resume" });
     }
     _apply(r, variant) {
       if (!this._may("all")) return;
-      const name = r ? r.name : "the current chapter", who = this._who;
+      const who = this._who, { m } = this._read();
+      const what = () => { const now = this._asNow(r); return { name: now.name, look: variant && (now.variants.find((x) => x.key === variant.key) || variant).label }; }; // (by the names of now)
+      const named = () => { const { name, look } = what(); return `${name}${look ? ` · ${look}` : ""}`; };
       this._ask({
         icon: "mdi:play-circle-outline", tone: "on",
-        title: () => { const now = r && this._asNow(r), v = variant && (now?.variants.find((x) => x.key === variant.key) || variant); return `Start ${now ? now.name : name}${v ? ` · ${v.label}` : ""}${who ? ` for ${who}` : ""} now?`; },
-        text: "Its scenes and music start right away. Cadence carries on from there at the next chapter.",
+        title: () => `Start ${named()}${who ? ` for ${who}` : ""} now?`,
+        text: `Its scenes and music start right away. ${m?.state === "off" ? `${switchText(this.hass, m)}: it carries on from there once it is back on.` : "Cadence carries on from there at the next chapter."}`,
         go: "Start",
       }, () => {
-        this._send({ command: "apply", chapter_id: r?.id || "", variant_key: variant?.key || "" }, `Starting ${name}`);
+        const own = { stands: (now) => { const { name, look } = what(), did = now?.applied; return did?.name === name && (!look || did.variant === look); }, says: () => `Started ${named()}` };
+        this._send({ command: "apply", chapter_id: r.id, variant_key: variant?.key || "" }, own);
         if (this._sub) this._closeSub();
       });
     }
@@ -1139,24 +1153,11 @@
       const res = await this._asked({ command: "away", ...data });
       this._awayBusy = null;
       if (!this.isConnected) return !!res.ok; // closed meanwhile, or another storyline's now
-      const text = res.message || (res.ok ? "Done" : "Cadence refused");
+      const text = saying(res);
       haptic(res.ok ? "success" : "failure");
       if (!res.ok) this._awayErr = text; // stays until dismissed or the next try
       this._toast(text, true);
       return !!res.ok;
-    }
-    /* the outcome of a command: a last_command of that kind, newer than what was there before; null after 6 s */
-    _answer(cmd, before, eid) {
-      return new Promise((resolve) => {
-        const t0 = Date.now();
-        const look = () => {
-          const lc = lastCommand(getHass() || this.hass, eid);
-          if (lc && lc.command === cmd && (Date.parse(lc.at) || 0) > before) resolve(lc);
-          else if (Date.now() - t0 >= 6000 || !this.isConnected) resolve(null);
-          else setTimeout(look, 200);
-        };
-        look();
-      });
     }
     _awayAdd(start, end) {
       haptic("medium");
@@ -1604,7 +1605,7 @@
         : runsTo && end <= runsTo ? `Away already runs until ${fmtDay(this.hass, runsTo)}. Pick a later end.` : "";
       const set = (patch) => { haptic("selection"); this._aw = { ...f, ...patch }; };
       const quiet = fromNow
-        ? (a.active ? "" : `Lights change once the building has been quiet for ${a.timeout_minutes != null ? `${a.timeout_minutes} min` : "a while"}.`)
+        ? (a.active ? "" : `Lights change once ${m.state === "off" ? "Cadence is back on and " : ""}the building has been quiet for ${a.timeout_minutes != null ? `${a.timeout_minutes} min` : "a while"}.`)
         : "If people are in the building when it starts, lights change once it has gone quiet.";
       return html`
         <section class="section">

@@ -637,7 +637,7 @@ function exteriorCommand(data) {
   let ok = true, message = "Done";
   if (data.command === "switch") {
     [ok, message] = switchSays(data.mode, "Exterior", "07:42");
-    if (ok) X.off = data.mode === "on" ? null : switchedOff(data.mode === "off_today", "07:42");
+    if (ok && !X.lag) X.off = data.mode === "on" ? null : switchedOff(data.mode === "off_today", "07:42");   // (`lag`: answered, and not so on the sensor)
   } else if (data.command === "resume") { X.hold = false; message = "Hold released"; }
   else if (data.command === "template") {
     const t = EXT_TEMPLATES.find((e) => e.id === data.template_id);
@@ -1393,7 +1393,7 @@ const BY_SCENE = {
       t.card.setConfig({ ...CONFIG, name: "Hall" }); await t.settle(); got.push(strip().slice(0, 2)); t.card.setConfig(CONFIG); await t.settle();   // (a name of its own does not say who is off)
       {
         const box = document.getElementById("ha"), was = box.style.cssText, cut = [], whole = (e) => !!e && e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1;
-        for (const [name, w] of [...[430, 390, 374, 344, 304].map((w) => [undefined, w]), ...[430, 390, 374, 344].map((w) => ["Station", w])]) {
+        for (const [name, w] of [...[430, 390, 374, 344, 304].map((w) => [undefined, w]), ...[430, 390, 374, 344, 304].map((w) => ["Station", w])]) {
           await t.withConfig({ name }); Object.assign(box.style, { width: `${w}px`, maxWidth: "none" }); await t.settle();
           const words = t.$(".strip .s-sub, .face.cad .t-sub"), b = t.$(".strip .offbtn"), a = t.$(".strip .awaybtn"), card = t.$(".strip, .tile.wide"), slot = t.$(".strip-slot");
           if (![whole(words), inside(words, card), !b || (whole(b) && inside(b, card)), !a || (a.getBoundingClientRect().width >= 38 && inside(a.querySelector("ha-icon"), a)), !slot || slot.scrollHeight <= slot.clientHeight + 1].every(Boolean)) cut.push([name, w, txt(words)]);
@@ -2041,11 +2041,15 @@ BY_SCENE["ext-dusk"] = [...extChecks,
   async (t) => {   // switched off: nothing is next, nor counted down to, that will not come
     const got = {}, d = t.attrs.date, see = async (k, paused) => {
       X.off = paused; await t.push(); got[k] = [cut(t, "5:21 PM", 1)[0], nextTag(t)];
-      t.$(".tpl:not(.awy)").click(); await t.settle(); const el = sheetEl(); [...el.shadowRoot.querySelectorAll(".item:not(.cur)")][0].click(); await el.updateComplete; got[k].push(txt(el.shadowRoot.querySelector(".quiet"))); el.remove(); };
+      t.$(".tpl:not(.awy)").click(); await t.settle(); const el = sheetEl(), q = (sel) => [...el.shadowRoot.querySelectorAll(sel)]; q(".item:not(.cur)")[0].click(); await el.updateComplete; got[k].push(txt(q(".s2 .sh-sub")[0]), q(".s2 .opt, .s2 .quiet, .s2 .toggle").map((e) => txt(e.querySelector(".o-text") || e).replace(/ ?2 min.*$/, "")));
+      if (k !== "on") got[k].push((await sent(t, () => q(".opt.now")[0].click())).map((c) => c.data)); await idle(t); el.remove(); X.template_id = "ext_evenings"; };
     await see("on", null); await see("off", switchedOff(false)); await see("today", switchedOff(true, "07:42")); await see("before", { since: wall(d, "17:00"), until: wall(d, "18:00") });   // (never so in the evening: to see that it goes by the time)
     X.off = null; await t.push();
-    const now = "5:21 PM | Dusk | since 5:21 PM", all = [`${now} · 23 min left · by light`, ["6:13 PM Dark"], "From the next chapter · Dark · 6:13 PM"], none = [`${now} · by light`, [], "From the next chapter"];
-    eq(t, "off: no time left, no NEXT, nor in the template sheet; what comes after it is back on has them", got, { on: all, off: none, today: none, before: all });
+    const now = "5:21 PM | Dusk | since 5:21 PM", all = [`${now} · 23 min left · by light`, ["6:13 PM Dark"]], none = [`${now} · by light`, []], set = [{ command: "template", template_id: "ext_dark", storyline: "exterior" }];
+    eq(t, "off: no time left and no NEXT; what comes after it is back on has them. The template sheet then has one way, for all three do the same, and says when lights change", got, {
+      on: [...all, "The current chapter re-applies from this template.", ["NowLights change at once", "Fade over 5 minutes", "From the next chapter · Dark · 6:13 PM", "Keep music as is"]],
+      off: [...none, "Cadence is off.", ["Set for todayLights change when Cadence is switched on"], set], today: [...none, "Cadence is off until 7:42 AM.", ["Set for todayLights change if Cadence is switched on before 7:42 AM"], set],
+      before: [...all, "Cadence is off until 6:00 PM.", ["Set for todayLights change when Cadence is back on, at 6:00 PM"], set] });
   },
   (t) => eq(t, "Dusk runs, by light, from when it started", [hero(t), cut(t, "5:21 PM", 3), nextTag(t)], [{ kick: "Cadence", name: "Dusk", bar: "5:21 PM to 6:13 PM" }, ["5:21 PM | Dusk | since 5:21 PM · 23 min left · by light", "Now", "6:13 PM | Dark | with the sun · 4 h 17 min"], ["6:13 PM Dark"]]),
   (t) => t.ok("once it has started nothing says it may come sooner", !/sooner/.test(lines(t).slice(0, lines(t).indexOf("Tomorrow")).join()), lines(t)),
@@ -2475,6 +2479,17 @@ const dryCheck = async (t) => {
   await t.push();
   return got;
 };
+BY_SCENE["ext-hold"].push(   // (last: it moves the clock)
+  async (t) => {   // one rule for what is said of a command, and one bound for sending and answer
+    const got = {}, press = async (k, act, ms = 0) => { t.advance(1000); t.card._toastMsg = null; act(); await new Promise((r) => setTimeout(r, 500)); const waits = t.card._busy; t.advance(ms); await idle(t); await t.settle(); got[k] = [waits, t.card._busy, txt(t.$(".toast"))]; t.advance(-ms); };
+    X.off = switchedOff(false); await t.push(); X.lag = true; await press("taken, not so on the sensor", () => t.card._switchOn()); X.lag = false;
+    await press("taken", () => t.card._switchOn());
+    const real = hass.callService; t.card.hass = { ...hass, callService: () => new Promise(() => {}) }; await press("never through", () => t.card._resume(), 7000);
+    const el = (t.$(".tpl:not(.awy)").click(), await t.settle(), sheetEl()); el.shadowRoot.querySelector(".item:not(.cur)").click(); await el.updateComplete; el.shadowRoot.querySelector(".opt.now").click(); await new Promise((r) => setTimeout(r, 400)); const waits = el._busy; t.advance(7000);
+    await t.until(() => !el._busy, 2000); await el.updateComplete; got.sheet = [waits, el._busy, txt(el.shadowRoot.querySelector(".err"))]; t.advance(-7000); el.remove(); await t.push();
+    eq(t, "taken and so on the sensor: the card's own sentence; taken and not so there: Cadence's; never through: given up after 6 s, in the template sheet as well", got, { "taken, not so on the sensor": [false, false, "Exterior is on"], taken: [false, false, "Cadence is on"],
+      "never through": [true, false, "Cadence did not answer"], sheet: ["now", null, "Cadence did not answer"] });
+  });
 BY_SCENE["both-lines"] = [...bothChecks, reachCheck,
   async (t) => {
     eq(t, "Exterior in a dry run: each of its lines says so, small and quiet, whole at 430, 390 and 360 px; not when it is over", await dryCheck(t),
@@ -2789,9 +2804,11 @@ BY_SCENE["both-off"] = [...bothChecks,
     const el = sheetEl("away"), title = txt(el.shadowRoot.querySelector(".sh-title"));
     el.shadowRoot.querySelector(".item.auto").click(); await el.updateComplete;
     el.shadowRoot.querySelectorAll(".chip")[2].click(); await el.updateComplete;
+    const says = [txt(el.shadowRoot.querySelector(".sum"))]; S.off = null; await t.push(); el.requestUpdate(); await el.updateComplete; says.push(txt(el.shadowRoot.querySelector(".sum"))); S.off = switchedOff(false); await t.push();
     t.advance(1000);
     const add = (await sent(t, () => el.shadowRoot.querySelector(".opt.now").click())).map((c) => c.data);
     el.remove(); S.periods = []; await t.push(); await press(t, "Station");
+    eq(t, "Away promises no change of the lights before Cadence is back on", says, ["Away from now until the end of today. Lights change once Cadence is back on and the building has been quiet for 60 min.", "Away from now until the end of today. Lights change once the building has been quiet for 60 min."]);
     eq(t, "the strip's Away is Station's, whichever storyline shows", [title, add], ["Away mode · Station", [{ command: "away", action: "add", start: today0, end: today0 }]]);
   },
   async (t) => {

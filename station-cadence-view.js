@@ -428,9 +428,16 @@
   /* off, hold, idle or running: the status entity's own word; one it does not know is running. Written alike in cadence-card.js and
      station-cadence-tablet.js */
   const stateOf = (m) => (!m || m.state === "off" || m.paused ? "off" : m.state === "hold" || m.state === "idle" ? m.state : "running");
+  /* whether it stands as the switch was asked for: on, off (until someone switches it on) or off_today. As in cadence-card.js */
+  const isSwitched = (m, mode) => !!m && (stateOf(m) !== "off" ? "on" : m.paused?.until ? "off_today" : "off") === mode;
   /* how it is switched off: "off", or "off until 6:46 AM" when it comes back on by itself */
   const offText = (hass, m) => `off${m.paused?.until ? ` until ${fmtT(hass, m.paused.until)}` : ""}`;
   const switchText = (hass, m) => `Cadence is ${stateOf(m) === "off" ? offText(hass, m) : "on"}`;
+  const SILENT = "Cadence did not answer";
+  /* What is said of a command once it is answered. The card's own sentence (`own`: {stands(m), says(m)}) when Cadence has taken it and the state
+     stands as it asked; else Cadence's own words. Written alike in cadence-card.js */
+  const saying = (res, m, own) => (res.ok && own?.stands(m) ? own.says(m) : res.message) || (res.ok ? "Done" : "Cadence refused that");
+  const switching = (hass, mode) => ({ stands: (m) => isSwitched(m, mode), says: (m) => switchText(hass, m) });
   /* the same in short, under a title. The name of a storyline or a place does not say who is off, so the text does: "Cadence off until
      6:46 AM"; under "Cadence" it is "Off until 6:46 AM" */
   const offUnder = (title, hass, m) => (title === "Cadence" ? cap(offText(hass, m)) : `Cadence ${offText(hass, m)}`);
@@ -1120,7 +1127,6 @@
     disconnectedCallback() {
       window.removeEventListener("keydown", this._onKey, true);
       clearInterval(this._iv);
-      clearInterval(this._wait);
       super.disconnectedCallback();
     }
     /* sid: the storyline it was opened for, whatever the card shows meanwhile */
@@ -1137,7 +1143,6 @@
     _close() {
       if (this._closing) return;
       this._closing = true;
-      clearInterval(this._wait);
       setTimeout(() => this.remove(), 230);
     }
     _back() { if (this._busy) return; haptic("selection"); this._pick = null; this._err = null; }
@@ -1149,38 +1154,19 @@
     async _go(extra, which) {
       if (this._busy || !this._pick) return;
       const card = this.card, m = this.m;
-      const before = m?.last_command?.at ? Date.parse(m.last_command.at) : 0;
       const data = { command: "template", template_id: this._pick.id, ...extra };
       if (this._keepMusic) data.music = "keep";
       if (m?.day_detached && !this._pick.auto) data.replace_own = true;
       this._busy = which;
       this._err = null;
       haptic("medium");
-      try {
-        await card._call(data, this.sid);
-      } catch (err) {
-        this._busy = null;
-        this._err = err?.message || "Could not reach Home Assistant";
-        haptic("failure");
-        return;
-      }
-      const t0 = Date.now();
-      clearInterval(this._wait);
-      this._wait = setInterval(() => {
-        const lc = this.m?.last_command;
-        const at = lc?.at ? Date.parse(lc.at) : 0;
-        if (lc && lc.command === "template" && at > before) {
-          clearInterval(this._wait);
-          this._busy = null;
-          if (lc.ok) { haptic("success"); card._tell(this.sid, lc.message || "Template switched"); this._close(); }
-          else { haptic("failure"); this._err = lc.message || "Cadence refused the switch"; }
-        } else if (Date.now() - t0 > 6000) {
-          clearInterval(this._wait);
-          this._busy = null;
-          this._err = "Cadence did not answer. Check the Cadence app is running.";
-          haptic("failure");
-        }
-      }, 200);
+      const res = await card._asked(data, this.sid, () => this.isConnected && !this._closing);
+      if (!res) return;
+      this._busy = null;
+      haptic(res.ok ? "success" : "failure");
+      if (!res.ok) { this._err = saying(res); return; }
+      card._tell(this.sid, saying(res));
+      this._close();
     }
     render() {
       const m = this.m;
@@ -1188,12 +1174,14 @@
       const h = this.card._hass;
       const list = m.templates || [];
       const pick = this._pick;
-      const nxAt = m.next && !m.next.pending ? m.next.at : null;
-      const nxt = !m.next || offBy(offTo(m), minIn(m, nxAt)) ? null : nxAt ? `${m.next.name} · ${fmtT(h, nxAt)}` : m.next.name;   // (none that comes while it is off)
+      const nxt = m.next && !m.next.pending && m.next.at ? `${m.next.name} · ${fmtT(h, m.next.at)}` : m.next ? m.next.name : null;
       // while Away is on, the picker edits the day's own template: what someone walking in gets
       const aw = awayOf(m)?.active ? m.away : null;
       const curId = aw ? aw.normal_template_id ?? null : m.template_id;
       const kind = aw ? aw.normal_template_kind || null : m.template_kind; // how the day's own template was chosen
+      const off = offTo(m), at = off == null || off === Infinity ? "" : fmtT(h, m.paused.until);   // while it is off a change is only saved, whichever way it is asked for
+      const then = aw && aw.state !== "visit" ? "Someone walking in gets it once Cadence is back on" : !at ? "Lights change when Cadence is switched on"
+        : off < 1440 ? `Lights change when Cadence is back on, at ${at}` : `Lights change if Cadence is switched on before ${at}`;
       const reason = kind === "custom" ? "chosen for today" : kind === "rule" ? "set by a rule" : kind === "default" ? "default" : kind === "own" ? "today's own chapters" : "";
       return html`
         <div class="scrim ${this._closing ? "out" : ""}" @click=${() => this._close()}></div>
@@ -1233,10 +1221,14 @@
               <div class="sh-title">${pick.auto ? "Back to automatic?" : html`Switch to ${pick.name}?`}</div>
               <div class="sh-sub">${pick.auto ? "Today goes back to its rule or the default template."
                 : aw && aw.state !== "visit" ? "It runs while someone is in the building. Away mode stays on."
-                : "The current chapter re-applies from this template."}</div>
+                : off != null ? `${switchText(h, m)}.` : "The current chapter re-applies from this template."}</div>
             </div>
             ${m.day_detached && !pick.auto ? html`<div class="warn"><ha-icon icon="mdi:alert-outline"></ha-icon>Today has its own chapters. Switching replaces them.</div>` : ""}
-            <button class="opt now" ?disabled=${!!this._busy} @click=${() => this._go({ fade_minutes: 0 }, "now")}>
+            ${off != null ? html`<button class="opt now" ?disabled=${!!this._busy} @click=${() => this._go({}, "set")}>
+              <ha-icon class="o-ic" icon="mdi:calendar-check-outline"></ha-icon>
+              <span class="o-text"><b>Set for today</b><span>${then}</span></span>
+              ${this._busy === "set" ? html`<span class="spin"></span>` : ""}
+            </button>` : html`<button class="opt now" ?disabled=${!!this._busy} @click=${() => this._go({ fade_minutes: 0 }, "now")}>
               <ha-icon class="o-ic" icon="mdi:flash-outline"></ha-icon>
               <span class="o-text"><b>Now</b><span>Lights change at once</span></span>
               ${this._busy === "now" ? html`<span class="spin"></span>` : ""}
@@ -1259,7 +1251,7 @@
               <span><ha-icon icon="mdi:music-note-outline"></ha-icon>Keep music as is</span>
               <input type="checkbox" .checked=${this._keepMusic} @change=${(e) => { haptic("selection"); this._keepMusic = e.target.checked; }} />
               <span class="sw" aria-hidden="true"></span>
-            </label>
+            </label>`}
             ${this._err ? html`<div class="err" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${this._err}</div>` : ""}
             <button class="cancel" ?disabled=${!!this._busy} @click=${() => this._back()}>Back</button>
           </div>` : ""}`;
@@ -1366,7 +1358,6 @@
     disconnectedCallback() {
       window.removeEventListener("keydown", this._onKey, true);
       clearInterval(this._iv);
-      clearInterval(this._wait);
       super.disconnectedCallback();
     }
     /* sid: the storyline it was opened for, whatever the card shows meanwhile */
@@ -1385,7 +1376,6 @@
     _close() {
       if (this._closing) return;
       this._closing = true;
-      clearInterval(this._wait);
       setTimeout(() => this.remove(), 230);
     }
     _back() { if (this._busy) return; haptic("selection"); this._form = false; this._err = null; }
@@ -1405,39 +1395,18 @@
     async _go(data, which, stay) {
       if (this._busy) return;
       const card = this.card;
-      const lc0 = this.m?.last_command;
-      const before = lc0?.at ? Date.parse(lc0.at) : 0;
       this._busy = which;
       this._err = null;
       this._msg = null;
       haptic("medium");
-      try {
-        await card._call({ command: "away", ...data }, this.sid);
-      } catch (err) {
-        this._busy = null;
-        this._err = err?.message || "Could not reach Home Assistant";
-        haptic("failure");
-        return;
-      }
-      const t0 = Date.now();
-      clearInterval(this._wait);
-      this._wait = setInterval(() => {
-        const lc = this.m?.last_command;
-        const at = lc?.at ? Date.parse(lc.at) : 0;
-        if (lc && lc.command === "away" && at > before) {
-          clearInterval(this._wait);
-          this._busy = null;
-          if (!lc.ok) { haptic("failure"); this._err = cap(lc.message) || "Cadence refused that"; return; }
-          haptic("success");
-          if (stay) { this._msg = cap(lc.message) || "Done"; this._form = false; this._start = ""; this._len = null; this._end = ""; }
-          else { card._tell(this.sid, cap(lc.message) || "Done"); this._close(); }
-        } else if (Date.now() - t0 > 6000) {
-          clearInterval(this._wait);
-          this._busy = null;
-          this._err = "Cadence did not answer. Check the Cadence app is running.";
-          haptic("failure");
-        }
-      }, 200);
+      const res = await card._asked({ command: "away", ...data }, this.sid, () => this.isConnected && !this._closing);
+      if (!res) return;
+      this._busy = null;
+      haptic(res.ok ? "success" : "failure");
+      const said = cap(saying(res));
+      if (!res.ok) this._err = said;
+      else if (stay) { this._msg = said; this._form = false; this._start = ""; this._len = null; this._end = ""; }
+      else { card._tell(this.sid, said); this._close(); }
     }
     async _endAway() {
       const a = this.a;
@@ -1485,7 +1454,7 @@
       const quiet = a.timeout_minutes ? ` for ${a.timeout_minutes} min` : "";
       const sum = !r.end ? "Pick when it ends."
         : bad ? "The end is before the start. Pick a later end."
-        : today ? `Away from now until the end of ${r.end === r.today ? "today" : fmtDay(h, r.end, "long")}. Lights change once the building has been quiet${quiet}.`
+        : today ? `Away from now until the end of ${r.end === r.today ? "today" : fmtDay(h, r.end, "long")}. Lights change once ${stateOf(m) === "off" ? "Cadence is back on and " : ""}the building has been quiet${quiet}.`
         : `Away from the start of ${fmtDay(h, r.start, "long")} until the end of ${fmtDay(h, r.end, "long")}. If someone is in the building then, lights change once it has gone quiet.`;
       return html`
         <div class="scrim ${this._closing ? "out" : ""}" @click=${() => this._close()}></div>
@@ -1672,7 +1641,7 @@
     disconnectedCallback() {
       if (this._config) this._sayHidden(false);
       clearInterval(this._t);
-      clearInterval(this._cw);
+      this._turn = (this._turn || 0) + 1;
       this._busy = false;   // nobody waits for the answer any more
       clearTimeout(this._tt);
       clearTimeout(this._actT);
@@ -1810,45 +1779,41 @@
     }
     /* A command for the first storyline goes out as it is given. One for another names it, and only a script that has a
        `storyline` field passes that on: one without would hand the command to the first, so then nothing is sent. */
-    _call(data, sid = this._sid) {
+    async _call(data, sid = this._sid) {
       const h = this._hass;
       const script = this._config?.script || DEF.script, name = script.split(".")[1];
       if (sid) {
         data = { ...data, storyline: sid };
-        if (h.states[script] && !h.services?.script?.[name]?.fields?.storyline) return Promise.reject(new Error(`${script} does not pass "storyline" on yet: see the README`));
+        if (h.states[script] && !h.services?.script?.[name]?.fields?.storyline) throw new Error(`${script} does not pass "storyline" on yet: see the README`);
       }
       return h.states[script]
         ? h.callService("script", name, data)
         : h.callWS({ type: "fire_event", event_type: "cadence_command", event_data: data });
     }
-    /* Cadence answers every command on last_command, of the storyline it was for: wait for that and show its own words, a refusal too. said: for
-       an accepted one with no words of its own; or a function (m), for words made of the state that came with the answer, in place of Cadence's */
-    _send(data, said, sid = this._sid) {
-      const lc0 = this._model(sid).m?.last_command, before = lc0?.at ? Date.parse(lc0.at) : 0;
-      const p = this._call(data, sid);
+    /* Send, and wait for Cadence's own answer: {ok, message}, from last_command of the storyline it was for. One bound round both: 6 s after the
+       press nobody has answered, whether it is the sending or the answer that hangs. null: whoever asked is not there any more. As in cadence-card.js */
+    async _asked(data, sid, there) {
+      const last = () => this._model(sid).m?.last_command, before = Date.parse(last()?.at) || 0, t0 = Date.now();
+      let done = null, look = null;   // done: why it could not be sent; look: again at once
+      this._call(data, sid).catch((err) => { console.warn("[station-cadence-view]", data, err); done = { ok: false, message: err?.message || SILENT }; look?.(); });
+      while (Date.now() - t0 < 6000) {
+        const lc = last();
+        if (!there()) return null;
+        if (done) return done;
+        if (lc?.command === data.command && Date.parse(lc.at) > before) return lc;
+        await new Promise((next) => { look = next; setTimeout(next, 200); });
+      }
+      return { ok: false, message: SILENT };
+    }
+    /* a command of the card's: what came of it is said as the pop-up says it (`saying`). A later one takes the place of one that waits */
+    async _send(data, own, sid = this._sid) {
+      const turn = (this._turn = (this._turn || 0) + 1);
       this._busy = true;
-      return Promise.resolve(p).then(
-        () => {
-          const t0 = Date.now();
-          clearInterval(this._cw);
-          this._cw = setInterval(() => {
-            const m = this._model(sid).m, lc = m?.last_command;
-            const at = lc?.at ? Date.parse(lc.at) : 0;
-            if (lc && lc.command === data.command && at > before) {
-              clearInterval(this._cw);
-              this._busy = false;
-              haptic(lc.ok ? "success" : "failure");
-              this._tell(sid, lc.ok && typeof said === "function" ? said(m) : lc.message || (lc.ok ? said || "Done" : "Cadence refused that"));
-            } else if (Date.now() - t0 > 6000) {
-              clearInterval(this._cw);
-              this._busy = false;
-              haptic("failure");
-              this._tell(sid, "Cadence did not answer");
-            }
-          }, 200);
-        },
-        (err) => { this._busy = false; haptic("failure"); console.warn("[station-cadence-view]", data, err); this._tell(sid, err?.message || "Cadence did not answer", sid ? 6000 : undefined); }
-      );
+      const res = await this._asked(data, sid, () => turn === this._turn);
+      if (!res) return;
+      this._busy = false;
+      haptic(res.ok ? "success" : "failure");
+      this._tell(sid, saying(res, this._model(sid).m, own), res.ok ? undefined : 6000);
     }
     get _ro() { return !!this._config?.readonly; }
     /* Cadence's own switch, of the storyline shown (the strip names its own): off asks for how long, on is at once, as Resume */
@@ -1862,19 +1827,19 @@
         text: `Cadence stops changing ${sid ? who : "lights and music"}. Everything stays as it is now${sid ? "" : "; the light zones open up for hand control"}.`,
         ways: [{ go: "Until I switch it back on", answer: "off" }, { go: "For the rest of today", answer: "off_today" }],
       }, this);
-      if (mode) this._send({ command: "switch", mode }, (m) => switchText(this._hass, m), sid);
+      if (mode) this._send({ command: "switch", mode }, switching(this._hass, mode), sid);
     }
     _switchOn(e, sid = this._sid) {
       e?.stopPropagation();
       if (this._busy || !this._may("basic", sid)) return;
       haptic("medium");
-      this._send({ command: "switch", mode: "on" }, (m) => switchText(this._hass, m), sid);
+      this._send({ command: "switch", mode: "on" }, switching(this._hass, "on"), sid);
     }
     _resume(e, sid = this._sid) {
       e?.stopPropagation();
       if (!this._mayResume) return;
       haptic("medium");
-      this._send({ command: "resume" }, "Back on the schedule", sid);
+      this._send({ command: "resume" }, null, sid);
     }
     /* whether the pop-up can open on another storyline. A cadence-card that takes none would open the first one's, and command that */
     get _sheetTakes() { return window.openCadenceSheet?.storylines === true; }
@@ -1935,13 +1900,13 @@
       e?.stopPropagation();
       const sid = this._sid, a = awayOf(this._model(sid).m);
       if (this._busy || !a || !this._may("all")) return;
-      if (await ask(endAwayOpts(a, this._who()), this)) this._send({ command: "away", action: "end" }, "Away ended", sid);
+      if (await ask(endAwayOpts(a, this._who()), this)) this._send({ command: "away", action: "end" }, null, sid);
     }
     _awayNow(e) {
       e?.stopPropagation();
       if (this._busy || !this._may("all")) return;
       haptic("medium");
-      this._send({ command: "away", action: "now" }, "Going to the away lights");
+      this._send({ command: "away", action: "now" });
     }
     // scroll events are the card's own until 300 ms pass without one, or while the timeline sits on the card's mark with no input since;
     // a pointer, wheel or key hands the timeline to the user at once
@@ -2512,7 +2477,7 @@
         .is-off .zones { transition: none; }
         .strip-slot { max-height: 0; opacity: 0; overflow: hidden; margin-bottom: -8px; flex-shrink: 0;
           transition: max-height .32s cubic-bezier(.3,.9,.3,1), opacity .25s, margin .32s; }
-        .zopen .strip-slot, .strip-on .strip-slot { max-height: 90px; opacity: 1; margin-bottom: 0; }
+        .zopen .strip-slot, .strip-on .strip-slot { max-height: 110px; opacity: 1; margin-bottom: 0; }
         /* Cadence on: the switch card on top, then whichever body is open */
         .is-on > .switch { order: 0; }
         .is-on > .zones { order: 1; }
