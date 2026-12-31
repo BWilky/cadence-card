@@ -559,9 +559,9 @@ if (CHECK) {
         const q = txt($1(".cf-text")); $1(".cf-go").click(); await wait(60); await answered(); const t = txt($1(".toast")); sheet()._toastMsg = null; await wait(260); return [q, t]; };
       const begun = [await start("")]; const look = NORMAL.timeline.find((x) => x.id === "close").variants[0]?.label; if (look) begun.push(await start(look)); X.quiet = true; world.events = []; begun.push(await start("")); X.quiet = false;
       world.off = { since: inMin(-20), until: iso("06:46", addDays(TODAY, 1)) }; await show(null); begun.push(await start("")); world.off = null; await show(null); window.openCadenceSheet({ tab: "now" }); await settle();
-      const AT_ONCE = "Its scenes and music start right away. ", ON = `${AT_ONCE}Cadence carries on from there at the next chapter.`;
-      ok("Start says what was started, by its name; Cadence's word when the events do not have it; switched off it promises nothing for the next chapter", same(begun, [[ON, "Started Close"], ...(look ? [[ON, `Started Close · ${look}`]] : []), [ON, "Applied"],
-        [`${AT_ONCE}Cadence is off until 6:46 AM: it carries on from there once it is back on.`, "Started Close"]]), begun);
+      const AT_ONCE = "It is on the schedule for 9:30 PM. ", ON = `${AT_ONCE}Cadence carries on from there at the next chapter.`;
+      ok("Start says what was started, by its name; Cadence's word when the events do not have it; switched off it promises nothing for the next chapter", same(begun, [[ON, "Started Close, fading over 5 min"], ...(look ? [[ON, `Started Close · ${look}, fading over 5 min`]] : []), [ON, "Applied"],
+        [`${AT_ONCE}Cadence is off until 6:46 AM: it carries on from there once it is back on.`, "Started Close, fading over 5 min"]]), begun);
       // Away promises no change of the lights before Cadence is back on
       { window.openCadenceSheet({ tab: "away" }); await settle(); all(".opt").find((b) => txt(b) === "1 day").click(); await settle(); const says = [txt($1(".aw-sum span"))]; world.off = { since: inMin(-20), until: null }; await show(null); says.push(txt($1(".aw-sum span"))); world.off = null; sheet()._sub = null; await show(null); window.openCadenceSheet({ tab: "now" }); await settle();
         ok("Away from now: once the building is quiet, and while switched off once Cadence is back on too", same(says, ["1 day · Lights change once the building has been quiet for 60 min.", "1 day · Lights change once Cadence is back on and the building has been quiet for 60 min."]), says); }
@@ -716,7 +716,7 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
       // the words change under an open page, and under a question
       card.setConfig({ ...CONFIG, hide_text: "late" }); await settle(); const page2 = [subTitle(), $$(".vbtn").map(txt), txt($(".act"))]; $(".act").click(); await settle(); const asked = [txt($(".cf-title"))];
       card.setConfig(CONFIG); await settle(); asked.push(txt($(".cf-title")), $(".cf").getAttribute("aria-label")); await no(); await back();
-      eq("a chapter whose looks have no name left offers none; with other words in the tile's config the open page and the open question say the names of now", [none, page2, asked], [[0, false], ["unoccupied · Exterior", ["Unoccupied", "Occupied"], "Start unoccupied now"], ["Start unoccupied for Exterior now?", "Start Late for Exterior now?", "Start Late for Exterior now?"]]);
+      eq("a chapter whose looks have no name left offers none; with other words in the tile's config the open page and the open question say the names of now", [none, page2, asked], [[0, false], ["unoccupied · Exterior", ["Unoccupied", "Occupied"], "Start unoccupied"], ["Start unoccupied for Exterior?", "Start Late for Exterior?", "Start Late for Exterior?"]]);
       const forced = (k) => { X.over = { timeline: exteriorEntity().attributes.timeline.map((r) => (r.id === "dark" ? { ...r, forced: k } : r)) }; };
       forced("night"); await upd(); const f1 = list().find((x) => / Dark /.test(x)); forced("bright"); await upd(); const f2 = list().find((x) => / Dark /.test(x)); X.over = null; await upd();
       // a chapter held back by another one, and one that is held at another's end
@@ -749,10 +749,14 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
     if (may.basic) {
       const real = window.fetch, r = (id, name, start) => ({ chapter_id: id, name, color: "#e06666", kind: "clock", start: iso(start), nominal: iso(start), enabled: true, fade_minutes: 2, variants: [{ key: "a", label: "Unoccupied" }] });
       const status = { date: TODAY, hold: { active: false }, template_name: "Plain", timeline: [r("dusk", "Dusk, unoccupied", "17:00"), r("late", "Late, unoccupied", "22:00")], chapter: { id: "dusk", name: "Dusk, unoccupied", start: iso("17:00") }, variant: { key: "a", label: "Unoccupied" }, next_chapter: { id: "late", name: "Late, unoccupied", at: iso("22:00") } };
-      window.fetch = async (u, o = {}) => (!String(u).startsWith("/harness-app/") ? real(u, o) : new Response(JSON.stringify(/status/.test(u) ? status : {}), { status: 200, headers: { "Content-Type": "application/json" } }));
+      const said = []; window.fetch = async (u, o = {}) => (!String(u).startsWith("/harness-app/") ? real(u, o) : new Response((o.body && said.push(`${String(u).slice(13)} ${o.body}`), 0) || JSON.stringify(/status/.test(u) ? status : {}), { status: 200, headers: { "Content-Type": "application/json" } }));
       first.setConfig({ type: "custom:cadence-card", hide_text: "unoccupied" }); world.app = true; await upd(); await tap(first); await until(() => $(".ch-name"), 3000); await settle();
       first.hass = ha.hass; await settle(); const api = [names()[0], $$(".vchip").length, tileOf(first)[0]]; first.setConfig({ type: "custom:cadence-card" }); await settle(); api.push(names()[0], tileOf(first)[0]);
       eq("read from the app itself the names are without the words too, and whole again without the setting", api, ["Dusk", 0, "Dusk", "Dusk, unoccupied", "Dusk, unoccupied"]);
+      if (may.all) {
+        await tab("Today"); btn("10:00 PM").click(); await settle(); $(".act").click(); await yes(0); await until(() => said.length);
+        eq("a later chapter started from there: its minutes and its music go with it", said, ['api/engine/apply {"chapter_id":"late","variant_key":null,"fade_minutes":5,"music":"auto"}']); await idle();
+      }
       window.fetch = real; world.app = false; close(); await upd();
     }
     { // what tells an open pop-up that words have changed
@@ -903,13 +907,20 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
   if (may.all) {
     await at("20:00"); await tab("Today");
     btn("10:30 PM").click(); await settle();
-    const head = subTitle(); let said; btn("Start Late").click(); const one = await sent(async () => { said = (await yes())[0]; }); await idle(); await wait(260); await settle();
+    const head = subTitle(); let said; btn("Start Late").click(); const one = await sent(async () => { said = await yes(1); }); await idle(); await wait(260); await settle();
     btn("6:13 PM").click(); await settle(); btn("Low", ".vbtn").click(); const two = await sent(yes); await idle(); await wait(260); await settle();
-    $$(".list .row").pop().click(); await settle(); const chips = $$(".cd-meta .chip").map(txt); btn("Start Small hours").click(); const three = await sent(yes); await idle(); await wait(260);
-    eq("chapters are started by name, for Exterior: a look too, and the one after midnight", [head, said, one, two, chips, three], ["Late · Exterior", "Start Late for Exterior now?", [{ command: "apply", chapter_id: "late", storyline: "exterior" }],
-      [{ command: "apply", chapter_id: "dark", variant_key: "low", storyline: "exterior" }], ["1:00 AM · at a set time · until 7:42 AM"], [{ command: "apply", chapter_id: "small", storyline: "exterior" }]]);
+    $$(".list .row").pop().click(); await settle(); const chips = $$(".cd-meta .chip").map(txt), three = [btn("Start Small hours"), txt($(".cd-meta + .muted.small"))]; await back(); await wait(260);
+    eq("chapters are started by name, for Exterior: a later one at once here, a look of the one running; not the one after midnight, which says why", [head, said, one, two, chips, three], ["Late · Exterior", ["Start Late for Exterior?", "It is on the schedule for 10:30 PM. Cadence carries on from there at the next chapter."], [{ command: "apply", chapter_id: "late", fade_minutes: 0, music: "auto", storyline: "exterior" }],
+      [{ command: "apply", chapter_id: "dark", variant_key: "low", storyline: "exterior" }], ["1:00 AM · at a set time · until 7:42 AM"], [null, "Only a chapter of today that is still to come can be started."]]);
     hasScript = false; await upd(); btn("10:30 PM").click(); await settle(); btn("Start Late").click(); const ev = await sent(yes); hasScript = true; await idle(); await wait(260); await upd();
-    eq("... and as an event", ev, [{ type: "fire_event", event_type: "cadence_command", event_data: { command: "apply", chapter_id: "late", variant_key: "", storyline: "exterior" } }]);
+    eq("... and as an event", ev, [{ type: "fire_event", event_type: "cadence_command", event_data: { command: "apply", chapter_id: "late", variant_key: "", fade_minutes: 5, music: "auto", storyline: "exterior" } }]);
+    btn("5:21 PM").click(); await settle(); const over = [$$(".act, .vbtn").length, txt($(".cd-meta + .muted.small"))]; await back();
+    close(); window.openCadenceSheet({ tab: "today", storyline: "exterior", controls: "full", skip_fade: 10 }); await settle(); btn("10:30 PM").click(); await settle(); btn("Start Late").click(); await settle(); const ten = $$(".cf-go").map(txt); await no(); await back();
+    close(); window.openCadenceSheet({ tab: "today", storyline: "exterior", controls: "full", skip: false }); await settle(); btn("10:30 PM").click(); await settle(); const none = $$(".act, .vbtn").length; await back(); btn("6:13 PM").click(); await settle(); const runs1 = !!$(".act"); await back(); close();
+    const bad = (over) => { try { document.createElement("cadence-card").setConfig({ ...CONFIG, ...over }); return "taken"; } catch (e) { return e.message; } };
+    eq("one that is over cannot be started; the minutes as set; skip: false leaves only the one running; what cannot be is refused in words", [over, ten, none, runs1, bad({ skip: "no" }), bad({ skip_fade: -1 })],
+      [[0, "Only a chapter of today that is still to come can be started."], ["Fade over 10 min", "Now"], 0, true, '"skip" is true or false, not "no"', '"skip_fade" is minutes, 0 to 120, not "-1"']);
+    await ext({ tab: "today" }); await settle();
     await at("17:50"); btn("5:21 PM").click(); await settle(); eq("Dusk runs: nothing says any more that it may come sooner", $$(".cd-meta .chip").map(txt), ["5:21 PM · with the sun", "Running now · On"]); await back();
     await at("02:00"); btn("1:00 AM").click(); await settle(); const runs = $$(".cd-meta .chip").map(txt).some((x) => /Running now/.test(x)); await back(); $$(".list .row").pop().click(); await settle(); const same = $$(".cd-meta .chip").map(txt).some((x) => /Running now/.test(x)); await back();
     eq("at 2:00 AM last night's Small hours is running, tonight's is not", [runs, same], [true, false]);
@@ -1040,7 +1051,7 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
   await rec(() => btn("Resume").click());   // its script is not asked for the field
   hasScript = false; world.hold = { active: true, since: inMin(-5), until: null, reason: "x", timed: false }; await upd();
   await rec(() => btn("Resume").click()); hasScript = true; fields = named; await upd();
-  eq("byte for byte, with no storyline in it, whatever the script's fields", raw, ['{"command":"resume"}', '{"command":"switch","mode":"off"}', '{"command":"switch","mode":"on"}', '{"command":"apply","chapter_id":"close"}', '{"command":"resume"}', '{"type":"fire_event","event_type":"cadence_command","event_data":{"command":"resume"}}']);
+  eq("byte for byte, with no storyline in it, whatever the script's fields", raw, ['{"command":"resume"}', '{"command":"switch","mode":"off"}', '{"command":"switch","mode":"on"}', '{"command":"apply","chapter_id":"close","fade_minutes":5,"music":"auto"}', '{"command":"resume"}', '{"type":"fire_event","event_type":"cadence_command","event_data":{"command":"resume"}}']);
   if (dialog) eq("its pages are all there", $$(".nav-item").map(txt), ["Now", "Today", "Away", "This screen"]); else ok("its gear is there", !!$(".header .close"));
 
   /* ---- pop-ups by themselves are the first storyline's ---- */

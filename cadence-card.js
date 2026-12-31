@@ -85,6 +85,8 @@
  *   for the rest of today; the tile and the pop-up say which, and Now has "Switch on". What would have come next is not said while it will not
  *   come. A command for the first storyline waits for Cadence's own answer too, as one for another does. The band under the day is gone, with its key: Cadence
  *   has no hours of its own any more. The pop-up trigger for it is `switch`; a key of `popup:` that is not known is refused.
+ * 1.7.0: a chapter still to come is started now, or over some minutes, and stays on (Cadence 0.33.0+); one that is over is not offered any more.
+ *   `skip: false` leaves the start out, `skip_fade` is the minutes: on the tile, in openCadenceSheet, and from the view that opens the pop-up.
  */
 (async () => {
   if (window.__cadenceCard) return;
@@ -100,7 +102,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.6.0";
+  const VERSION = "1.7.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -253,10 +255,10 @@
     const sid = String(entity || "").match(/^sensor\.cadence_([a-z0-9_]{1,32})_status$/)?.[1];
     return sid === "main" ? null : sid;
   }
-  /* Which storyline a card's config or a call of openCadenceSheet is about, and what may be done to it: {sid, name, controls, entity}, and
-     `hide_text` as it was given, if it was.
+  /* Which storyline a card's config or a call of openCadenceSheet is about, and what may be done to it: {sid, name, controls, entity, skip}, and
+     `hide_text` as it was given, if it was. skip: over how many minutes it offers to start a later chapter (0: at once only), null: it does not.
      Throws, in words, on one that cannot be: it must never turn into the first storyline, or into more controls. */
-  function storyOf({ storyline, entity, name, controls, hide_text }) {
+  function storyOf({ storyline, entity, name, controls, hide_text, skip, skip_fade }) {
     const named = sidOf(entity), sid = storyline == null ? named ?? null : String(storyline);
     if (storyline != null) {
       if (!sid) throw new Error('"storyline" does not say which storyline: give it as Cadence has it, such as "exterior"');
@@ -267,7 +269,10 @@
     if (controls != null && !CONTROLS.includes(controls)) throw new Error(`"controls" is full, basic or none, not "${controls}"`);
     if (!sid && controls != null) throw new Error('"controls" is for another storyline: for the first one there are none');
     hiding(hide_text);
-    return { sid, name: sid && name ? String(name) : null, controls: sid ? controls ?? "basic" : "full", entity: entity || null, ...(hide_text !== undefined ? { hide_text } : {}) };
+    if (skip != null && typeof skip !== "boolean") throw new Error(`"skip" is true or false, not "${skip}"`);
+    const fade = Number(skip_fade ?? 5);
+    if (!(fade >= 0 && fade <= 120)) throw new Error(`"skip_fade" is minutes, 0 to 120, not "${skip_fade}"`);
+    return { sid, name: sid && name ? String(name) : null, controls: sid ? controls ?? "basic" : "full", entity: entity || null, skip: skip === false ? null : fade, ...(hide_text !== undefined ? { hide_text } : {}) };
   }
   /* what a storyline is called: as given, else as its entity is named ("Cadence (Exterior)"), else by its id; "" for the first */
   function whoOf(hass, { sid, name }, eid = eidOf(sid)) {
@@ -399,6 +404,8 @@
   const hasDay = (m) => !!(m.timeline.length || m.after.length || m.beneath);
   /* a chapter of today or tonight, by its id */
   const rowOf = (m, id) => m.timeline.find((r) => r.id === id) || m.after.find((r) => r.id === id);
+  /* today's chapters still to come, after the last one started: those that Cadence starts early. Alike in station-cadence-view.js */
+  const laterOf = (m, nowMs = Date.now()) => m.timeline.slice(m.timeline.reduce((n, r, i) => (r.start && Date.parse(r.start) <= nowMs ? i + 1 : n), 0));
   /* off, hold, idle or running: the status entity's own word; one it does not know is running. Written alike in station-cadence-view.js and
      station-cadence-tablet.js */
   const stateOf = (m) => (!m || m.state === "off" || m.paused ? "off" : m.state === "hold" || m.state === "idle" ? m.state : "running");
@@ -508,7 +515,7 @@
           : await this.api(hass, action === "now" ? "api/away/now" : "api/away/end", {}))
         : cmd === "switch" ? await this.api(hass, "api/engine/switch", { mode: data.mode })
         : cmd === "resume" ? await this.api(hass, "api/engine/hold/release", {})
-        : cmd === "apply" ? await this.api(hass, "api/engine/apply", { chapter_id: data.chapter_id || null, variant_key: data.variant_key || null })
+        : cmd === "apply" ? await this.api(hass, "api/engine/apply", { chapter_id: data.chapter_id || null, variant_key: data.variant_key || null, fade_minutes: data.fade_minutes || 0, music: data.music || null })
         : { ok: false, message: `The app's own API takes no "${cmd}"` };
       // the status is as of Cadence's last tick: read it again until it is, so that the answer comes with the state, as it does on the entity;
       // for 4 s, within the bound of whoever waits for this
@@ -1129,20 +1136,23 @@
       haptic("medium");
       this._send({ command: "resume" });
     }
-    _apply(r, variant) {
+    /* cur: the one running, sent again at once with its music; any other starts early, now or over some minutes */
+    _apply(r, variant, cur) {
       if (!this._may("all")) return;
       const who = this._who, { m } = this._read();
       const what = () => { const now = this._asNow(r); return { name: now.name, look: variant && (now.variants.find((x) => x.key === variant.key) || variant).label }; }; // (by the names of now)
       const named = () => { const { name, look } = what(); return `${name}${look ? ` · ${look}` : ""}`; };
+      const send = (min) => {
+        const own = { stands: (now) => { const { name, look } = what(), did = now?.chapter?.by === "hand" ? { name: now.chapter.name, variant: now.variant?.label } : now?.applied; return did?.name === name && (!look || did.variant === look); },
+          says: () => `Started ${named()}${min ? `, fading over ${min} min` : ""}` };
+        this._send({ command: "apply", chapter_id: r.id, variant_key: variant?.key || "", ...(cur ? {} : { fade_minutes: min, music: "auto" }) }, own);
+        if (this._sub) this._closeSub();
+      };
       this._ask({
         icon: "mdi:play-circle-outline", tone: "on",
-        title: () => `Start ${named()}${who ? ` for ${who}` : ""} now?`,
-        text: `Its scenes and music start right away. ${m?.state === "off" ? `${switchText(this.hass, m)}: it carries on from there once it is back on.` : "Cadence carries on from there at the next chapter."}`,
-        go: "Start",
-      }, () => {
-        const own = { stands: (now) => { const { name, look } = what(), did = now?.applied; return did?.name === name && (!look || did.variant === look); }, says: () => `Started ${named()}` };
-        this._send({ command: "apply", chapter_id: r.id, variant_key: variant?.key || "" }, own);
-        if (this._sub) this._closeSub();
+        title: () => `Start ${named()}${who ? ` for ${who}` : ""}${cur ? " now" : ""}?`,
+        text: `${cur ? "Its scenes and music start right away." : `It is on the schedule ${r.start ? "for" : "from"} ${fmtT(this.hass, r.start || r.nominal)}.`} ${m?.state === "off" ? `${switchText(this.hass, m)}: it carries on from there once it is back on.` : "Cadence carries on from there at the next chapter."}`,
+        ways: cur ? [{ go: "Start", run: () => send() }] : [...(this._story.skip ? [{ go: `Fade over ${this._story.skip} min`, run: () => send(this._story.skip) }] : []), { go: "Now", run: () => send(0) }],
       });
     }
     /* Away: send, then wait for Cadence's own answer (last_command) and show it as it is */
@@ -1502,6 +1512,7 @@
     _chapterBody(m, r) {
       // last night's chapter and tonight's can carry the same id: then its start tells which one runs
       const cur = m?.chapter && m.chapter.id === r.id && (m.nights ? Date.parse(m.chapter.start) === Date.parse(r.start) : !(String(m.chapter.start) < String(m.date)));
+      const later = !cur && !!m && laterOf(m).some((x) => x.id === r.id && x.nominal === r.nominal), can = cur || (later && this._story.skip != null);
       const [kIcon, kText] = KIND[r.kind] || KIND.clock;
       const when = !r.start ? `from ${fmtT(this.hass, r.nominal)}` : soonerBy(r) ? sooner(this.hass, r) : fmtT(this.hass, r.start);
       const what = `${when} · ${kText}${r.end ? ` · until ${fmtT(this.hass, r.end)}` : ""}`;
@@ -1511,13 +1522,14 @@
           ${cur ? html`<span class="chip st" style="--sc:var(--cad-on)">Running now${m.variant ? ` · ${m.variant.label}` : ""}</span>` : ""}
           ${r.held_by ? html`<span class="chip">Held by ${r.held_by}</span>` : ""}
         </div>
-        ${m?.state === "off" ? html`<div class="muted small">${switchText(this.hass, m)}. Starting a chapter fires its scenes once; Cadence won't follow up until it is back on.</div>` : ""}
+        ${cur || later ? "" : html`<div class="muted small">Only a chapter of today that is still to come can be started.</div>`}
+        ${can && m?.state === "off" ? html`<div class="muted small">${switchText(this.hass, m)}. Starting a chapter fires its scenes once; Cadence won't follow up until it is back on.</div>` : ""}
         ${m?.dry_run ? html`<div class="muted small">Dry run: Cadence logs what it would do and leaves the building alone.</div>` : ""}
-        <button class="act" ?disabled=${this._busy} @click=${() => this._apply(r, null)}><ha-icon icon="mdi:play"></ha-icon>Start ${r.name} now</button>
-        ${(r.looks ?? r.variants.length) > 1 && r.variants.length ? html`
+        ${can ? html`<button class="act" ?disabled=${this._busy} @click=${() => this._apply(r, null, cur)}><ha-icon icon="mdi:play"></ha-icon>Start ${r.name}${cur ? " now" : ""}</button>` : ""}
+        ${can && (r.looks ?? r.variants.length) > 1 && r.variants.length ? html`
           <div class="sec-head"><span>Or start as</span></div>
           <div class="vgrid">
-            ${r.variants.map((v) => html`<button class="vbtn ${cur && m.variant?.key === v.key ? "on" : ""}" ?disabled=${this._busy} @click=${() => this._apply(r, v)}>${v.label}</button>`)}
+            ${r.variants.map((v) => html`<button class="vbtn ${cur && m.variant?.key === v.key ? "on" : ""}" ?disabled=${this._busy} @click=${() => this._apply(r, v, cur)}>${v.label}</button>`)}
           </div>` : ""}`;
     }
 
@@ -2021,9 +2033,9 @@
   /* One pop-up for the page. Open already on the same storyline, with the same controls, it is that one; on another it is
      put away with all it held (a half-typed date, a question, an answer waited for) and a new one takes its place. One that
      opens by itself (auto) never does that to one on another storyline: a person has that open. */
-  const openSheet = ({ tab, reason, from, auto, storyline, entity, controls, name, hide_text } = {}) => {
+  const openSheet = ({ tab, reason, from, auto, storyline, entity, controls, name, hide_text, skip, skip_fade } = {}) => {
     let story;
-    try { story = storyOf({ storyline, entity, controls, name, hide_text }); }
+    try { story = storyOf({ storyline, entity, controls, name, hide_text, skip, skip_fade }); }
     catch (err) { console.warn("[cadence-card]", err.message); story = { sid: null, name: null, controls: "none", bad: err.message }; }
     const existing = document.body.querySelector("cadence-sheet"), open = existing && !existing._closing;
     if (auto && open && existing._story.sid !== story.sid) return existing;
@@ -2205,8 +2217,8 @@
 
     _open() {
       haptic("light");
-      const { sid, name, controls, entity, hide_text } = this._story;
-      openSheet({ tab: this._config?.tab, from: this, ...(sid ? { storyline: sid, name, controls, entity } : {}), ...(hide_text != null ? { hide_text } : {}) });
+      const { sid, name, controls, entity, hide_text, skip } = this._story;
+      openSheet({ tab: this._config?.tab, from: this, ...(sid ? { storyline: sid, name, controls, entity } : {}), ...(hide_text != null ? { hide_text } : {}), ...(skip == null ? { skip: false } : { skip_fade: skip }) });
     }
 
     render() {

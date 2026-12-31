@@ -16,7 +16,8 @@ first: see [More than one storyline](#more-than-one-storyline).
 
 ### Versions
 
-These are `cadence-card` 1.6.0, `station-cadence-view` 1.17.0 and `station-cadence-tablet` 1.4.1. They need Cadence 0.31.0.
+These are `cadence-card` 1.7.0, `station-cadence-view` 1.18.0 and `station-cadence-tablet` 1.5.0. They need Cadence 0.33.0: on an
+older one a chapter [started early](#starting-a-chapter-early) goes away again within seconds. Update Cadence first.
 
 ## Install
 
@@ -24,14 +25,14 @@ These are `cadence-card` 1.6.0, `station-cadence-view` 1.17.0 and `station-caden
    `station-cadence-view.js` if you want the phone view, or that one and `station-cadence-tablet.js` for wall
    tablets.
 2. **Settings → Dashboards → ⋮ → Resources → Add resource**, once per file: URL
-   `/local/cadence-card.js?v=1.6.0`, type *JavaScript module*. Bump the `?v=` after every update,
+   `/local/cadence-card.js?v=1.7.0`, type *JavaScript module*. Bump the `?v=` after every update,
    because `/local/` is cached for 31 days.
 3. Create the [command script](#command-script) so that non-admin screens can control Cadence.
 
 With HACS: add this repository as a custom repository of type *Dashboard*. HACS installs
 `cadence-card.js`; add the other two by hand as above.
 
-Coming from an older version? Update Cadence to 0.31.0 and these files at the same time, and reload every screen that shows
+Coming from before `cadence-card` 1.6.0? Update Cadence and these files at the same time, and reload every screen that shows
 one of the cards: a page that is already open goes on with the file it has, and an older file takes Cadence 0.31.0 for
 switched off. A tile with `popup:` needs one word changed: the key for Cadence going off or on is `switch:` now (see
 [Pop-ups](#pop-ups)). A tile refuses a key it does not know, and shows an error that names it. A screen where that pop-up
@@ -47,9 +48,9 @@ To show a second storyline, go in this order:
 1. Put the [command script](#command-script) in again: the one from before does not pass `storyline` on.
 2. Update the card files, with their `?v=`. Then reload every screen that shows one of these cards, the wall
    tablets and the phone apps too: a page that is already open goes on with the file it has. A screen is done when
-   *This screen* in the pop-up says `Cadence card 1.6.0` (the gear on phones; `#cadence-screen` at the end of the
-   address opens it as well). A browser's console names all three: `CADENCE-CARD 1.6.0`,
-   `STATION-CADENCE-VIEW 1.17.0` and `station-cadence-tablet 1.4.1`.
+   *This screen* in the pop-up says `Cadence card 1.7.0` (the gear on phones; `#cadence-screen` at the end of the
+   address opens it as well). A browser's console names all three: `CADENCE-CARD 1.7.0`,
+   `STATION-CADENCE-VIEW 1.18.0` and `station-cadence-tablet 1.5.0`.
 3. Only when every screen shows the new version, name the storyline on a dashboard. An older card file ignores
    `storyline: exterior`: it shows the first storyline there, and its buttons command the first storyline.
 
@@ -58,6 +59,36 @@ its place. A wall tablet shows an error too, or its zone tiles alone with a line
 two files the browser loads first. So name it on a dashboard only once every screen that shows the dashboard has the new
 file. *This screen* does not tell, for it names `cadence-card` alone: reload every screen after you changed the `?v=`, or
 look for `STATION-CADENCE-VIEW 1.16.0` on its console.
+
+## Starting a chapter early
+
+A meal starts early, or is over early: the phone view and the wall tablet have a button **Skip to** the next chapter. It asks:
+
+- **Fade over 5 min** or **Now**.
+- **Pick another chapter**, when more than one is still to come today.
+
+The chapter then stays on until the one after it starts, and those it jumped over do not run that day. Its music comes with it; one
+that has none leaves what is playing alone. While the lights fade the button reads "Evening now", and one press finishes the change.
+**Back to schedule** undoes it, until the chapter's own time comes.
+
+There is no button while Cadence is off, during Away, or when nothing is left to come today. In the pop-up, a chapter's page asks the
+same.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `skip` | `true` | `false`: no such button, and in the pop-up only the running chapter can be started again |
+| `skip_fade` | `5` | The minutes of the fade, 0 to 120. `0` offers *Now* alone |
+
+Both go on any of the three cards, for its first storyline, and on an entry of [`storylines`](#more-than-one-storyline) for that one.
+They hold on a `readonly` card and with any `controls`:
+
+```yaml
+type: custom:station-cadence-tablet
+skip_fade: 3
+storylines:
+  - id: exterior
+    skip: false
+```
 
 ## More than one storyline
 
@@ -148,8 +179,9 @@ What each entry of `storylines` takes:
 | `id` | required | The storyline's id in Cadence |
 | `name` | as Cadence calls it | What it is called on this card |
 | `show` | `lines` | In the first one's timeline: `lines`, its chapters' starts as thin rows; `lane`, the same rows and its day as a column; `track`, a thin line of its own on the right, each start in a row to itself (needs `station-cadence-view.js` 1.16.0); `none`, nothing |
-| `controls` | `full` | What the card may do to it (below). A wall tablet's panel offers Resume and nothing else, whatever this says |
+| `controls` | `full` | What the card may do to it (below). A wall tablet's panel offers Resume, and the start of the next chapter, whatever this says |
 | `hide_text` | none | [Words to leave out](#words-left-out-of-names) of this storyline's names |
+| `skip`, `skip_fade` | `true`, `5` | [Starting a chapter early](#starting-a-chapter-early) |
 
 And what `controls` allows:
 
@@ -275,6 +307,7 @@ A card says until when only if Cadence comes back on by itself.
 | `storyline` | the first one | [Another storyline](#more-than-one-storyline), by its id. The tile and its pop-up are then that one's, and `name` is what it is called |
 | `controls` | `basic` | With `storyline`: `full`, `basic` or `none` |
 | `hide_text` | none | [Words to leave out](#words-left-out-of-names) of the names on the tile and in its pop-up |
+| `skip`, `skip_fade` | `true`, `5` | [Starting a chapter early](#starting-a-chapter-early), from the pop-up |
 
 ```yaml
 type: custom:cadence-card
@@ -338,9 +371,10 @@ zones:                      # required: any card, shown as the light zones
 | `height` | `calc(100dvh - 262px)` | Height of the view |
 | `zones_title` | `Light Zones` | Title of the zones bar |
 | `hide_text` | none | [Words to leave out](#words-left-out-of-names) of the first storyline's names, and of the audio zones': with `Living Audio`, "Living Audio Porch 30%" reads "Porch 30%" |
+| `skip`, `skip_fade` | `true`, `5` | [Starting a chapter early](#starting-a-chapter-early) |
 | `actions` | none | Extra tiles beside the Cadence tile: `name`, `icon`, `color`, `secondary`, `tap_action` (with an optional `confirmation: {title, text, go}`) |
 | `panel_only` | `false` | Draw the Cadence panel alone (nothing while Cadence is off). `zones` is not needed then |
-| `readonly` | `false` | No Switch off or Switch on, Skip ahead, template or Away controls, and no switch between storylines; Resume stays |
+| `readonly` | `false` | No Switch off or Switch on, template or Away controls, and no switch between storylines; Resume and the start of the next chapter stay |
 
 It opens the cadence-card sheet for the pages it does not draw itself, so install both files.
 
@@ -397,12 +431,13 @@ Give every page with the card a toggle: while Cadence is off its *Switch on* is 
 | `entity` | `sensor.cadence_status` | Status entity, if renamed |
 | `script` | `script.cadence_command` | The command script (Resume uses it) |
 | `hide_text` | none | [Words to leave out](#words-left-out-of-names) of the first storyline's names, on the panel and the toggle, and of the audio zones' (`station-cadence-view.js` 1.16.0) |
+| `skip`, `skip_fade` | `true`, `5` | [Starting a chapter early](#starting-a-chapter-early) (`station-cadence-view.js` 1.18.0) |
 | `idle_minutes` | `5` | Zone tiles go back to Cadence after this long untouched; `0` keeps them |
 | `row` | none | Keys laid over every generated row |
 | `section_gap` | none | The sections page's own gap between its columns (px or a CSS length), set while the card is on the page |
 
-- The panel is view-only. Resume is the one control, because the zone buttons on the same screen
-  are what put Cadence on hold. Another storyline on hold has a line of its own, with its own Resume.
+- The panel is view-only but for two things: the [start of the next chapter](#starting-a-chapter-early), and Resume, because the
+  zone buttons on the same screen are what put Cadence on hold. Another storyline on hold has a line of its own, with its own Resume.
 - *Switch on* stands on the toggle while Cadence is switched off, and asks nothing, as Resume. What Cadence answers shows on the
   toggle when it did not switch on. It is for the storyline whose status entity the toggle has (`entity`, with `script` if yours is
   renamed): the first one's, unless you name another's. A storyline that is off beside the first one is switched on from a
@@ -449,7 +484,7 @@ fields:
     required: true
     selector:
       select:
-        options: [switch, resume, apply, template, away, condition, recompute, show]
+        options: [switch, resume, apply, schedule, template, away, condition, recompute, show]
   storyline:
     selector:
       text: {}
@@ -551,7 +586,8 @@ sequence:
 | --- | --- | --- |
 | `switch` | `mode: "on"`, `"off"` or `off_today` | [The switch](#the-switch): on, off until it is switched on, or off for the rest of today |
 | `resume` | | End a hand-made hold |
-| `apply` | `chapter_id`, optional `variant_key` | Start a chapter now |
+| `apply` | `chapter_id`, optional `variant_key`, `fade_minutes`, `music: auto` | Start a chapter of today that is still to come, at once or over so many minutes; the running one is sent again. `auto` leaves its music when that is on already |
+| `schedule` | | Back to schedule: undo a start before its time |
 | `template` | `template_id`, optional `when`, `fade_minutes`, `music`, `replace_own`, `date` | Change the template today runs on and apply it |
 | `away` | `action: add` with `start`, `end` or `days`, optional `note`; `action: remove` with `period_id`; `action: end`; `action: now` | Add, remove or end an away period, or go to the away lights now |
 | `condition` | `name` (as in Cadence's settings) or `id`, `value: on`, `off` or `auto`, optional `date` | Switch one of the site's named conditions by hand for a day, or put it back to its own rules |
@@ -601,6 +637,7 @@ Some of them:
 | --- | --- |
 | card and view | `off`, `unconfigured`, `idle`, `queued`, `away`, `visit-active`, `visit-quiet`, `returning`; add `&off=1` for Cadence switched off, or `&off=today` for the rest of today |
 | view | the day's activity on a pinned clock: `activity`, `fading`, `quiet`, `old` (an older Cadence), `swap`, `midnight`, `odd`, `change`, `broken`; chapters that end: `ends` |
+| view, a chapter started early | `skip`, `skip-fading`, `skip-early`, `skip-last` |
 | view, another storyline alone | `ext-day`, `ext-dusk`, `ext-late`, `ext-small`, `ext-hold`, `ext-dry`, `ext-missing` |
 | view, two on one card | `both-lines`, `both-lane`, `both-switch`, `both-off`, `both-hold`, `both-small`, `both-long` |
 | card, another storyline | `&story=exterior`, with `&controls=full`, `basic` or `none` |

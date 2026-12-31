@@ -462,7 +462,7 @@ if (CHECK) {
     ok("Exterior's starts of today and tonight stand in Station's timeline, by its name", same(marks, ["1:00 AM Exterior · Small hours", "7:42 AM Exterior · Daytime: all off", "5:21 PM Exterior · Dusk", "6:13 PM Exterior · Dark", "10:30 PM Exterior · Late", "1:00 AM Exterior · Small hours"]), marks);
     const cols = $$(".tl .row .lanes i").map((i) => i.getAttribute("style").match(/#[0-9a-f]{6}/)[0]), runs = cols.filter((c, i) => c !== cols[i - 1]);
     ok(lane ? "... with a lane beside the band, a stretch for each" : "... and no lane", lane ? same(runs, ["#6fa8dc", "#7d8ea3", "#f2b24a", "#e06666", "#8e7cc3", "#6fa8dc"]) : !cols.length, runs);
-    ok("no switch, and nothing of it to press", !$$(".segs, .k-mk button").length && $$("button").every((b) => getComputedStyle(b).display === "none" || getComputedStyle(b).pointerEvents === "none"), $$("button").filter((b) => getComputedStyle(b).display !== "none" && getComputedStyle(b).pointerEvents !== "none").map((b) => b.className));
+    ok("no switch, and nothing of it to press", !$$(".segs, .k-mk button").length && $$("button:not(.skip)").every((b) => getComputedStyle(b).display === "none" || getComputedStyle(b).pointerEvents === "none"), $$("button").filter((b) => getComputedStyle(b).display !== "none" && getComputedStyle(b).pointerEvents !== "none").map((b) => b.className));
     ok("nothing in the rows or the lane moves", $$(".tl *").every((e) => getComputedStyle(e).animationName === "none" && parseFloat(getComputedStyle(e).transitionDuration) === 0), "a transition or an animation");
     const tl = V().querySelector(".tl"), wide = $$(".k-mk .blk, .k-mk .mk, .k-mk .mk-n").filter((e) => e.getBoundingClientRect().right > tl.getBoundingClientRect().right || e.scrollWidth > e.clientWidth + 1);
     ok("they fit the panel at the tablet's width, their names whole", !wide.length && tl.scrollWidth <= tl.clientWidth, wide.map(t));
@@ -658,7 +658,17 @@ if (CHECK) {
     }
 
     // view-only
-    ok("view-only: no Switch off, no Skip ahead, no Away button", vr && ![".offbtn", ".skip", ".awy"].some((s) => shown(vr.querySelector(s))), "one of them shows");
+    ok("view-only: no Switch off, no Away button", vr && ![".offbtn", ".awy"].some((s) => shown(vr.querySelector(s))), "one of them shows");
+    {   // the start of the next chapter is here all the same; its question stands in the middle
+      const b = vr?.querySelector(".skips .skip"), want = scene === "away" ? undefined : `Skip to ${HIDE ? "Closing" : hass.states["sensor.cadence_status"].attributes.next.name}`;
+      if (b) tap(b); await wait(250); const q = document.querySelector("station-cadence-confirm")?.shadowRoot, r = q?.querySelector(".cf").getBoundingClientRect(), got = [b?.textContent.trim(), q && [...q.querySelectorAll(".cf-go")].map((x) => x.textContent)];
+      const mid = !r || Math.abs(r.left + r.width / 2 - innerWidth / 2) < 2 && Math.abs(r.top + r.height / 2 - innerHeight / 2) < 2; if (q) tap(q.querySelector(".cf-cancel")); await wait(250);
+      ok("the start of the next chapter, 40 px tall, asks in the middle of the screen; not during Away", JSON.stringify(got) === JSON.stringify([want, want && ["Fade over 5 min", "Now"]]) && mid && (!b || b.getBoundingClientRect().height >= 40), [got, r]);
+      const el = document.createElement("station-cadence-tablet"), says = (over) => { try { el.setConfig({ ...CONFIG, ...over }); return "taken"; } catch (e) { return e.message; } };
+      ok("`skip` and `skip_fade` go to the panel, and are refused in its words", says({ skip: "no" }) === '"skip" is true or false, not "no"' && says({ skip_fade: 500 }) === '"skip_fade" is minutes, 0 to 120, not "500"', [says({ skip: "no" }), says({ skip_fade: 500 })]);
+      const off = document.createElement("station-cadence-tablet"); off.setConfig({ ...CONFIG, skip: false }); await wait(150); off.hass = hass; const v = off._viewEl; if (v) { v.hass = hass; }
+      ok("skip: false reaches the panel", !!v && v._skips() === null, v?._config);
+    }
     tap(vr?.querySelector(".tpl")); tap(vr?.querySelector(".h-icon")); await wait(120);
     ok("view-only: the template name opens nothing", !document.querySelector("station-cadence-templates"), "the template sheet opened");
     ok("view-only: the robot icon opens nothing", sheetCalls.length === 0, sheetCalls);
