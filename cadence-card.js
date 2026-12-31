@@ -1136,22 +1136,22 @@
       haptic("medium");
       this._send({ command: "resume" });
     }
-    /* cur: the one running, sent again at once with its music; any other starts early, now or over some minutes */
+    /* cur: the one running, sent again at once with its music, which plays on when it was started early; any other starts early, now or over some minutes */
     _apply(r, variant, cur) {
       if (!this._may("all")) return;
-      const who = this._who, { m } = this._read();
+      const who = this._who, { m } = this._read(), again = cur && m?.chapter?.by !== "hand";
       const what = () => { const now = this._asNow(r); return { name: now.name, look: variant && (now.variants.find((x) => x.key === variant.key) || variant).label }; }; // (by the names of now)
       const named = () => { const { name, look } = what(); return `${name}${look ? ` · ${look}` : ""}`; };
       const send = (min) => {
         const own = { stands: (now) => { const { name, look } = what(), did = now?.chapter?.by === "hand" ? { name: now.chapter.name, variant: now.variant?.label } : now?.applied; return did?.name === name && (!look || did.variant === look); },
           says: () => `Started ${named()}${min ? `, fading over ${min} min` : ""}` };
-        this._send({ command: "apply", chapter_id: r.id, variant_key: variant?.key || "", ...(cur ? {} : { fade_minutes: min, music: "auto" }) }, own);
+        this._send({ command: "apply", chapter_id: r.id, variant_key: variant?.key || "", ...(cur ? {} : { fade_minutes: min }), ...(again ? {} : { music: "auto" }) }, own);
         if (this._sub) this._closeSub();
       };
       this._ask({
         icon: "mdi:play-circle-outline", tone: "on",
         title: () => `Start ${named()}${who ? ` for ${who}` : ""}${cur ? " now" : ""}?`,
-        text: `${cur ? "Its scenes and music start right away." : `It is on the schedule ${r.start ? "for" : "from"} ${fmtT(this.hass, r.start || r.nominal)}.`} ${m?.state === "off" ? `${switchText(this.hass, m)}: it carries on from there once it is back on.` : "Cadence carries on from there at the next chapter."}`,
+        text: `${cur ? `Its scenes${again ? " and music" : ""} start right away.` : `It is on the schedule ${r.start ? "for" : "from"} ${fmtT(this.hass, r.start || r.nominal)}.`} ${m?.state === "off" ? `${switchText(this.hass, m)}: it carries on from there once it is back on.` : "Cadence carries on from there at the next chapter."}`,
         ways: cur ? [{ go: "Start", run: () => send() }] : [...(this._story.skip ? [{ go: `Fade over ${this._story.skip} min`, run: () => send(this._story.skip) }] : []), { go: "Now", run: () => send(0) }],
       });
     }

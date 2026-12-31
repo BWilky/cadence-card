@@ -2309,7 +2309,7 @@
       // a start by the sun that light can bring forward (Cadence 0.25.0+), until it has started: so its length is not known either
       const sooner = r.light_from ? `${fmtT(h, r.start || r.nominal)}, or sooner from ${fmtT(h, r.light_from)}` : "";
       let meta;
-      if (cur) meta = `since ${minLabel(h, a)}${r.by === "hand" ? ", early" : ""}${offBy(off, end ? end.min : b) ? "" : end ? (end.by ? ` · ends by ${fmtT(h, end.by)}` : ` · until ${end.name} starts`) : open ? ` · ${long}` : left ? ` · ${left} left` : ""}`;
+      if (cur) meta = `since ${minLabel(h, a)}${offBy(off, end ? end.min : b) ? "" : end ? (end.by ? ` · ends by ${fmtT(h, end.by)}` : ` · until ${end.name} starts`) : open ? ` · ${long}` : left ? ` · ${left} left` : ""}`;
       else if (past) meta = `until ${minLabel(h, b % 1440)}`;
       else if (r.pending) meta = `${kText} · ${!r.latest ? `from ${minLabel(h, from)}` : moved ? `by ${fmtT(h, r.latest)}` : `${minLabel(h, a)} to ${fmtT(h, r.latest)}`}`;
       else if (r.kind === "clock") meta = `${long || kText}${r.fade >= 1 ? ` · ${Math.round(r.fade)} min fade` : ""}`;

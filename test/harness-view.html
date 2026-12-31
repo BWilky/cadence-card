@@ -3566,7 +3566,7 @@ BY_SCENE["skip-fading"] = [
   async (t) => eq(t, "Now goes out unasked", [await sent(t, () => pressSkip(t, "Evening now")), confirmEl()], [startCall("evening", 0), null]),
 ];
 BY_SCENE["skip-early"] = [
-  (t) => { eq(t, "the lights are there: it was started early, the one after it, and the way back; its heading says so too", [skips(t), /since 5:50 PM, early · ends/.test(txt(headNamed(t, "Evening")))], [["Skip to Nightlight", "Back to schedule", "(started early)"], true]); skipFits(t); },
+  (t) => { eq(t, "the lights are there: it was started early, the one after it, and the way back; its line has room for its end", [skips(t), /since 5:50 PM · ends/.test(txt(headNamed(t, "Evening")))], [["Skip to Nightlight", "Back to schedule", "(started early)"], true]); skipFits(t); },
   async (t) => { t.advance(26 * 60000); await t.push(); eq(t, "its own time has come: no way back any more", skips(t), ["Skip to Nightlight"]); },
 ];
 BY_SCENE["skip-last"] = [
