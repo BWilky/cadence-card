@@ -2777,7 +2777,7 @@ BY_SCENE["both-switch"] = [...bothChecks,
     eq(t, "a view left while a command waits comes back with its buttons on, both storylines'", got, [true, false, false, false]);
   },
   async (t) => {   // a readonly card, one named storyline, controls on the list
-    const got = {};
+    const got = {}; X.off = switchedOff(false); await t.push();
     await t.withConfig({ readonly: true }); got.readonly = t.$$(".segs").length;
     await t.withConfig({ storylines: undefined, storyline: "exterior" }); got.alone = t.$$(".segs").length;
     await t.withConfig({ storylines: [] }); got.empty = t.$$(".segs").length;
