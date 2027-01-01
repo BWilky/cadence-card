@@ -56,6 +56,11 @@
            hold-ends      ... ends at 6:15 PM, before the next chapter: "Then Daytime ends at 6:15 PM"
            ends           8:00 AM, chapters that end before the next one starts, with the default beneath them (Cadence 0.23.0:
                           `beneath`, a row's `end` and `end_pending`): Morning ends at 9:30 AM, Dusk when the building is asleep
+         What the chapters play (Cadence 0.35.0: sensor.cadence_playlists), 10:00 AM, with a stand-in for SpotifyPlus that finds something for any words
+         but "nothing":
+           playlists      three chapters, one of them with other music for the winter, one not on today, a very long name, one without a cover
+           playlists-one  one chapter with one playlist
+           playlists-none no chapter has one: no line in the menu
          Another storyline, called Exterior (Cadence 0.27.0: sensor.cadence_exterior_status), on a card with `storyline: exterior`.
          Its day: Dusk by the sun, or sooner by light; Dark; Late; Small hours, which starts at 1:00 AM, after midnight, and ends at
          sunrise; by day the default beneath, "Daytime: all off". The first storyline's entity is there too, as on the "away" scene's.
@@ -163,6 +168,11 @@ customElements.define("ha-panel-lovelace", class extends HaBase {});
 
 // the icons this card's hero and timeline draw, as Material Design paths (no network); any other name is a small dot
 const MDI = {
+"music-note-outline":"M12,3V13.55C11.41,13.21 10.73,13 10,13A4,4 0 0,0 6,17A4,4 0 0,0 10,21A4,4 0 0,0 14,17V7H18V3H12Z",
+"check":"M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z",
+"close":"M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
+"magnify":"M9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.44,13.73L14.71,14H15.5L20.5,19L19,20.5L14,15.5V14.71L13.73,14.44C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3M9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5Z",
+"playlist-music":"M15,6H3V8H15V6M15,10H3V12H15V10M3,16H11V14H3V16M17,6V14.18C16.69,14.07 16.35,14 16,14A3,3 0 0,0 13,17A3,3 0 0,0 16,20A3,3 0 0,0 19,17V8H22V6H17Z",
 "robot-outline":"M17.5 15.5C17.5 16.61 16.61 17.5 15.5 17.5S13.5 16.61 13.5 15.5 14.4 13.5 15.5 13.5 17.5 14.4 17.5 15.5M8.5 13.5C7.4 13.5 6.5 14.4 6.5 15.5S7.4 17.5 8.5 17.5 10.5 16.61 10.5 15.5 9.61 13.5 8.5 13.5M23 15V18C23 18.55 22.55 19 22 19H21V20C21 21.11 20.11 22 19 22H5C3.9 22 3 21.11 3 20V19H2C1.45 19 1 18.55 1 18V15C1 14.45 1.45 14 2 14H3C3 10.13 6.13 7 10 7H11V5.73C10.4 5.39 10 4.74 10 4C10 2.9 10.9 2 12 2S14 2.9 14 4C14 4.74 13.6 5.39 13 5.73V7H14C17.87 7 21 10.13 21 14H22C22.55 14 23 14.45 23 15M21 16H19V14C19 11.24 16.76 9 14 9H10C7.24 9 5 11.24 5 14V16H3V17H5V20H19V17H21V16Z",
 "robot-off-outline":"M23 15V18C23 18.5 22.64 18.88 22.17 18.97L20.2 17H21V16H19.2L19 15.8V14C19 11.24 16.76 9 14 9H12.2L10.2 7H11V5.73C10.4 5.39 10 4.74 10 4C10 2.9 10.9 2 12 2S14 2.9 14 4C14 4.74 13.6 5.39 13 5.73V7H14C17.87 7 21 10.13 21 14H22C22.55 14 23 14.45 23 15M8.5 13.5C7.4 13.5 6.5 14.4 6.5 15.5S7.4 17.5 8.5 17.5 10.5 16.61 10.5 15.5 9.61 13.5 8.5 13.5M22.11 21.46L20.84 22.73L19.89 21.78C19.62 21.92 19.32 22 19 22H5C3.9 22 3 21.11 3 20V19H2C1.45 19 1 18.55 1 18V15C1 14.45 1.45 14 2 14H3C3 11.53 4.29 9.36 6.22 8.11L1.11 3L2.39 1.73L22.11 21.46M18.11 20L15.6 17.5C15.57 17.5 15.53 17.5 15.5 17.5C14.4 17.5 13.5 16.61 13.5 15.5C13.5 15.47 13.5 15.43 13.5 15.4L7.7 9.59C6.1 10.42 5 12.08 5 14V16H3V17H5V20H18.11Z",
 "robot-confused-outline":"M19 8H20V9H19V8M20 5H19V7H20V6H20.5C20.78 6 21 5.78 21 5.5V3.5C21 3.22 20.78 3 20.5 3H18V4H20V5M17 3H16V7H17V3M13.5 15.5C13.5 16.61 14.4 17.5 15.5 17.5S17.5 16.61 17.5 15.5 16.61 13.5 15.5 13.5 13.5 14.4 13.5 15.5M17 8H16V9H17V8M22 14H21C21 12.5 20.53 11.13 19.74 10H16.97C18.19 10.91 19 12.36 19 14V16H21V17H19V20H5V17H3V16H5V14C5 11.24 7.24 9 10 9H14C14.34 9 14.68 9.04 15 9.1V7.08C14.67 7.03 14.34 7 14 7H13V5.73C13.6 5.39 14 4.74 14 4C14 2.9 13.11 2 12 2S10 2.9 10 4C10 4.74 10.4 5.39 11 5.73V7H10C6.13 7 3 10.13 3 14H2C1.45 14 1 14.45 1 15V18C1 18.55 1.45 19 2 19H3V20C3 21.11 3.9 22 5 22H19C20.11 22 21 21.11 21 20V19H22C22.55 19 23 18.55 23 18V15C23 14.45 22.55 14 22 14M8.5 13.5C7.4 13.5 6.5 14.4 6.5 15.5S7.4 17.5 8.5 17.5 10.5 16.61 10.5 15.5 9.61 13.5 8.5 13.5Z",
@@ -247,7 +257,7 @@ const Q = new URLSearchParams(location.search);
 const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active", "visit-quiet", "visit-down", "returning",
   "occ-here", "occ-quiet", "occ-fading", "occ-empty", "occ-down", "wait", "wait-early", "wait-open", "wait-tomorrow",
   "activity", "fading", "quiet", "old", "swap", "midnight", "odd", "change", "broken",
-  "hold-reason", "hold-long", "hold-timed", "hold-none", "hold-pending", "hold-open", "hold-ends", "ends", "skip", "skip-fading", "skip-early", "skip-last", "skip-music",
+  "hold-reason", "hold-long", "hold-timed", "hold-none", "hold-pending", "hold-open", "hold-ends", "ends", "skip", "skip-fading", "skip-early", "skip-last", "skip-music", "playlists", "playlists-one", "playlists-none",
   "ext-day", "ext-dusk", "ext-late", "ext-small", "ext-hold", "ext-dry", "ext-missing",
   "both-lines", "both-lane", "both-switch", "both-off", "both-hold", "both-small", "both-long",
   ...["", "-late", "-long", "-two", "-mixed", "-dry", "-hold", "-off", "-offtoday", "-yesterday", "-small", "-missing"].map((k) => `both-track${k}`), "both-hide", "both-hide-popup", "ext-hide"];
@@ -264,7 +274,7 @@ const HOLDS = {
 // the activity scenes and the wall-clock time each one starts at, today
 const PINNED = { ...Object.fromEntries(Object.keys(HOLDS).map((k) => [k, "17:58"])), activity: "17:00", broken: "17:00", fading: "18:38", quiet: "17:00", old: "17:00", swap: "17:00", midnight: Q.has("early") ? "23:59:40" : "00:20", odd: "17:00",
   change: Q.has("late") ? "18:30:40" : Q.has("missing") ? "18:35" : "18:29:30", ends: "08:00",
-  skip: "10:00", "skip-fading": "17:51", "skip-early": "18:05", "skip-last": "23:30", "skip-music": "10:00",
+  skip: "10:00", "skip-fading": "17:51", "skip-early": "18:05", "skip-last": "23:30", "skip-music": "10:00", playlists: "10:00", "playlists-one": "10:00", "playlists-none": "10:00",
   "both-lines": "17:50", "both-lane": "17:50", "both-switch": "17:50", "both-off": "17:50", "both-hold": "20:00", "both-small": "02:00", "both-long": "17:50",
   ...Object.fromEntries(SCENES.filter((k) => k.startsWith("both-track")).map((k) => [k, { late: "23:10", hold: "20:00", yesterday: "00:20", small: "02:00" }[k.slice(11)] || "20:30"])), "both-hide": "20:30", "both-hide-popup": "20:30" };
 // and every scene whose clock is pinned (wait-tomorrow keeps the mock's own day)
@@ -454,7 +464,7 @@ function attributes() {
 }
 
 /* ---------- the skip scenes: a chapter started early (Cadence 0.33.0) ---------- */
-const SKIP = scene.startsWith("skip");
+const SKIP = /^(skip|playlists)/.test(scene);
 const SKIP_DAY = [["night", "Nightlight", "#7d8ea3", "00:00"], ["morning", "Morning", "#f6b26b", "07:00"], ["day", "Daytime", "#93c47d", "08:30"], ["lunch", "Daytime Meal", "#f2b24a", "11:45"], ["day2", "Daytime", "#93c47d", "13:15"],
   ["dinner", "Daytime Meal", "#f2b24a", "17:00"], ["evening", "Evening", "#e06666", "18:30"], ["night2", "Nightlight", "#7d8ea3", "23:00", { kind: "asleep", latest: "23:20", pending: true }]];
 // started early: {id, at, until: when its fade is over, or null}. skip-fading: Evening, a minute ago, over 5; skip-early: Evening, at 5:50 PM
@@ -484,6 +494,35 @@ function skipSays(d) {
   early = { id: d.chapter_id, at: isoAt(Date.now()), until };
   if (d.music !== "auto") change = d.music === "after_song" ? { state: "waiting", chapter: d.chapter_id, until: inMin(3) } : { state: "changing", chapter: d.chapter_id };
   return [true, `${row[1]} started early${over}`];
+}
+
+/* ---------- the playlists scenes: what each chapter plays (Cadence 0.35.0), and a stand-in for Spotify ---------- */
+const PLAYLISTS = "sensor.cadence_playlists", PLAYER = "media_player.spotifyplus_harness";
+const art = (c, d) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path fill="${c}" d="M0 0h8v8H0z"/><circle cx="5" cy="5" r="3" fill="${d}"/></svg>`)}`;
+const ART = [["#274c5e", "#e0b04f"], ["#7a3b2e", "#f1d9c0"], ["#3c5a3a", "#cfe3a8"], ["#4b3a66", "#e49ac0"], ["#1f2d4d", "#7fb7e6"]].map(([c, d]) => art(c, d));
+const PL = !scene.startsWith("playlists") ? null : scene === "playlists-none" ? [] : [
+  { id: "c_day", name: "Daytime", color: "#93c47d", rows: ["day", "day2"], lines: [{ choice: "", name: "", label: "Background Groove", image: ART[0], entity_id: PLAYER, today: true }] },
+  ...(scene === "playlists-one" ? [] : [
+    { id: "c_party", name: "Open Evening", color: "#c27ba0", rows: [], lines: [{ choice: "", name: "", label: "Friday Lights", image: null, entity_id: PLAYER, today: false }] },
+    { id: "c_morning", name: "Morning", color: "#f6b26b", rows: ["morning"], lines: [{ choice: "", name: "", label: "Coffee and Quiet", image: ART[1], entity_id: PLAYER, today: false },
+      { choice: "winter", name: "Winter", label: "A Very Long Winter Playlist Name That Goes On About Fireplaces, Snow on the Roof and Everything After It", image: ART[4], entity_id: PLAYER, today: true }] }])];
+const SPOTIFY = { down: false, slow: {}, hang: false };   // slow: words -> ms before they are answered
+async function spotify({ service, service_data: { criteria: q, entity_id } }) {
+  await new Promise((r) => setTimeout(r, SPOTIFY.slow[q || ""] ?? 20));
+  if (SPOTIFY.hang) return new Promise(() => {});
+  if (SPOTIFY.down || entity_id !== PLAYER) throw new Error("SAM1001E - Spotify Web API error");
+  const album = /album/.test(service), by = q || "Saved";
+  const items = q === "nothing" ? [] : Array.from({ length: q ? 9 : 5 }, (_, i) => {
+    const uri = `spotify:${album ? "album" : "playlist"}:${by.replace(/\W/g, "")}${i}`, name = i === 2 ? `${by}, and a name so long that it has to be cut off somewhere on the second line, whatever the width of the phone is` : `${by} ${album ? "Album" : "Mix"} ${i + 1}`;
+    return album ? { uri, name, total_tracks: 9 + i, artists: [{ name: "The Harness Trio" }], image_url: ART[i % 5] } : { uri, name, tracks: { total: i === 1 ? 1 : 40 + i }, owner: { display_name: "Harness Radio" }, image_url: i === 3 ? "" : ART[(i + 2) % 5] };
+  });
+  return { response: { user_profile: {}, result: { items: q ? [...items, null] : album ? items.map((a) => ({ added_at: "", album: a })) : items } } };
+}
+function playlistSays({ chapter_id, choice, media_id, media_title, media_image }) {
+  const c = PL.find((x) => x.id === chapter_id), l = c?.lines.find((x) => x.choice === choice);
+  if (!l) return [false, c ? `${c.name} no longer has that variation` : `Unknown chapter '${chapter_id}'`];
+  Object.assign(l, { label: media_title, image: media_image });
+  return [/^spotify:(playlist|album):/.test(media_id), `${c.name}${choice ? ` \u00b7 ${l.name}` : ""} plays ${media_title} from the next time it starts`];
 }
 
 /* ---------- the activity scenes: what the building did today ---------- */
@@ -689,7 +728,7 @@ function exteriorCommand(data) {
   push();
 }
 /* what Home Assistant's frontend knows of the command script: its fields (`storyline` since Cadence 0.27.0's README) */
-const FIELDS = ["command", "mode", "chapter_id", "variant_key", "tab", "screens", "template_id", "when", "fade_minutes", "music", "replace_own", "date", "action", "start", "end", "days", "period_id", "note", "storyline"];
+const FIELDS = ["command", "mode", "chapter_id", "variant_key", "tab", "screens", "template_id", "when", "fade_minutes", "music", "replace_own", "date", "action", "start", "end", "days", "period_id", "note", "storyline", "choice", "media_id", "media_title", "media_image"];
 const fieldsOf = (names) => ({ script: { cadence_command: { name: "Cadence command", description: "", fields: Object.fromEntries(names.map((f) => [f, { selector: { text: null } }])) } } });
 
 const ZONES = [["Lobby", "3", "on"], ["Hall", "0", "off"], ["Kitchen", "2", "off"], ["Workshop", "0", "off"], ["Loft", "0", "off"], ["Porch", "1", "off"]];
@@ -704,6 +743,7 @@ function push() {
     ...(!(EXT || BOTH) || (scene === "ext-missing" || TRACK === "missing") && Q.get("gone") !== "unavailable" ? {} : scene === "ext-missing" || TRACK === "missing"
       ? { [OTHER]: { entity_id: OTHER, state: "unavailable", attributes: { friendly_name: "Cadence (Exterior)" }, last_changed: at } } : entity(OTHER, exteriorDay())),
     ...entity(FIRST, attributes()),
+    ...(PL ? { [PLAYLISTS]: { entity_id: PLAYLISTS, state: String(PL.length), attributes: { friendly_name: "Cadence playlists", chapters: structuredClone(PL) }, last_changed: at } } : {}),
     "script.cadence_command": { entity_id: "script.cadence_command", state: "off", attributes: { friendly_name: "Cadence command" }, last_changed: at },
   };
   ZONES.forEach(([t, n, occ]) => {
@@ -724,6 +764,7 @@ function push() {
     callWS(msg) {
       say(`callWS ${JSON.stringify(msg)}`);
       calls.push({ ws: msg });
+      if (msg.domain === "spotifyplus") return spotify(msg);
       if (msg.type === "fire_event" && msg.event_type === "cadence_command") setTimeout(() => cadence(msg.event_data), 300);
       return Promise.resolve();
     },
@@ -790,6 +831,7 @@ function cadence(data) {
     }
   } else if (data.command === "resume") { S.hold = false; message = "Hold released"; }
   else if (SKIP && ["apply", "schedule"].includes(data.command)) [ok, message] = skipSays(data);
+  else if (data.command === "playlist") [ok, message] = playlistSays(data);
   S.last_command = { command: data.command, ok, message, at: new Date().toISOString(), user_id: "harness" };
   say(`  last_command ${JSON.stringify(S.last_command)}`);
   push();
@@ -3656,6 +3698,84 @@ BY_SCENE.skip.push(
     eq(t, "switch_storylines is true or false", [bad("yes"), bad(true), bad(null)], ['"switch_storylines" is true or false, not "yes"', "taken", "taken"]);
   },
 );
+/* ---------- the playlists scenes ---------- */
+const listEl = () => document.querySelector("station-cadence-playlists"), pickEl = () => document.querySelector("station-cadence-music-picker");
+const inEl = (el, s) => [...(el()?.shadowRoot.querySelectorAll(s) || [])];
+const drawn = async (t) => { await t.settle(); await listEl()?.updateComplete; await pickEl()?.updateComplete; };
+const openList = async (t) => { listEl()?.remove(); await choose(t, "Change playlist"); await drawn(t); };
+const plLines = (el) => inEl(el, ".pl").map((b) => [".it-name", ".it-sub", ".tag"].map((q) => txt(b.querySelector(q))).filter(Boolean).join(" | "));
+const openPick = async (t, i = 0) => { await openList(t); inEl(listEl, ".pl")[i].click(); await t.until(() => inEl(pickEl, ".pl").length, 2000); await drawn(t); };
+const type = (q) => { const i = inEl(pickEl, "input")[0]; i.value = q; i.dispatchEvent(new Event("input")); };
+const shows = (t, q) => t.until(() => plLines(pickEl)[0]?.startsWith(q), 3000);
+const asks = (t) => t.calls.filter((c) => c.ws?.domain === "spotifyplus").map((c) => [c.ws.service, c.ws.service_data.criteria || ""]);
+const gone = async (t) => { pickEl()?.remove(); listEl()?.remove(); await t.settle(); };
+const esc = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+const fits = (el) => { el().shadowRoot.getAnimations().forEach((a) => a.finish()); const s = inEl(el, ".sheet")[0], b = s.getBoundingClientRect(), wide = innerWidth >= 768, near = (x, y) => Math.abs(x - y) <= 1;
+  return [near(b.left, innerWidth - b.right), wide ? near(b.top, innerHeight - b.bottom) : near(b.bottom, innerHeight), b.top >= 0 && b.left >= 0, inEl(el, ".sheet, .list, .pl, .ch, .warn, .foot").filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className)]; };
+const FITS = [true, true, true, []];
+const LONG_LIST = "A Very Long Winter Playlist Name That Goes On About Fireplaces, Snow on the Roof and Everything After It";
+BY_SCENE["playlists-none"] = [async (t) => eq(t, "no chapter has a playlist: no line in the menu", (await menuSays(t)).filter((l) => /playlist/i.test(l)), [])];
+BY_SCENE["playlists-one"] = [async (t) => {
+  await openList(t);
+  eq(t, "one playlist: its chapter and when it is on, no notice and no mark", [inEl(listEl, ".ch").map(txt), plLines(listEl), inEl(listEl, ".many").length], [["Daytime8:30 AM, 1:15 PM"], ["Background Groove"], 0]);
+  inEl(listEl, ".pl")[0].click(); await drawn(t); eq(t, "the picker says what it plays now", inEl(pickEl, ".sh-head, .foot").map(txt), ["DaytimeNow Background Groove", "Use for Daytime Plays from the next time Daytime starts"]); await gone(t);
+}];
+BY_SCENE.playlists = [
+  async (t) => {
+    await openList(t);
+    eq(t, "the chapters in the order of the day, then those not on today", inEl(listEl, ".ch").map(txt), ["Morning7:00 AM", "Daytime8:30 AM, 1:15 PM", "Open EveningNot today"]);
+    eq(t, "a line for each playlist; today's is marked where there are several, and only there is the notice", [plLines(listEl), inEl(listEl, ".many").length], [["Coffee and Quiet | Usual", `${LONG_LIST} | Winter | Plays today`, "Background Groove", "Friday Lights"], 1]);
+    eq(t, "the list fits", fits(listEl), FITS);
+    inEl(listEl, ".pl")[1].click(); await t.until(() => inEl(pickEl, ".pl").length, 2000); await drawn(t);
+    eq(t, "the picker: which playlist, what it is now, the account's own, nothing to use yet", [inEl(pickEl, ".sh-head").map(txt), txt(inEl(pickEl, ".sec")[0]), plLines(pickEl).slice(0, 2), inEl(pickEl, ".use")[0].disabled],
+      [[`MorningWinter playlist \u00b7 now ${LONG_LIST}`], "Saved playlists", ["Saved Mix 1 | 40 songs \u00b7 Harness Radio", "Saved Mix 2 | 1 song \u00b7 Harness Radio"], true]);
+    eq(t, "the picker fits", fits(pickEl), FITS); await gone(t);
+  },
+  async (t) => {   // search, pick, send
+    const start = t.calls.length; await openPick(t, 1); type("j"); type("ja"); type("jazz"); await shows(t, "jazz"); const asked = asks(t).slice(-2);
+    inEl(pickEl, ".pl")[1].click(); await drawn(t); const on = [inEl(pickEl, ".pl.on").length, inEl(pickEl, ".use")[0].disabled, t.calls.slice(start).filter((c) => c.domain === "script").length];
+    inEl(pickEl, ".use")[0].click(); await t.until(() => inEl(listEl, ".warn.ok").length, 4000); await drawn(t);
+    eq(t, "one search for what was typed; a press picks and sends nothing", [asked, on], [[["get_playlist_favorites", ""], ["search_playlists", "jazz"]], [1, false, 0]]);
+    eq(t, "Use sends that line's change, says what came of it, and the line has the new one", [t.calls.filter((c) => c.domain === "script").pop().data, txt(inEl(listEl, ".warn.ok")[0]), plLines(listEl)[1]],
+      [{ command: "playlist", chapter_id: "c_morning", choice: "winter", media_id: "spotify:playlist:jazz1", media_title: "jazz Mix 2", media_image: ART[3] }, "Morning \u00b7 Winter plays jazz Mix 2 from the next time it starts", "jazz Mix 2 | Winter | Plays today"]);
+    await gone(t);
+  },
+  async (t) => {   // albums, and answers out of order
+    await openPick(t); inEl(pickEl, ".kinds button")[1].click(); await shows(t, "Saved Album"); const own = [txt(inEl(pickEl, ".sec")[0]), plLines(pickEl)[0]];
+    type("slow"); SPOTIFY.slow.slow = 900; await new Promise((r) => setTimeout(r, 450)); type("quick"); await shows(t, "quick"); await new Promise((r) => setTimeout(r, 900)); await drawn(t);
+    eq(t, "albums too, the saved ones first; an answer that comes late for other words is not shown", [own, plLines(pickEl)[0]], [["Saved albums", "Saved Album 1 | 9 songs \u00b7 The Harness Trio"], "quick Album 1 | 9 songs \u00b7 The Harness Trio"]); await gone(t);
+  },
+  async (t) => {   // nothing found is not Spotify down
+    await openPick(t); type("nothing"); await t.until(() => inEl(pickEl, ".say[role=status]:not(:has(.spin))").length, 2000); const none = txt(inEl(pickEl, ".say")[0]);
+    SPOTIFY.down = true; type("again"); await t.until(() => inEl(pickEl, ".say[role=alert]").length, 2000); const down = txt(inEl(pickEl, ".say")[0]);
+    SPOTIFY.down = false; inEl(pickEl, ".say .chip")[0].click(); await shows(t, "again");
+    eq(t, "nothing found, Spotify down and trying again are told apart", [none, down, plLines(pickEl).length], ["No playlists found for \u201cnothing\u201d", "Spotify did not answerTry again", 9]); await gone(t);
+  },
+  async (t) => {   // the ways out
+    await openPick(t); const n = t.calls.length; esc(); await t.until(() => !pickEl(), 1000); const one = [!pickEl(), !!listEl()]; esc(); await t.until(() => !listEl(), 1000);
+    await openPick(t); t.card.remove(); await t.settle(); const away = [!pickEl(), !listEl()]; document.getElementById("ha").appendChild(t.card); await t.settle();
+    eq(t, "Escape closes the picker, then the list; both go with the card; nothing was sent", [one, !listEl(), away, t.calls.slice(n).filter((c) => c.domain === "script").length], [[true, true], true, [true, true], 0]);
+  },
+  async (t) => {   // what goes wrong after the pick
+    const use = async () => { inEl(pickEl, ".pl")[0].click(); await drawn(t); inEl(pickEl, ".use")[0].click(); await t.until(() => inEl(listEl, ".err").length, 7000); await drawn(t); return txt(inEl(listEl, ".err")[0]); };
+    await openPick(t, 3); const had = PL.splice(1, 1); t.advance(1000); const said = await use(); PL.splice(1, 0, ...had); await t.push();
+    await openPick(t); const n = t.calls.length; await t.withHass({ services: fieldsOf(FIELDS.filter((f) => !/media|choice/.test(f))) }); const old = await use(), sent = t.calls.slice(n).length; await t.push();
+    eq(t, "a chapter that went meanwhile is said; with an old script nothing is sent, and that is said", [said, old, sent], ["Unknown chapter 'c_party'", 'script.cadence_command does not pass "media_id" on yet: see the README', 0]);
+    await t.withHass({ states: { ...hass.states, [PLAYLISTS]: undefined } }); await t.until(() => !listEl(), 2500); eq(t, "the list closes when Cadence has none any more", !listEl(), true); await t.push(); await gone(t);
+  },
+  async (t) => {   // the picker by itself, for any card
+    const got = window.openCadenceMusicPicker({ hass, entity: PLAYER, title: "Music for a party" }); await t.until(() => inEl(pickEl, ".pl").length, 2000); await pickEl().updateComplete;
+    const says = txt(inEl(pickEl, ".foot")[0]); inEl(pickEl, ".pl")[0].click(); await pickEl().updateComplete; inEl(pickEl, ".use")[0].click(); const picked = await got;
+    const second = window.openCadenceMusicPicker({ hass, entity: PLAYER, title: "Again" }); window.openCadenceMusicPicker({ hass, entity: PLAYER, title: "Once more" }); const was = await second; pickEl().remove();
+    document.querySelectorAll("station-cadence-music-picker").forEach((e) => e.remove());
+    eq(t, "the picker gives back what was picked and changes nothing; one at a time, null when it is closed", [says, picked, was], ["Use this", { uri: "spotify:playlist:Saved0", name: "Saved Mix 1", image: ART[2], type: "playlist" }, null]);
+  },
+  async (t) => {   // config
+    await t.withConfig({ playlists: false }); const off = (await menuSays(t)).some((l) => /Change playlist/.test(l)); await t.withConfig({ readonly: true }); const ro = (await menuSays(t)).some((l) => /Change playlist/.test(l)); await t.withConfig({});
+    let bad = ""; try { document.createElement("station-cadence-view").setConfig({ ...CONFIG, playlists: "no" }); } catch (e) { bad = e.message; }
+    eq(t, "`playlists: false` leaves the line out; a wall tablet has it", [off, ro, bad], [false, true, '"playlists" is true or false, not "no"']);
+  },
+];
 if (CHECK) {
   const results = [];
   const out = document.getElementById("checks");

@@ -58,6 +58,7 @@
  *       controls: full                                (as above)
  *       hide_text: [unoccupied, occupied]             (as below, for this storyline's names: "Dusk, unoccupied" reads "Dusk")
  *   switch_storylines: true                           (the menu can show each of those in the panel: "Show Exterior"; default false)
+ *   playlists: false                                  (leaves "Change playlist" out of the menu; default true)
  *   script: script.cadence_command                    (default)
  *   height: calc(100dvh - 262px)                      (area it fills; default)
  *   zones_title: Light Zones                          (default)
@@ -106,6 +107,8 @@
  * 1.20.0: one action button and its menu in place of the buttons, also on a wall tablet (a drop-down there). Switched off reads "paused", a hold
  *   "changed by hand". In the theme's blue, no longer green. The switch between storylines is a menu line, by `switch_storylines`.
  * 1.20.1: the template and Away sheets stand in the middle of a wide screen, as the questions do.
+ * 1.21.0: "Change playlist" in the menu: another playlist or album for a chapter, searched for on Spotify (Cadence 0.35.0+ and SpotifyPlus). The
+ *   search is a picker of its own for any card, `window.openCadenceMusicPicker`.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -121,7 +124,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.20.1";
+  const VERSION = "1.21.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -1185,18 +1188,16 @@
   if (!customElements.get("station-cadence-menu")) customElements.define("station-cadence-menu", CadenceMenu);
 
   /* ================================================================== */
-  /* Template picker: a sheet of templates, then a stacked sheet asking  */
-  /* how to switch (now / fade over N min / from the next chapter)       */
+  /* A sheet from the bottom (in the middle of a wide screen), and the   */
+  /* second one a step further in may stack on it. card, sid: who opened */
+  /* it, and for which storyline, whatever the card shows meanwhile      */
   /* ================================================================== */
-  const FADES = [2, 5, 10, 20];
-  class CadenceTemplates extends Base {
-    static get properties() {
-      return { _pick: { state: true }, _fade: { state: true }, _keepMusic: { state: true }, _busy: { state: true }, _err: { state: true }, _closing: { state: true }, _tick: { state: true } };
-    }
-    constructor() { super(); this._fade = 5; this._keepMusic = false; }
+  class CadenceSheet extends Base {
+    static get properties() { return { _busy: { state: true }, _err: { state: true }, _closing: { state: true }, _tick: { state: true } }; }
     connectedCallback() {
       super.connectedCallback();
-      this._onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); this._pick ? this._back() : this._close(); } };
+      // what is asked on top of the sheet (_asking) answers Escape itself
+      this._onKey = (e) => { if (e.key === "Escape" && !this._asking) { e.stopPropagation(); this._deep ? this._back() : this._close(); } };
       window.addEventListener("keydown", this._onKey, true);
       this._iv = setInterval(() => { this._tick = (this._tick || 0) + 1; }, 1000); // follow the sensor while open
     }
@@ -1205,10 +1206,9 @@
       clearInterval(this._iv);
       super.disconnectedCallback();
     }
-    /* sid: the storyline it was opened for, whatever the card shows meanwhile */
     get m() { return this.card?._model(this.sid).m || null; }
     updated() {
-      // stacked look: lift the list sheet so its top peeks out above the second sheet
+      // stacked look: lift the first sheet so its top peeks out above the second
       const s1 = this.renderRoot.querySelector(".s1"), s2 = this.renderRoot.querySelector(".s2");
       if (!s1) return;
       if (s2 && !this._closing) {
@@ -1221,6 +1221,104 @@
       this._closing = true;
       setTimeout(() => this.remove(), 230);
     }
+    static get styles() {
+      return [hostVars, css`
+        :host { position: fixed; inset: 0; z-index: 10000; display: block; color: var(--primary-text-color); }
+        @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
+        .scrim, .scrim2 { position: fixed; inset: 0; animation: fade-in .2s ease; transition: opacity .22s; }
+        .scrim { background: rgba(0,0,0,.4); }
+        .scrim2 { background: rgba(0,0,0,.22); }
+        .scrim.out, .scrim2.out { opacity: 0; }
+        .sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px;
+          padding: 4px 12px calc(14px + env(safe-area-inset-bottom, 0px)); background: var(--bg); border-radius: 22px 22px 0 0;
+          box-shadow: 0 -8px 30px rgba(0,0,0,.22); animation: sheet-up .3s cubic-bezier(.25,1,.4,1); transform-origin: 50% 0;
+          transition: transform .3s cubic-bezier(.25,1,.4,1), filter .3s; }
+        .s1 { max-height: 80vh; }
+        .s1.under { filter: brightness(.94); }
+        .sheet.out { transform: translateY(105%) !important; }
+        .grab { width: 36px; height: 5px; flex-shrink: 0; border-radius: 3px; margin: 6px auto 2px; background: rgba(var(--rgb-primary-text-color, 120, 120, 120), .18); }
+        .sh-head { padding: 2px 4px 4px; }
+        .sh-title { font-size: 17px; font-weight: 600; line-height: 22px; }
+        .sh-sub { margin-top: 2px; font-size: 12.5px; line-height: 17px; color: var(--secondary-text-color); }
+        .list { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 2px; }
+        button { font: inherit; color: inherit; border: none; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+        .item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; text-align: left; border-radius: 14px;
+          border: 1px solid var(--divider-color, rgba(120,120,120,.25)); background: var(--bg); transition: background-color .15s, transform .1s; }
+        .item:active:not(:disabled) { transform: scale(.985); background: var(--soft); }
+        .item.cur { background: var(--soft); border-color: transparent; cursor: default; }
+        .item.auto { border-style: dashed; }
+        .dot { width: 12px; height: 12px; flex-shrink: 0; border-radius: 50%; background: var(--c); }
+        .it-ic { --mdc-icon-size: 18px; color: var(--secondary-text-color); margin: 0 -3px; }
+        .it-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+        .it-name { font-size: 15px; font-weight: 500; line-height: 20px; }
+        .it-sub { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
+        .tag { flex-shrink: 0; padding: 0 7px; border-radius: 999px; font-size: 10px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; line-height: 17px;
+          color: var(--secondary-text-color); background: var(--soft2); }
+        .check { --mdc-icon-size: 20px; color: var(--cad-on); }
+        .go { --mdc-icon-size: 20px; color: var(--secondary-text-color); flex-shrink: 0; }
+        .warn, .err { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; line-height: 17px; background: var(--soft); }
+        .warn ha-icon, .err ha-icon { --mdc-icon-size: 18px; flex-shrink: 0; }
+        .warn ha-icon { color: var(--cad-hold); }
+        .warn.away ha-icon { color: var(--cad-away); }
+        .err { color: var(--danger); }
+        .opt { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; text-align: left; border-radius: 14px; cursor: pointer;
+          border: 1px solid var(--divider-color, rgba(120,120,120,.25)); background: var(--bg); transition: transform .1s, background-color .15s; }
+        .opt:active:not(:disabled):not(.dis) { transform: scale(.985); background: var(--soft); }
+        .opt.now { background: var(--primary-text-color); color: var(--bg); border-color: transparent; }
+        .opt.now .o-text span { color: inherit; opacity: .7; }
+        .opt.now:active:not(:disabled) { background: var(--primary-text-color); filter: brightness(1.2); }
+        .opt:disabled, .opt.dis { opacity: .55; pointer-events: none; }
+        .o-ic { --mdc-icon-size: 22px; flex-shrink: 0; }
+        .o-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .o-text b { font-size: 15px; font-weight: 600; line-height: 20px; }
+        .o-text > span { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
+        .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+        .chip { padding: 0 11px; border-radius: 999px; font-size: 12.5px; line-height: 28px; color: var(--secondary-text-color);
+          box-shadow: inset 0 0 0 1px var(--divider-color, rgba(120,120,120,.3)); }
+        .chip.on { color: var(--bg); background: var(--primary-text-color); box-shadow: none; font-weight: 600; }
+        .quiet { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; border-radius: 12px; font-size: 13.5px; text-align: left; }
+        .quiet:active:not(:disabled) { background: var(--soft); }
+        .quiet ha-icon { --mdc-icon-size: 19px; color: var(--secondary-text-color); }
+        .quiet > span:not(.spin) { flex: 1; min-width: 0; }
+        .q-sub { color: var(--secondary-text-color); }
+        .toggle { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; font-size: 13.5px; cursor: pointer; }
+        .toggle > span:first-child { display: inline-flex; align-items: center; gap: 8px; }
+        .toggle ha-icon { --mdc-icon-size: 19px; color: var(--secondary-text-color); }
+        .toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+        .sw { position: relative; width: 42px; height: 26px; flex-shrink: 0; border-radius: 13px; background: var(--soft2); transition: background-color .2s; }
+        .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
+          box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s cubic-bezier(.3,.9,.3,1); }
+        .toggle input:checked + .sw { background: var(--cad-on); }
+        .toggle input:checked + .sw::after { transform: translateX(16px); }
+        .toggle input:focus-visible + .sw { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+        .cancel { width: 100%; padding: 12px; border-radius: 12px; font-size: 14px; font-weight: 600; background: var(--soft2); }
+        .cancel:active:not(:disabled) { filter: brightness(.95); }
+        .spin { width: 18px; height: 18px; flex-shrink: 0; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
+          animation: rot .8s linear infinite; opacity: .8; }
+        @keyframes rot { to { transform: rotate(360deg); } }
+        /* a wide screen: in the middle, the second step in place of the first */
+        @media (min-width: 768px) {
+          .sheet { inset: 0; margin: auto; width: min(520px, 90vw); height: fit-content; max-height: calc(100dvh - 48px); overflow-y: auto; padding: 14px 14px 16px; box-sizing: border-box;
+            border-radius: 22px; box-shadow: 0 12px 44px rgba(0,0,0,.34); animation: fade-in .18s ease; transition: opacity .2s; transform: none !important; }
+          .sheet.out { opacity: 0; transform: none !important; }
+          .s1.under { visibility: hidden; }
+          .scrim2 { background: none; }
+          .grab { display: none; }
+        }
+        @media (prefers-reduced-motion: reduce) { .sheet, .scrim, .scrim2 { animation: none; transition: none; } }
+      `];
+    }
+  }
+
+  /* ================================================================== */
+  /* Template picker: a sheet of templates, then a stacked sheet asking  */
+  /* how to switch (now / fade over N min / from the next chapter)       */
+  /* ================================================================== */
+  const FADES = [2, 5, 10, 20];
+  class CadenceTemplates extends CadenceSheet {
+    static get properties() { return { _pick: { state: true }, _fade: { state: true }, _keepMusic: { state: true } }; }
+    constructor() { super(); this._fade = 5; this._keepMusic = false; }
+    get _deep() { return !!this._pick; }
     _back() { if (this._busy) return; haptic("selection"); this._pick = null; this._err = null; }
     _choose(t) {
       haptic("selection");
@@ -1332,137 +1430,23 @@
             <button class="cancel" ?disabled=${!!this._busy} @click=${() => this._back()}>Back</button>
           </div>` : ""}`;
     }
-    static get styles() {
-      return [hostVars, css`
-        :host { position: fixed; inset: 0; z-index: 10000; display: block; color: var(--primary-text-color); }
-        @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
-        .scrim, .scrim2 { position: fixed; inset: 0; animation: fade-in .2s ease; transition: opacity .22s; }
-        .scrim { background: rgba(0,0,0,.4); }
-        .scrim2 { background: rgba(0,0,0,.22); }
-        .scrim.out, .scrim2.out { opacity: 0; }
-        .sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px;
-          padding: 4px 12px calc(14px + env(safe-area-inset-bottom, 0px)); background: var(--bg); border-radius: 22px 22px 0 0;
-          box-shadow: 0 -8px 30px rgba(0,0,0,.22); animation: sheet-up .3s cubic-bezier(.25,1,.4,1); transform-origin: 50% 0;
-          transition: transform .3s cubic-bezier(.25,1,.4,1), filter .3s; }
-        .s1 { max-height: 80vh; }
-        .s1.under { filter: brightness(.94); }
-        .sheet.out { transform: translateY(105%) !important; }
-        .grab { width: 36px; height: 5px; flex-shrink: 0; border-radius: 3px; margin: 6px auto 2px; background: rgba(var(--rgb-primary-text-color, 120, 120, 120), .18); }
-        .sh-head { padding: 2px 4px 4px; }
-        .sh-title { font-size: 17px; font-weight: 600; line-height: 22px; }
-        .sh-sub { margin-top: 2px; font-size: 12.5px; line-height: 17px; color: var(--secondary-text-color); }
-        .list { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 2px; }
-        button { font: inherit; color: inherit; border: none; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-        .item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; text-align: left; border-radius: 14px;
-          border: 1px solid var(--divider-color, rgba(120,120,120,.25)); background: var(--bg); transition: background-color .15s, transform .1s; }
-        .item:active:not(:disabled) { transform: scale(.985); background: var(--soft); }
-        .item.cur { background: var(--soft); border-color: transparent; cursor: default; }
-        .item.auto { border-style: dashed; }
-        .dot { width: 12px; height: 12px; flex-shrink: 0; border-radius: 50%; background: var(--c); }
-        .it-ic { --mdc-icon-size: 18px; color: var(--secondary-text-color); margin: 0 -3px; }
-        .it-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-        .it-name { font-size: 15px; font-weight: 500; line-height: 20px; }
-        .it-sub { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
-        .tag { flex-shrink: 0; padding: 0 7px; border-radius: 999px; font-size: 10px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; line-height: 17px;
-          color: var(--secondary-text-color); background: var(--soft2); }
-        .check { --mdc-icon-size: 20px; color: var(--cad-on); }
-        .go { --mdc-icon-size: 20px; color: var(--secondary-text-color); flex-shrink: 0; }
-        .warn, .err { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; line-height: 17px; background: var(--soft); }
-        .warn ha-icon, .err ha-icon { --mdc-icon-size: 18px; flex-shrink: 0; }
-        .warn ha-icon { color: var(--cad-hold); }
-        .warn.away ha-icon { color: var(--cad-away); }
-        .err { color: var(--danger); }
-        .opt { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; text-align: left; border-radius: 14px; cursor: pointer;
-          border: 1px solid var(--divider-color, rgba(120,120,120,.25)); background: var(--bg); transition: transform .1s, background-color .15s; }
-        .opt:active:not(:disabled):not(.dis) { transform: scale(.985); background: var(--soft); }
-        .opt.now { background: var(--primary-text-color); color: var(--bg); border-color: transparent; }
-        .opt.now .o-text span { color: inherit; opacity: .7; }
-        .opt.now:active:not(:disabled) { background: var(--primary-text-color); filter: brightness(1.2); }
-        .opt:disabled, .opt.dis { opacity: .55; pointer-events: none; }
-        .o-ic { --mdc-icon-size: 22px; flex-shrink: 0; }
-        .o-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-        .o-text b { font-size: 15px; font-weight: 600; line-height: 20px; }
-        .o-text > span { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
-        .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-        .chip { padding: 0 11px; border-radius: 999px; font-size: 12.5px; line-height: 28px; color: var(--secondary-text-color);
-          box-shadow: inset 0 0 0 1px var(--divider-color, rgba(120,120,120,.3)); }
-        .chip.on { color: var(--bg); background: var(--primary-text-color); box-shadow: none; font-weight: 600; }
-        .quiet { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; border-radius: 12px; font-size: 13.5px; text-align: left; }
-        .quiet:active:not(:disabled) { background: var(--soft); }
-        .quiet ha-icon { --mdc-icon-size: 19px; color: var(--secondary-text-color); }
-        .quiet > span:not(.spin) { flex: 1; min-width: 0; }
-        .q-sub { color: var(--secondary-text-color); }
-        .toggle { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; font-size: 13.5px; cursor: pointer; }
-        .toggle > span:first-child { display: inline-flex; align-items: center; gap: 8px; }
-        .toggle ha-icon { --mdc-icon-size: 19px; color: var(--secondary-text-color); }
-        .toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-        .sw { position: relative; width: 42px; height: 26px; flex-shrink: 0; border-radius: 13px; background: var(--soft2); transition: background-color .2s; }
-        .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
-          box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s cubic-bezier(.3,.9,.3,1); }
-        .toggle input:checked + .sw { background: var(--cad-on); }
-        .toggle input:checked + .sw::after { transform: translateX(16px); }
-        .toggle input:focus-visible + .sw { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-        .cancel { width: 100%; padding: 12px; border-radius: 12px; font-size: 14px; font-weight: 600; background: var(--soft2); }
-        .cancel:active:not(:disabled) { filter: brightness(.95); }
-        .spin { width: 18px; height: 18px; flex-shrink: 0; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
-          animation: rot .8s linear infinite; opacity: .8; }
-        @keyframes rot { to { transform: rotate(360deg); } }
-        /* a wide screen: in the middle, the second step in place of the first */
-        @media (min-width: 768px) {
-          .sheet { inset: 0; margin: auto; width: min(520px, 90vw); height: fit-content; max-height: calc(100dvh - 48px); overflow-y: auto; padding: 14px 14px 16px; box-sizing: border-box;
-            border-radius: 22px; box-shadow: 0 12px 44px rgba(0,0,0,.34); animation: fade-in .18s ease; transition: opacity .2s; transform: none !important; }
-          .sheet.out { opacity: 0; transform: none !important; }
-          .s1.under { visibility: hidden; }
-          .scrim2 { background: none; }
-          .grab { display: none; }
-        }
-        @media (prefers-reduced-motion: reduce) { .sheet, .scrim, .scrim2 { animation: none; transition: none; } }
-      `];
-    }
   }
   if (!customElements.get("station-cadence-templates")) customElements.define("station-cadence-templates", CadenceTemplates);
 
   /* ================================================================== */
   /* Away mode (Cadence 0.9.0+): a sheet with where it stands and the    */
   /* away times queued, then a stacked sheet to add one (start, end,     */
-  /* what will happen). Same chrome and same wait as the template sheet. */
+  /* what will happen).                                                  */
   /* ================================================================== */
   const AWAY_LENGTHS = [[1, "1 day"], [2, "2 days"], [3, "3 days"], [7, "1 week"], [14, "2 weeks"]];
-  class CadenceAway extends Base {
+  class CadenceAway extends CadenceSheet {
     static get properties() {
-      return { _form: { state: true }, _start: { state: true }, _len: { state: true }, _end: { state: true }, _busy: { state: true }, _err: { state: true }, _msg: { state: true }, _closing: { state: true }, _tick: { state: true } };
+      return { _form: { state: true }, _start: { state: true }, _len: { state: true }, _end: { state: true }, _msg: { state: true } };
     }
     constructor() { super(); this._start = ""; this._len = null; this._end = ""; }
-    connectedCallback() {
-      super.connectedCallback();
-      // a prompt on top of the sheet answers Escape itself
-      this._onKey = (e) => { if (e.key === "Escape" && !this._asking) { e.stopPropagation(); this._form ? this._back() : this._close(); } };
-      window.addEventListener("keydown", this._onKey, true);
-      this._iv = setInterval(() => { this._tick = (this._tick || 0) + 1; }, 1000); // follow the sensor while open
-    }
-    disconnectedCallback() {
-      window.removeEventListener("keydown", this._onKey, true);
-      clearInterval(this._iv);
-      super.disconnectedCallback();
-    }
-    /* sid: the storyline it was opened for, whatever the card shows meanwhile */
-    get m() { return this.card?._model(this.sid).m || null; }
+    get _deep() { return !!this._form; }
     get a() { return awayOf(this.m); }
     willUpdate() { if (!this.a) this._close(); } // Cadence stopped, or it no longer publishes Away
-    updated() {
-      // stacked look: lift the first sheet so its top peeks out above the second
-      const s1 = this.renderRoot.querySelector(".s1"), s2 = this.renderRoot.querySelector(".s2");
-      if (!s1) return;
-      if (s2 && !this._closing) {
-        const lift = Math.max(0, s2.offsetHeight - s1.offsetHeight) + 14;
-        s1.style.transform = `translateY(${-lift}px) scale(.93)`;
-      } else if (!this._closing) s1.style.transform = "";
-    }
-    _close() {
-      if (this._closing) return;
-      this._closing = true;
-      setTimeout(() => this.remove(), 230);
-    }
     _back() { if (this._busy) return; haptic("selection"); this._form = false; this._err = null; }
     _openForm() { haptic("selection"); this._err = null; this._msg = null; this._form = true; }
     async _ask(opts) {
@@ -1612,8 +1596,7 @@
           </div>` : ""}`;
     }
     static get styles() {
-      // the template sheet's chrome (sheets, items, chips, options), plus what Away adds
-      return [...CadenceTemplates.styles, awayBoxCss, css`
+      return [...super.styles, awayBoxCss, css`
         .sec, .f-label { font-size: 12px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--secondary-text-color); }
         .sec { padding: 6px 4px 0; }
         .item.per { cursor: default; }
@@ -1645,6 +1628,257 @@
   if (!customElements.get("station-cadence-away")) customElements.define("station-cadence-away", CadenceAway);
 
   /* ================================================================== */
+  /* The music picker: search Spotify for a playlist or an album; before */
+  /* anything is typed, the account's own. It changes nothing: it gives  */
+  /* back what was picked, {uri, name, image, type}, or null. For any    */
+  /* card: window.openCadenceMusicPicker({hass, entity (the SpotifyPlus  */
+  /* player), title, sub, go (the button), note (under it), from}).      */
+  /* ================================================================== */
+  const MUSIC = { playlist: ["Playlists", "search_playlists", "get_playlist_favorites"], album: ["Albums", "search_albums", "get_album_favorites"] };
+  const SEARCH_WAIT = 350, SPOTIFY_MS = 15000;
+  const cover = (src) => html`<span class="cover"><ha-icon icon="mdi:music-note-outline"></ha-icon>${src ? html`<img src=${src} alt="" loading="lazy" @error=${(e) => e.target.remove()} />` : ""}</span>`;
+  const coverCss = css`
+    .cover { position: relative; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex-shrink: 0; overflow: hidden; border-radius: 8px; background: var(--soft2); }
+    .cover ha-icon { --mdc-icon-size: 20px; color: var(--secondary-text-color); }
+    .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .pl { padding: 7px 10px 7px 7px; border-color: transparent; background: var(--soft); }
+    .pl .it-name { font-size: 14.5px; line-height: 19px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+    .pl .it-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  `;
+  class CadenceMusicPicker extends CadenceSheet {
+    static get properties() { return { _type: { state: true }, _q: { state: true }, _found: { state: true }, _pick: { state: true }, _tight: { state: true } }; }
+    constructor() { super(); this._type = "playlist"; this._q = ""; this._had = new Map(); }
+    connectedCallback() {
+      super.connectedCallback();
+      // an open keyboard covers the bottom of the page: stay in what is left of it
+      const vv = window.visualViewport;
+      this._fit = () => {
+        if (!vv || vv.scale !== 1) return;
+        Object.assign(this.style, { top: `${vv.offsetTop}px`, bottom: "auto", height: `${vv.height}px` });
+        this._tight = vv.height < 480;
+      };
+      vv?.addEventListener("resize", this._fit);
+      vv?.addEventListener("scroll", this._fit);
+      this._fit();
+      this._look();
+    }
+    disconnectedCallback() {
+      window.visualViewport?.removeEventListener("resize", this._fit);
+      window.visualViewport?.removeEventListener("scroll", this._fit);
+      clearTimeout(this._wait);
+      this.resolve?.(null);   // (nothing when it has been answered)
+      super.disconnectedCallback();
+    }
+    firstUpdated() { if (matchMedia("(pointer: fine)").matches) this.renderRoot.querySelector("input").focus(); }   // (on a phone the keyboard would hide the account's own)
+    /* _found: {items}, {err: true}, or null while it looks. What comes back late, for other words, is kept but not shown */
+    async _look() {
+      const type = this._type, q = this._q.trim(), key = `${type} ${q}`, o = this.opts;
+      this._key = key;
+      this._found = this._had.get(key) || null;
+      if (this._found) return;
+      const data = { entity_id: o.entity, ...(q ? { criteria: q, limit_total: 30 } : { limit_total: 50, sort_result: true }) };
+      let timer, found;
+      try {
+        const res = await Promise.race([
+          o.hass.callWS({ type: "call_service", domain: "spotifyplus", service: MUSIC[type][q ? 1 : 2], service_data: data, return_response: true }),
+          new Promise((_, no) => { timer = setTimeout(() => no(new Error("no answer")), SPOTIFY_MS); }),
+        ]);
+        const list = res?.response?.result?.items;
+        if (!Array.isArray(list)) throw new Error("no list in the answer");
+        found = { items: list.map((i) => i?.album || i).filter((i) => i?.uri && i.name).map((i) => this._item(i, type)) };
+        this._had.set(key, found);
+      } catch (err) {
+        console.warn("[station-cadence-view] spotify", err);
+        found = { err: true };
+      } finally { clearTimeout(timer); }
+      if (key === this._key) this._found = found;
+    }
+    _item(i, type) {
+      const n = type === "album" ? i.total_tracks : i.tracks?.total;
+      const by = type === "album" ? (i.artists || []).map((a) => a?.name).filter(Boolean).join(", ") : i.owner?.display_name;
+      return { uri: i.uri, name: String(i.name), type, image: i.image_url || i.images?.[0]?.url || "", sub: [n ? `${n} song${n === 1 ? "" : "s"}` : "", by].filter(Boolean).join(" · ") };
+    }
+    _typed(q) {
+      this._q = q;
+      clearTimeout(this._wait);
+      this._key = this._found = null;
+      this._wait = setTimeout(() => this._look(), q.trim() ? SEARCH_WAIT : 0);
+    }
+    _clear() { haptic("selection"); this._typed(""); this.renderRoot.querySelector("input").focus(); }
+    _kind(type) {
+      if (type === this._type) return;
+      haptic("selection");
+      clearTimeout(this._wait);
+      this._type = type;
+      this._look();
+    }
+    _use() {
+      if (!this._pick || this._closing) return;
+      haptic("medium");
+      const { uri, name, image, type } = this._pick;
+      this.resolve({ uri, name, image, type });
+      this._close();
+    }
+    render() {
+      const o = this.opts, f = this._found, q = this._q.trim(), what = MUSIC[this._type][0].toLowerCase();
+      return html`
+        <div class="scrim ${this._closing ? "out" : ""}" @click=${() => this._close()}></div>
+        <div class="sheet pick ${this._tight ? "tight" : ""} ${this._closing ? "out" : ""}" role="dialog" aria-modal="true" aria-label=${o.title}>
+          <div class="grab"></div>
+          <div class="sh-head"><div class="sh-title">${o.title}</div>${o.sub ? html`<div class="sh-sub">${o.sub}</div>` : ""}</div>
+          <label class="find">
+            <ha-icon icon="mdi:magnify"></ha-icon>
+            <input type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="100" placeholder="Search Spotify" aria-label="Search Spotify ${what}"
+              .value=${this._q} @input=${(e) => this._typed(e.target.value)} @keydown=${(e) => { if (e.key === "Enter") e.target.blur(); }} />
+            ${this._q ? html`<button class="x" @click=${() => this._clear()} aria-label="Clear the search"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}
+          </label>
+          <div class="kinds" role="group" aria-label="What to look for">${Object.entries(MUSIC).map(([type, [name]]) => html`
+            <button class=${type === this._type ? "on" : ""} aria-pressed=${type === this._type ? "true" : "false"} @click=${() => this._kind(type)}>${name}</button>`)}</div>
+          <div class="list" aria-busy=${f ? "false" : "true"}>
+            ${!f ? html`<div class="say" role="status"><span class="spin"></span>${q ? "Searching" : `Getting your saved ${what}`}</div>`
+            : f.err ? html`<div class="say" role="alert">Spotify did not answer<button class="chip" @click=${() => this._look()}>Try again</button></div>`
+            : !f.items.length ? html`<div class="say" role="status">${q ? `No ${what} found for “${q}”` : `No saved ${what}. Search for one above.`}</div>`
+            : html`${q ? "" : html`<div class="sec">Saved ${what}</div>`}${f.items.map((i) => {
+              const on = i.uri === this._pick?.uri;
+              return html`
+                <button class="item pl ${on ? "on" : ""}" aria-pressed=${on ? "true" : "false"} @click=${() => { haptic("selection"); this._pick = i; }}>
+                  ${cover(i.image)}<span class="it-text"><span class="it-name">${i.name}</span>${i.sub ? html`<span class="it-sub">${i.sub}</span>` : ""}</span>
+                  ${on ? html`<ha-icon class="check" icon="mdi:check"></ha-icon>` : ""}
+                </button>`;
+            })}`}
+          </div>
+          ${this._tight && !this._pick ? "" : html`<div class="foot">
+            <button class="use" ?disabled=${!this._pick} @click=${() => this._use()}>${o.go || "Use this"}</button>
+            ${o.note ? html`<div class="sh-sub">${o.note}</div>` : ""}
+          </div>`}
+        </div>`;
+    }
+    static get styles() {
+      return [...super.styles, coverCss, css`
+        :host { z-index: 10001; }
+        .pick { position: absolute; height: min(86%, 720px); max-height: none; }
+        .find { display: flex; align-items: center; gap: 10px; height: 46px; flex-shrink: 0; padding: 0 6px 0 12px; border-radius: 12px; background: var(--soft); box-shadow: inset 0 0 0 1px var(--soft2); }
+        .find:focus-within { box-shadow: inset 0 0 0 2px var(--cad-on); }
+        .find > ha-icon { --mdc-icon-size: 21px; flex-shrink: 0; color: var(--secondary-text-color); }
+        .find input { flex: 1; min-width: 0; height: 100%; padding: 0; border: none; outline: none; background: none; font: inherit; font-size: 16px; color: inherit; }   /* (16px: an iPhone zooms in on anything smaller) */
+        .find input::placeholder { color: var(--secondary-text-color); opacity: 1; }
+        .x { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex-shrink: 0; padding: 0; border-radius: 50%; }
+        .x ha-icon { --mdc-icon-size: 19px; color: var(--secondary-text-color); }
+        .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; flex-shrink: 0; padding: 3px; border-radius: 11px; background: var(--soft); }
+        .kinds button { padding: 7px; border-radius: 8px; font-size: 13.5px; line-height: 18px; color: var(--secondary-text-color); }
+        .kinds .on { background: var(--bg); color: inherit; font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.2), 0 0 0 1px var(--soft2); }
+        .list { flex: 1; }
+        .pl { flex-shrink: 0; background: none; }
+        .pl.on { background: color-mix(in srgb, var(--cad-on) 16%, transparent); }
+        .sec { padding: 4px 4px 0; font-size: 12px; font-weight: 600; color: var(--secondary-text-color); }
+        .say { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 36px 16px; text-align: center; font-size: 13.5px; line-height: 19px; color: var(--secondary-text-color); overflow-wrap: anywhere; }
+        .foot { flex-shrink: 0; text-align: center; }
+        .use { width: 100%; padding: 13px; border-radius: 12px; font-size: 15px; line-height: 20px; font-weight: 600; background: var(--cad-on-deep); color: #fff; overflow-wrap: anywhere; }
+        .use:active:not(:disabled) { filter: brightness(.92); }
+        .use:disabled { background: var(--soft2); color: var(--secondary-text-color); cursor: default; }
+        @media (min-width: 768px) { .pick { height: min(720px, calc(100% - 48px)); overflow: hidden; } }
+        .tight { height: calc(100% - 8px); gap: 6px; padding-bottom: 8px; }   /* a keyboard is open: the room is for what is found */
+        .tight .grab, .tight .sh-sub { display: none; }
+        .tight .kinds button { padding: 4px; }
+        .tight .use { padding: 9px; }
+      `];
+    }
+  }
+  if (!customElements.get("station-cadence-music-picker")) customElements.define("station-cadence-music-picker", CadenceMusicPicker);
+  window.openCadenceMusicPicker = (opts) => new Promise((resolve) => {
+    document.querySelector("station-cadence-music-picker")?.remove();
+    const el = Object.assign(document.createElement("station-cadence-music-picker"), { opts, resolve });
+    applyTheme(el, opts.from || document.querySelector("home-assistant"));
+    document.body.appendChild(el);
+  });
+
+  /* ================================================================== */
+  /* Chapter playlists (Cadence 0.35.0+): what each chapter plays, a     */
+  /* line for each playlist it has; a press changes it, for good.        */
+  /* ================================================================== */
+  const playlistsOf = (sid) => `sensor.cadence_${sid ? `${sid}_` : ""}playlists`;
+  const chaptersOf = (hass, sid) => { const list = hass?.states?.[playlistsOf(sid)]?.attributes?.chapters; return Array.isArray(list) ? list : []; };
+  class CadencePlaylists extends CadenceSheet {
+    static get properties() { return { _asking: { state: true }, _msg: { state: true } }; }
+    disconnectedCallback() {
+      if (this._asking) document.querySelector("station-cadence-music-picker")?.remove();
+      super.disconnectedCallback();
+    }
+    get list() { return this.m ? chaptersOf(this.card._hass, this.sid) : []; }
+    willUpdate() { if (!this.list.length) this._close(); }   // Cadence stopped, or the last playlist was taken out
+    /* the chapters in the order of today, then those that are not on today: [{chapter, name, when}] */
+    get _rows() {
+      const m = this.m, h = this.card._hass, hide = this.card._hides(this.sid), at = (r) => r.start || r.nominal;
+      return this.list.map((c) => {
+        const times = [...m.timeline, ...m.after].filter((r) => c.rows.includes(r.id) && at(r)).map(at).sort();
+        return { c, name: hide ? hide.name(c.name) : c.name, first: times[0] || "~", when: times.map((t) => fmtT(h, t)).join(", ") || "Not today" };
+      }).sort((a, b) => (a.first < b.first ? -1 : a.first > b.first ? 1 : 0));
+    }
+    async _change(c, line, name) {
+      if (this._busy || this._asking) return;
+      haptic("selection");
+      this._err = this._msg = null;
+      this._asking = true;
+      const of = line.name || (c.lines.length > 1 ? "Usual" : "");
+      const got = await window.openCadenceMusicPicker({
+        hass: this.card._hass, entity: line.entity_id, from: this.card, title: name, sub: `${of ? `${of} playlist · now` : "Now"} ${line.label || "without a name"}`,
+        go: `Use for ${name}`, note: `Plays from the next time ${name} starts`,
+      });
+      this._asking = false;
+      if (!got || !this.isConnected || this._closing) return;
+      this._busy = `${c.id} ${line.choice}`;
+      const res = await this.card._asked({ command: "playlist", chapter_id: c.id, choice: line.choice, media_id: got.uri, media_title: got.name, media_image: got.image }, this.sid, () => this.isConnected && !this._closing);
+      if (!res) return;
+      this._busy = null;
+      haptic(res.ok ? "success" : "failure");
+      this[res.ok ? "_msg" : "_err"] = saying(res);
+    }
+    render() {
+      if (!this.list.length) return html``;
+      return html`
+        <div class="scrim ${this._closing ? "out" : ""}" @click=${() => this._close()}></div>
+        <div class="sheet s1 ${this._asking ? "under" : ""} ${this._closing ? "out" : ""}" role="dialog" aria-modal="true" aria-label="Chapter playlists">
+          <div class="grab"></div>
+          <div class="sh-head">
+            <div class="sh-title">Chapter playlists${this.who ? ` · ${this.who}` : ""}</div>
+            <div class="sh-sub">A change stays until someone changes it again</div>
+          </div>
+          ${this._err ? html`<div class="err" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${this._err}</div>` : ""}
+          ${this._msg ? html`<div class="warn ok" role="status"><ha-icon icon="mdi:check"></ha-icon><span>${this._msg}</span></div>` : ""}
+          <div class="list">
+            ${this._rows.map(({ c, name, when }) => html`
+              <div class="ch"><i class="dot" style="--c:${c.color || "var(--soft2)"}"></i><b>${name}</b><span>${when}</span></div>
+              ${c.lines.length > 1 ? html`<div class="warn many"><ha-icon icon="mdi:information-outline"></ha-icon><span>This chapter has more than one playlist. Which one plays can depend on the date, time of day, occupancy or light.</span></div>` : ""}
+              ${c.lines.map((l) => {
+                const many = c.lines.length > 1, sub = l.name || (many ? "Usual" : "");
+                return html`
+                  <button class="item pl" ?disabled=${!!this._busy} @click=${() => this._change(c, l, name)} aria-label=${`Change ${l.label || "the playlist"}, ${name}${sub ? `, ${sub}` : ""}`}>
+                    ${cover(l.image)}<span class="it-text"><span class="it-name">${l.label || "A playlist without a name"}</span>${sub ? html`<span class="it-sub">${sub}</span>` : ""}</span>
+                    ${many && l.today ? html`<span class="tag">Plays today</span>` : ""}
+                    ${this._busy === `${c.id} ${l.choice}` ? html`<span class="spin"></span>` : html`<ha-icon class="go" icon="mdi:chevron-right"></ha-icon>`}
+                  </button>`;
+              })}`)}
+          </div>
+        </div>`;
+    }
+    static get styles() {
+      return [...super.styles, coverCss, css`
+        .list > * { flex-shrink: 0; }
+        .item:disabled { opacity: .55; }
+        .ch { display: flex; align-items: baseline; gap: 8px; padding: 8px 4px 0; font-size: 14px; line-height: 19px; }
+        .ch .dot { width: 10px; height: 10px; }
+        .ch b { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+        .ch span { flex-shrink: 0; font-size: 12.5px; color: var(--secondary-text-color); }
+        .many, .warn.ok { background: color-mix(in srgb, var(--cad-on) 10%, transparent); }
+        .many ha-icon, .warn.ok ha-icon { color: var(--cad-on); }
+        .warn span { min-width: 0; overflow-wrap: anywhere; }
+        .tag { text-transform: none; letter-spacing: 0; font-size: 11px; line-height: 19px; color: inherit; background: color-mix(in srgb, var(--cad-on) 20%, transparent); }
+      `];
+    }
+  }
+  if (!customElements.get("station-cadence-playlists")) customElements.define("station-cadence-playlists", CadencePlaylists);
+
+  /* ================================================================== */
   /* The card                                                            */
   /* ================================================================== */
   class CadenceView extends Base {
@@ -1661,6 +1895,7 @@
       const named = sidOf(config.entity), own = alone ? others[0].id : named ?? null;
       if (alone && named !== undefined && named !== own) throw new Error("entity and storyline name two different storylines");
       if (!own && config.controls != null) throw new Error('"controls" is for another storyline, or for each in "storylines"; for the first one use "readonly: true"');
+      if (config.playlists != null && typeof config.playlists !== "boolean") throw new Error(`"playlists" is true or false, not "${config.playlists}"`);
       if (config.switch_storylines != null && typeof config.switch_storylines !== "boolean") throw new Error(`"switch_storylines" is true or false, not "${config.switch_storylines}"`);
       this._config = { ...config };
       this._hide = hide;
@@ -1696,7 +1931,7 @@
     get hass() { return this._hass; }
     _relevant(o, n) {
       const beside = (this._others || []).map((s) => this._eid(s.id));   // (the one shown is among ids: any change of it counts)
-      const ids = [this._eid(this._own), this._eid(), this._config?.script || DEF.script, ...(this._lightIds || []), ...(this._motionIds || []), ...(this._actIds || []), ...musicPlayers(n, this._eid())];
+      const ids = [this._eid(this._own), this._eid(), playlistsOf(this._sid), this._config?.script || DEF.script, ...(this._lightIds || []), ...(this._motionIds || []), ...(this._actIds || []), ...musicPlayers(n, this._eid())];
       return ids.some((id) => o.states[id] !== n.states[id]) || beside.some((id) => o.states[id] !== n.states[id] && besideOf(o.states[id]) !== besideOf(n.states[id])) || o.themes !== n.themes || o.locale !== n.locale;
     }
     /* A storyline (an id, or null for the first) is given to every one of these that reads or commands; left out, it is
@@ -1742,6 +1977,7 @@
       this._menu?.remove();
       this._tplSheet?.remove();
       this._awaySheet?.remove();
+      this._listSheet?.remove();
       super.disconnectedCallback();
     }
 
@@ -1859,15 +2095,15 @@
       this._wantScroll = true;
       this.requestUpdate();
     }
-    /* A command for the first storyline goes out as it is given. One for another names it, and only a script that has a
-       `storyline` field passes that on: one without would hand the command to the first, so then nothing is sent. */
+    /* A command for the first storyline goes out as it is given; one for another names it. A script passes on only the fields it has: one
+       without `storyline` would hand the command to the first, and one without `media_id` the change of a playlist with nothing in it. So
+       then nothing is sent. */
     async _call(data, sid = this._sid) {
       const h = this._hass;
       const script = this._config?.script || DEF.script, name = script.split(".")[1];
-      if (sid) {
-        data = { ...data, storyline: sid };
-        if (h.states[script] && !h.services?.script?.[name]?.fields?.storyline) throw new Error(`${script} does not pass "storyline" on yet: see the README`);
-      }
+      if (sid) data = { ...data, storyline: sid };
+      const lacks = h.states[script] && ["storyline", "media_id"].find((f) => data[f] && !h.services?.script?.[name]?.fields?.[f]);
+      if (lacks) throw new Error(`${script} does not pass "${lacks}" on yet: see the README`);
       return h.states[script]
         ? h.callService("script", name, data)
         : h.callWS({ type: "fire_event", event_type: "cadence_command", event_data: data });
@@ -1992,6 +2228,15 @@
       document.body.appendChild(el);
       this._awaySheet = el;
     }
+    _openPlaylists(sid = this._sid) {
+      if (this._listSheet?.isConnected || !this._may("all", sid)) return;
+      haptic("light");
+      const el = document.createElement("station-cadence-playlists");
+      Object.assign(el, { card: this, sid, who: this._who(sid) });
+      applyTheme(el, this);
+      document.body.appendChild(el);
+      this._listSheet = el;
+    }
     async _awayEnd(e) {
       e?.stopPropagation();
       const sid = this._sid, a = awayOf(this._model(sid).m);
@@ -2091,6 +2336,7 @@
         }
         if (this._may("all", sid)) {
           if (m.templates?.length) add("template", "mdi:calendar-sync-outline", "Switch template", m.template ? `Today is ${m.template}` : "No template today", () => this._openTemplates(sid));
+          if (this._config.playlists !== false && chaptersOf(h, sid).length) add("playlist", "mdi:playlist-music", "Change playlist", "What a chapter plays", () => this._openPlaylists(sid));
           if (a?.configured) add("away", AWAY_ICON, "Away", a.active || awayNext(a) ? awayHint(h, a) : "Set when nobody is here", () => this._openAway(null, sid));
         }
       }

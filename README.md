@@ -16,7 +16,7 @@ first: see [More than one storyline](#more-than-one-storyline).
 
 ### Versions
 
-These are `cadence-card` 1.9.0, `station-cadence-view` 1.20.1 and `station-cadence-tablet` 1.6.0. They need Cadence 0.33.0: on an
+These are `cadence-card` 1.9.0, `station-cadence-view` 1.21.0 and `station-cadence-tablet` 1.7.0. They need Cadence 0.33.0: on an
 older one a chapter [started early](#starting-a-chapter-early) goes away again within seconds. Update Cadence first.
 
 ## Install
@@ -55,7 +55,7 @@ To show a second storyline, go in this order:
    tablets and the phone apps too: a page that is already open goes on with the file it has. A screen is done when
    *This screen* in the pop-up says `Cadence card 1.9.0` (the gear on phones; `#cadence-screen` at the end of the
    address opens it as well). A browser's console names all three: `CADENCE-CARD 1.9.0`,
-   `STATION-CADENCE-VIEW 1.20.1` and `station-cadence-tablet 1.6.0`.
+   `STATION-CADENCE-VIEW 1.21.0` and `station-cadence-tablet 1.7.0`.
 3. Only when every screen shows the new version, name the storyline on a dashboard. An older card file ignores
    `storyline: exterior`: it shows the first storyline there, and its buttons command the first storyline.
 
@@ -76,6 +76,7 @@ on a phone, a drop-down on the button from 768 px wide.
 | Hold chapter | Nothing yet, so it is grey |
 | Pause | [Cadence stops](#pausing-cadence) until you resume it, or for the rest of today |
 | Switch template | Another template for today |
+| Change playlist | [Another playlist or album](#changing-what-a-chapter-plays) for a chapter |
 | Away | The away times, where Away is set up |
 | Show Exterior | The panel shows that [storyline](#more-than-one-storyline). Only with `switch_storylines: true` |
 | More | Nothing yet, so it is grey |
@@ -87,6 +88,25 @@ While there is something to take back the button is that, and an arrow beside it
 
 A line that cannot be used just now is grey and says why. What a card may not do, by its [`controls`](#more-than-one-storyline), is not in the
 menu. The colour is the theme's own (`primary-color`).
+
+## Changing what a chapter plays
+
+**Change playlist** in the [action button's](#the-action-button) menu lists what each chapter plays from Spotify, in the order of the day. Press
+one, search for a playlist or an album, pick it and press **Use**. Before you type it shows what the Spotify account has saved.
+
+The chapter plays it from the next time it starts, and until someone changes it again. What is playing now plays on. A chapter that has other
+music for some days has a line for each playlist, and says which plays today.
+
+It needs Cadence 0.35.0, [SpotifyPlus](https://github.com/thlucas1/homeassistantcomponent_spotifyplus), and the
+[command script](#command-script) below: with an older script the card says so and sends nothing. The line is there once a chapter has a
+playlist; its first one is chosen in Cadence. `playlists: false` on the phone view or the wall tablet card leaves the line out.
+
+The search is a picker that any card can open. It changes nothing by itself:
+
+```js
+const picked = await window.openCadenceMusicPicker({ hass, entity: "media_player.spotifyplus_you", title: "Music for tonight", go: "Use this" });
+// { uri, name, image, type: "playlist" or "album" }, or null when it was closed. Also: sub (under the title), note (under the button), from (a card, for its theme)
+```
 
 ## Starting a chapter early
 
@@ -398,6 +418,7 @@ zones:                      # required: any card, shown as the light zones
 | `name` | `Cadence` | What the first storyline is called on this card, beside others |
 | `storylines` | none | [Others to show with it](#more-than-one-storyline) |
 | `switch_storylines` | `false` | The [action button's](#the-action-button) menu can show each of `storylines` in the panel |
+| `playlists` | `true` | `false` leaves [Change playlist](#changing-what-a-chapter-plays) out of the menu |
 | `storyline` | the first one | Another storyline alone, by its id. `name` and `controls` are then that one's |
 | `entity` | `sensor.cadence_status` | Status entity, if renamed |
 | `script` | `script.cadence_command` | The command script |
@@ -462,6 +483,7 @@ Give every page with the card a toggle: while Cadence is paused its *Resume* is 
 | `name` | `Cadence` | What the first storyline is called, beside others |
 | `storylines` | none | [Others to show with it](#more-than-one-storyline), as a `track`, a `lane` or as `lines` |
 | `switch_storylines` | `false` | The [action button's](#the-action-button) menu can show each of `storylines` in the panel (`station-cadence-view.js` 1.20.0) |
+| `playlists` | `true` | `false` leaves [Change playlist](#changing-what-a-chapter-plays) out of the menu (`station-cadence-view.js` 1.21.0) |
 | `entity` | `sensor.cadence_status` | Status entity, if renamed |
 | `script` | `script.cadence_command` | The command script (Resume uses it) |
 | `hide_text` | none | [Words to leave out](#words-left-out-of-names) of the first storyline's names, on the panel and the toggle, and of the audio zones' (`station-cadence-view.js` 1.16.0) |
@@ -507,7 +529,7 @@ occupancy sensor and the quiet times). Until then the cards say so and offer not
 The cards send commands as a `cadence_command` event. Only admins may fire events from the
 browser, so the cards call this script when it exists. Create it under **Settings → Automations
 & scenes → Scripts** in YAML mode. If you have one from before, replace all of it with this one: the cards
-look for its `storyline` field before they send anything to another storyline.
+look for its `storyline` field before they send anything to another storyline, and for `media_id` before they change a playlist.
 
 ```yaml
 alias: Cadence command
@@ -518,7 +540,7 @@ fields:
     required: true
     selector:
       select:
-        options: [switch, resume, apply, schedule, template, away, condition, recompute, show]
+        options: [switch, resume, apply, schedule, template, away, condition, playlist, recompute, show]
   storyline:
     selector:
       text: {}
@@ -579,6 +601,18 @@ fields:
   note:
     selector:
       text: {}
+  choice:
+    selector:
+      text: {}
+  media_id:
+    selector:
+      text: {}
+  media_title:
+    selector:
+      text: {}
+  media_image:
+    selector:
+      text: {}
   id:
     selector:
       text: {}
@@ -611,6 +645,10 @@ sequence:
       days: "{{ days | default('') }}"
       period_id: "{{ period_id | default('') }}"
       note: "{{ note | default('') }}"
+      choice: "{{ choice | default('') }}"
+      media_id: "{{ media_id | default('') }}"
+      media_title: "{{ media_title | default('') }}"
+      media_image: "{{ media_image | default('') }}"
       id: "{{ id | default('') }}"
       name: "{{ name | default('') }}"
       value: "{{ value | default('') }}"
@@ -625,6 +663,7 @@ sequence:
 | `template` | `template_id`, optional `when`, `fade_minutes`, `music`, `replace_own`, `date` | Change the template today runs on and apply it |
 | `away` | `action: add` with `start`, `end` or `days`, optional `note`; `action: remove` with `period_id`; `action: end`; `action: now` | Add, remove or end an away period, or go to the away lights now |
 | `condition` | `name` (as in Cadence's settings) or `id`, `value: on`, `off` or `auto`, optional `date` | Switch one of the site's named conditions by hand for a day, or put it back to its own rules |
+| `playlist` | `chapter_id`, `media_id` (`spotify:playlist:…` or `spotify:album:…`), optional `choice`, `media_title`, `media_image` | [What a chapter plays](#changing-what-a-chapter-plays), from the next time it starts |
 | `recompute` | | Re-evaluate right away |
 | `show` | optional `tab`, `screens` | Pop the card up on screens |
 
@@ -672,6 +711,7 @@ Some of them:
 | card and view | `off`, `unconfigured`, `idle`, `queued`, `away`, `visit-active`, `visit-quiet`, `returning`; add `&off=1` for Cadence paused, or `&off=today` for the rest of today |
 | view | the day's activity on a pinned clock: `activity`, `fading`, `quiet`, `old` (an older Cadence), `swap`, `midnight`, `odd`, `change`, `broken`; chapters that end: `ends` |
 | view, a chapter started early | `skip`, `skip-fading`, `skip-early`, `skip-last`, `skip-music` |
+| view, what the chapters play | `playlists`, `playlists-one`, `playlists-none` |
 | view, another storyline alone | `ext-day`, `ext-dusk`, `ext-late`, `ext-small`, `ext-hold`, `ext-dry`, `ext-missing` |
 | view, two on one card | `both-lines`, `both-lane`, `both-switch`, `both-off`, `both-hold`, `both-small`, `both-long` |
 | card, another storyline | `&story=exterior`, with `&controls=full`, `basic` or `none` |

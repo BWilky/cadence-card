@@ -40,6 +40,7 @@
  *                              and on the toggle, and of the audio zones. Found whole, in large or small letters; between slashes it is a pattern:
  *                              /, un.*$/. Names in Cadence do not change. Needs station-cadence-view 1.16.0)
  *   switch_storylines: true   (optional: the panel's menu can show each of those storylines. Needs station-cadence-view 1.20.0)
+ *   playlists: false          (optional: leaves "Change playlist" out of the panel's menu. Needs station-cadence-view 1.21.0)
  *   idle_minutes: 5        (zone tiles go back to Cadence after this long untouched; 0 = they stay)
  *   row: { ... }           (optional: keys laid over every generated row, after `layout: row`)
  *   section_gap: 8         (optional: the sections page's own gap between its columns, in px or a
@@ -77,6 +78,7 @@
  * 1.5.0: the panel has the start of the next chapter (station-cadence-view 1.18.0, Cadence 0.33.0); `skip` and `skip_fade` are handed to it.
  * 1.6.0: the panel's action button and menu, in place of Skip and Resume, and `switch_storylines` (station-cadence-view 1.20.0). "Paused" is
  *   Cadence switched off, a hold reads "By hand", and "running" is in the theme's blue.
+ * 1.7.0: `playlists` is handed to the panel: false leaves "Change playlist" out of its menu (station-cadence-view 1.21.0, Cadence 0.35.0).
  */
 (async () => {
   if (window.__stationCadenceTablet) return;
@@ -92,7 +94,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.6.0";
+  const VERSION = "1.7.0";
   const DEF = { entity: "sensor.cadence_status", script: "script.cadence_command", zonesTitle: "Light Zones", idle: 5 };
   const DEAD = ["unavailable", "unknown"];
   const GAP_VAR = "--ha-view-sections-column-gap";
@@ -243,7 +245,7 @@
   const panelConfig = (c) => ({
     type: "custom:station-cadence-view", entity: c.entity || DEF.entity, script: c.script || DEF.script, panel_only: true, readonly: true, height: "100%",
     ...(c.name != null ? { name: c.name } : {}), ...(c.storylines != null ? { storylines: c.storylines } : {}),
-    ...(c.switch_storylines != null ? { switch_storylines: c.switch_storylines } : {}), ...(c.hide_text != null ? { hide_text: c.hide_text } : {}), ...(c.skip != null ? { skip: c.skip } : {}), ...(c.skip_fade != null ? { skip_fade: c.skip_fade } : {}),
+    ...(c.switch_storylines != null ? { switch_storylines: c.switch_storylines } : {}), ...(c.hide_text != null ? { hide_text: c.hide_text } : {}), ...(c.skip != null ? { skip: c.skip } : {}), ...(c.skip_fade != null ? { skip_fade: c.skip_fade } : {}), ...(c.playlists != null ? { playlists: c.playlists } : {}),
   });
   const lightIds = (cfg) => leaves(cfg).map((c) => c.lightcount_entity || c.light_count_entity).filter((e) => typeof e === "string");
   const isLit = (s) => !["lights off", "unavailable", "unknown", "off", "0", "null", ""].includes(String(s ?? "").toLowerCase().trim());
@@ -268,7 +270,7 @@
       const hide = hiding(config.hide_text);
       if (Array.isArray(config.storylines)) config.storylines.forEach((s) => hiding(s?.hide_text, `"hide_text" of "${s?.id}"`));
       // the panel judges its own part, in words: at once when it is loaded, as it is when a dashboard is edited
-      if ((config.storylines ?? config.switch_storylines ?? config.skip ?? config.skip_fade) != null && customElements.get("station-cadence-view")?.panelOnly) document.createElement("station-cadence-view").setConfig(panelConfig(config));
+      if ((config.storylines ?? config.switch_storylines ?? config.skip ?? config.skip_fade ?? config.playlists) != null && customElements.get("station-cadence-view")?.panelOnly) document.createElement("station-cadence-view").setConfig(panelConfig(config));
       const same = this._config && JSON.stringify(this._config) === JSON.stringify(config);
       this._config = { ...config };
       store.lightIds = lightIds(config.zones);
