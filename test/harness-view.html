@@ -74,7 +74,7 @@
            both-lane      5:50 PM, the same rows and a lane
            both-switch    5:50 PM, the switch: what it shows, and whose the commands are
            both-off       5:50 PM, Station is switched off
-           both-hold      8:00 PM, Exterior is on hold: the dot on the switch
+           both-hold      8:00 PM, Exterior is on hold: the line that says so
            both-small     2:00 AM, Exterior's Small hours runs
            both-long      5:50 PM, long names, and a third storyline, Garden, eight minutes behind Exterior
                           (&show=lines, lane, track or none; &tablet=1: as on a wall tablet: panel_only and readonly, 415 x 640 px)
@@ -98,7 +98,7 @@
            ext-hide              8:00 PM, Exterior alone, on hold
   &off=1        the card's storyline is switched off, until someone switches it on (strip layout, or the tile row with &tiles)
                 (&off=today: for the rest of today, until 6:46 AM; Exterior until 7:42 AM)
-  &tiles=3      the tile row (config `actions`) with that many action tiles, 1 to 3, instead of the strip / switch card.
+  &tiles=3      the tile row (config `actions`) with that many action tiles, 1 to 3, instead of the switch card (while Cadence is paused the strip is under it, for its button).
   &dark         dark theme
   &dry          Cadence in dry run
   &tall         a 1900 px card: the whole timeline without scrolling (for screenshots)
@@ -3567,6 +3567,7 @@ BY_SCENE["skip-fading"] = [
   async (t) => eq(t, "Now goes out unasked", [await sent(t, () => pressSkip(t, "Finish the fade now")), confirmEl()], [startCall("evening", 0), null]),
 ];
 BY_SCENE["skip-early"] = [
+  (t) => t.ok("beside Undo skip and its arrow the chapter's name has room on a small phone too", t.$(".h-text").getBoundingClientRect().width >= 88 && t.$(".h-name").getBoundingClientRect().height <= 22, [t.$(".h-text").getBoundingClientRect().width, t.$(".h-name").getBoundingClientRect().height]),
   async (t) => { eq(t, "the lights are there: it was started early, the one after it, and the way back; its line has room for its end", [await skips(t), /since 5:50 PM · ends/.test(txt(headNamed(t, "Evening")))], [["Skip to Nightlight", "Undo skip", "(started early)"], true]); pillFits(t); },
   async (t) => { t.advance(26 * 60000); await t.push(); eq(t, "its own time has come: no way back any more", await skips(t), ["Skip to Nightlight"]); },
 ];
@@ -3619,6 +3620,12 @@ BY_SCENE.skip.push(
     await openMenu(t); menuEl().shadowRoot.querySelector(".scrim").click(); await t.until(() => !menuEl(), 1000); got.push(!menuEl(), t.calls.length);
     await openMenu(t); t.card.remove(); got.push(!menuEl()); document.getElementById("ha").appendChild(t.card); await t.settle();
     eq(t, "the keyboard is on the first line, Escape and a press beside it close it and bring the keyboard back; it goes with the card", got.filter((x) => typeof x !== "number"), [true, true, "p-more", true, true]);
+  },
+  async (t) => {   // the keyboard stays in it, and it stays on its button when the page scrolls
+    await openMenu(t); const on = lineBtns().filter((b) => !b.disabled), at = () => menuEl().shadowRoot.activeElement, tab = (shiftKey) => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, cancelable: true }));
+    const got = []; tab(true); got.push(at() === lastOf(on)); tab(false); got.push(at() === on[0], menuEl().shadowRoot.querySelector(".box").getAttribute("aria-modal"));
+    let drawn = 0; const el = menuEl(); el.requestUpdate = ((f) => (...a) => { drawn++; return f.apply(el, a); })(el.requestUpdate); document.querySelector("main").dispatchEvent(new Event("scroll")); got.push(drawn > 0); menuEl().remove();
+    eq(t, "Tab goes round inside the menu, and a page that scrolls takes it along", got, [true, true, "true", true]);
   },
   async (t) => {   // where it stands
     const el = await openMenu(t); el.shadowRoot.getAnimations().forEach((a) => a.finish()); const box = el.shadowRoot.querySelector(".box").getBoundingClientRect(), p = t.$(".pill").getBoundingClientRect(), wide = innerWidth >= 768;

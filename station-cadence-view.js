@@ -77,7 +77,7 @@
  *       tap_action: { action: perform-action, perform_action: script.x, data: {...},
  *                     confirmation: { title, text, go } }   (asked in Cadence's own prompt)
  *   With `actions` the top is one row of equal tiles: the Light Zones / Cadence tile (double
- *   wide, alternates as before; with Cadence paused it shows Cadence and opens its sheet) and one
+ *   wide, alternates as before; with Cadence paused it opens its sheet, and the strip stands under it) and one
  *   square tile per action. Without `actions` the card looks as it always has.
  *
  * Data: sensor.cadence_status (Cadence app 0.5+). Commands go through
@@ -85,11 +85,8 @@
  * No outside downloads: built on Home Assistant's own Lit, like the sheets.
  * Added 13 Dec 2026. Up to 1.9.0: the alternating top card, templates (Cadence 0.8.1+), music in the timeline (0.8.2+), `actions`,
  *   the gaps and the footer, Away mode (0.9.0+), and where the building stands on a day that runs only when occupied.
- * 1.10.0: panel_only (the Cadence panel alone, nothing while Cadence is paused) and readonly (nothing opens but the action button and what
- *   it leads to; a Resume stays), for station-cadence-tablet.
- * 1.12.0: the day's activity under each chapter (Cadence 0.10.0+), the band, the ring, the brace, tomorrow's chapters, Now in the middle.
- * 1.13.0: one box under the chapter says what was changed by hand (the hold's own reason, in full), since when and how long until it carries
- *   on (counted down at least once a minute), and what comes next.
+ * 1.10.0 to 1.13.0: panel_only and readonly, for station-cadence-tablet; the day's activity under each chapter (Cadence 0.10.0+), with Now in
+ *   the middle; the box that says what was changed by hand.
  * 1.14.0: another storyline (Cadence 0.27.0+): `storyline`, with `name` and `controls`; or `storylines`, others beside the first:
  *   their chapters' starts in the first one's timeline, as thin rows or with a lane. Their commands name them, and are not sent while the
  *   script does not pass `storyline` on. A line says that another storyline was changed by hand, with a Resume of its own. Rows and line say "dry run" while that storyline is in one.
@@ -403,7 +400,7 @@
   /* off, hold, idle or running: the status entity's own word; one it does not know is running. Written alike in cadence-card.js and
      station-cadence-tablet.js */
   const stateOf = (m) => (!m || m.state === "off" || m.paused ? "off" : m.state === "hold" || m.state === "idle" ? m.state : "running");
-  /* whether it stands as the switch was asked for: on, off (until someone switches it on) or off_today. As in cadence-card.js */
+  /* whether it stands as the switch was asked for: on, off (until someone resumes it) or off_today. As in cadence-card.js */
   const isSwitched = (m, mode) => !!m && (stateOf(m) !== "off" ? "on" : m.paused?.until ? "off_today" : "off") === mode;
   /* how it is paused: "paused", or "paused until 6:46 AM" when it resumes by itself */
   const offText = (hass, m) => `paused${m.paused?.until ? ` until ${fmtT(hass, m.paused.until)}` : ""}`;
@@ -418,7 +415,7 @@
   const offUnder = (title, hass, m) => (title === "Cadence" ? cap(offText(hass, m)) : `Cadence ${offText(hass, m)}`);
   /* a time in minutes since the midnight of the status's day */
   const minIn = (m, iso) => { const t = minOf(iso); return t == null ? null : daysApart(m.date, String(iso).slice(0, 10)) * 1440 + t; };
-  /* until when it is off, in those minutes: null while it is on, Infinity when someone has to switch it on. offBy: whether
+  /* until when it is paused, in those minutes: null while it runs, Infinity when someone has to resume it. offBy: whether
      it still is at that minute, so that nothing starts or ends there; `min` null: nobody can say when. As in cadence-card.js */
   const offTo = (m) => (stateOf(m) !== "off" ? null : m.paused?.until ? minIn(m, m.paused.until) : Infinity);
   const offBy = (off, min) => off != null && (min == null || min < off);
@@ -1099,24 +1096,30 @@
   });
 
   /* ================================================================== */
-  /* What is behind the card's action button: a sheet from the bottom, or */
-  /* from 768 px a drop-down on the button (`anchor`). `lines()` is asked */
-  /* again at each drawing and at the press, so that nothing stale goes   */
-  /* out; `heading()` is the title, "" for none on a drop-down            */
+  /* The action button's menu: a sheet, or from 768 px a drop-down on    */
+  /* the button (`anchor`). `lines()` is asked again at the press          */
   /* ================================================================== */
   class CadenceMenu extends Base {
     static get properties() { return { _tick: { state: true }, _closing: { state: true } }; }
     connectedCallback() {
       super.connectedCallback();
-      this._onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); this._close(); } };
+      this._onKey = (e) => {
+        if (e.key === "Escape") { e.stopPropagation(); this._close(); }
+        if (e.key !== "Tab") return;
+        const all = [...this.renderRoot.querySelectorAll(".ln:not(:disabled)")], i = all.indexOf(this.renderRoot.activeElement);   // round and round in here
+        e.preventDefault();
+        all.at(e.shiftKey ? Math.max(i, 0) - 1 : (i + 1) % all.length)?.focus();
+      };
       this._again = () => { this._tick = (this._tick || 0) + 1; };
       window.addEventListener("keydown", this._onKey, true);
       window.addEventListener("resize", this._again);
+      window.addEventListener("scroll", this._again, true);   // its button moves with the page
       this._iv = setInterval(this._again, 1000);   // follow the card while open
     }
     disconnectedCallback() {
       window.removeEventListener("keydown", this._onKey, true);
       window.removeEventListener("resize", this._again);
+      window.removeEventListener("scroll", this._again, true);
       clearInterval(this._iv);
       super.disconnectedCallback();
     }
@@ -1143,7 +1146,7 @@
       const at = !drop ? "" : `right:${Math.max(8, innerWidth - b.right)}px;${up ? `bottom:${innerHeight - b.top + 8}px;max-height:${b.top - 20}px` : `top:${b.bottom + 8}px;max-height:${below}px`}`;
       return html`
         <div class="scrim ${this._closing ? "out" : ""}" @click=${() => this._close()}></div>
-        <div class="box ${drop ? "drop" : ""} ${this._closing ? "out" : ""}" role="dialog" aria-label=${title || "Actions"} style=${at}>
+        <div class="box ${drop ? "drop" : ""} ${this._closing ? "out" : ""}" role="dialog" aria-modal="true" aria-label=${title || "Actions"} style=${at}>
           ${drop ? "" : html`<div class="grab"></div>`}
           ${title ? html`<div class="title">${title}</div>` : ""}
           ${this.lines().map((l) => html`
@@ -1896,7 +1899,7 @@
       }, this);
       if (mode) this._send({ command: "switch", mode }, switching(this._hass, mode), sid);
     }
-    _switchOn(sid = this._sid) {
+    _switchOn(sid) {
       haptic("medium");
       this._send({ command: "switch", mode: "on" }, switching(this._hass, "on"), sid);
     }
@@ -2711,6 +2714,7 @@
         .arrow::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1.5px; background: color-mix(in srgb, var(--p) 40%, transparent); }
         .pill button:active { background: color-mix(in srgb, var(--p) 16%, transparent); }
         .pill button:disabled { opacity: .5; }
+        @media (max-width: 359px) { .p-go .p-ic { display: none; } .pill .p-go { padding: 0 6px 0 11px; } }   /* room for the chapter's name */
 
         .prog { display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
         .p-t { flex-shrink: 0; }

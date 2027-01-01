@@ -416,11 +416,11 @@
   /* off, hold, idle or running: the status entity's own word; one it does not know is running. Written alike in station-cadence-view.js and
      station-cadence-tablet.js */
   const stateOf = (m) => (!m || m.state === "off" || m.paused ? "off" : m.state === "hold" || m.state === "idle" ? m.state : "running");
-  /* whether it stands as the switch was asked for: on, off (until someone switches it on) or off_today */
+  /* whether it stands as the switch was asked for: on, off (until someone resumes it) or off_today */
   const isSwitched = (m, mode) => !!m && (stateOf(m) !== "off" ? "on" : m.paused?.until ? "off_today" : "off") === mode;
   /* a time in minutes since the midnight of the status's day */
   const minIn = (m, iso) => { const t = minOf(iso); return t == null ? null : daysBetween(m.date, String(iso).slice(0, 10)) * 1440 + t; };
-  /* until when it is off, in those minutes: null while it is on, Infinity when someone has to switch it on. offBy: whether it still is at
+  /* until when it is paused, in those minutes: null while it runs, Infinity when someone has to resume it. offBy: whether it still is at
      that minute, so that nothing starts or ends there; `min` null: nobody can say when. As in station-cadence-view.js */
   const offTo = (m) => (stateOf(m) !== "off" ? null : m.paused?.until ? minIn(m, m.paused.until) : Infinity);
   const offBy = (off, min) => off != null && (min == null || min < off);

@@ -43,6 +43,11 @@ shows the audio zones' names in full, where older versions left one speaker bran
 your zones' names all start with the same words, name them in [`hide_text`](#words-left-out-of-names) on the phone view and
 the wall tablet card. You can do so before you update: older files ignore it.
 
+Coming from before `station-cadence-view` 1.20.0? The buttons at the top of the panel are in the menu of one
+[action button](#the-action-button) now, on the wall tablet too. The switch between two storylines at the top is gone: add
+`switch_storylines: true` to a card that should still show the other one in its panel. Update all three files together: a press on the
+other one's chapters opens its pop-up, and only `cadence-card` 1.4.0 or later can.
+
 To show a second storyline, go in this order:
 
 1. Put the [command script](#command-script) in again: the one from before does not pass `storyline` on.
@@ -302,7 +307,7 @@ down to none. Cadence's own pages, and the [command script](#command-script), ca
 | Where | What |
 | --- | --- |
 | The pop-up | **Cadence**, Running and Paused, on the *Now* page. While it is paused the page says "Cadence is paused until 6:46 AM", with *Resume*. *Paused*, pressed again, changes for how long |
-| The phone view | *Pause* in the [action button's](#the-action-button) menu. While Cadence is paused the light zones are open, under a strip that says "Paused until 6:46 AM", with *Resume*; on a card with a `name`, "Cadence paused until 6:46 AM" under that name |
+| The phone view | *Pause* in the [action button's](#the-action-button) menu. While Cadence is paused the light zones are open, under a strip that says "Paused until 6:46 AM", with *Resume*; on a card with a `name`, "Cadence paused until 6:46 AM" under that name. With `actions` the strip stands under the tiles |
 | The wall tablet | The same menu. While Cadence is paused it shows the zone tiles, and the toggle tile says "Paused until 6:46 AM", with *Resume* |
 
 A card says until when only if Cadence resumes by itself.
