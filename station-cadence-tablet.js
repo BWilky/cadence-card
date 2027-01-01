@@ -8,13 +8,12 @@
  *             rows on the right. The rows are the same zone cards with `layout: row`, made
  *             from the tiles' own settings, so there is no second list to keep.
  *   Zones     the zone tiles, exactly as the card you hand it draws them. This is what shows
- *             while Cadence is switched off or not running, and after the toggle button
+ *             while Cadence is paused or not running, and after the toggle button
  *             is tapped. Left untouched for `idle_minutes` it goes back to Cadence.
  *
- * The panel is view-only: no Switch off, template or Away controls. The start of
- * the next chapter is there, and "Resume" stays, because the zone buttons on the same screen are what put Cadence on hold. Another
- * storyline on hold has a line of its own there, with its own Resume. The way back on, once
- * Cadence is switched off, is the toggle's "Switch on".
+ * The panel is the phone's with one thing to press: its action button, whose menu drops down from it (skip, pause, template, away, as the
+ * storyline's `controls` allow), and a Resume where the lights were changed by hand. The way back while Cadence is paused is the
+ * toggle's "Resume".
  *
  * Made for slow tablets: the swap is instant (no animation), and only the set that shows
  * is kept up to date; the other one is off the page until it is wanted.
@@ -40,6 +39,7 @@
  *   hide_text: Living Audio   (optional: words to leave out of names, one text or a list: of the first storyline's chapters and looks, in the panel
  *                              and on the toggle, and of the audio zones. Found whole, in large or small letters; between slashes it is a pattern:
  *                              /, un.*$/. Names in Cadence do not change. Needs station-cadence-view 1.16.0)
+ *   switch_storylines: true   (optional: the panel's menu can show each of those storylines. Needs station-cadence-view 1.20.0)
  *   idle_minutes: 5        (zone tiles go back to Cadence after this long untouched; 0 = they stay)
  *   row: { ... }           (optional: keys laid over every generated row, after `layout: row`)
  *   section_gap: 8         (optional: the sections page's own gap between its columns, in px or a
@@ -52,19 +52,18 @@
  *   script: script.cadence_command                           (default: as the card above has it)
  *   zones_title: Light Zones                                 (default)
  *   While Cadence shows it reads "Light Zones · 6 of 8 lit" and brings the tiles; while the
- *   tiles show it reads "Cadence · <chapter>" and brings Cadence back. While Cadence is switched
- *   off it reads "Cadence · Off", or "Cadence · Off until 6:46 AM" when it comes back on by
- *   itself, and offers "Switch on", which asks nothing, as Resume.
+ *   tiles show it reads "Cadence · <chapter>" and brings Cadence back. While Cadence is paused
+ *   it reads "Cadence · Paused", or "Cadence · Paused until 6:46 AM" when it resumes by itself,
+ *   and offers "Resume", which asks nothing.
  *
- * While a hold is on, the toggle (with the zone tiles showing) reads "Paused · 32 min left" and
+ * While a hold is on, the toggle (with the zone tiles showing) reads "By hand · 32 min left" and
  * follows the clock each minute.
  *
  * No outside downloads: built on Home Assistant's own Lit, like the other cards here.
  * Added 14 Dec 2026.
  *
  * 1.0.0: the card and its toggle.
- * 1.1.0: the toggle says "Paused · 32 min left" during a hold, in place of "<chapter> · on hold" (the panel,
- *   from station-cadence-view 1.13.0, says what was changed; this version needs no new view).
+ * 1.1.0: the toggle says how long a hold still has.
  * 1.2.0: `name` and `storylines`: another storyline beside the first in the panel, as a lane or as lines, and a line with its
  *   own Resume while it is on hold (Cadence 0.27.0+, station-cadence-view 1.14.0).
  * 1.3.0: goes with station-cadence-view 1.15.0, whose panel gives the audio zones' names in full.
@@ -73,9 +72,11 @@
  *   names, in the panel and on the toggle.
  * 1.4.0: the zone tiles show while Cadence is switched off (its one switch, Cadence 0.31.0+), and the toggle says until when, if that is
  *   known. Goes with station-cadence-view 1.17.0.
- * 1.4.1: while Cadence is switched off the toggle offers "Switch on", waits for last_command and says a refusal in Cadence's own words. It is for
+ * 1.4.1: while Cadence is switched off the toggle offers the way back, waits for last_command and says a refusal in Cadence's own words. It is for
  *   the storyline whose status entity the toggle has.
  * 1.5.0: the panel has the start of the next chapter (station-cadence-view 1.18.0, Cadence 0.33.0); `skip` and `skip_fade` are handed to it.
+ * 1.6.0: the panel's action button and menu, in place of Skip and Resume, and `switch_storylines` (station-cadence-view 1.20.0). "Paused" is
+ *   Cadence switched off, a hold reads "By hand", and "running" is in the theme's blue.
  */
 (async () => {
   if (window.__stationCadenceTablet) return;
@@ -91,7 +92,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.5.0";
+  const VERSION = "1.6.0";
   const DEF = { entity: "sensor.cadence_status", script: "script.cadence_command", zonesTitle: "Light Zones", idle: 5 };
   const DEAD = ["unavailable", "unknown"];
   const GAP_VAR = "--ha-view-sections-column-gap";
@@ -213,23 +214,23 @@
     const at = !isNaN(until) ? (h.timed && !isNaN(nxAt) && nxAt <= until ? nxAt : until) : !h.timed && !isNaN(nxAt) ? nxAt : null;
     return { at };
   }
-  /* "Paused · 32 min left", "Paused · 1 h 5 min left", "Paused · under a minute left", "Paused" with nothing to count to */
-  function pausedText(c, now = Date.now()) {
-    if (c.hold?.at == null) return "Paused";
+  /* "By hand · 32 min left", "By hand · 1 h 5 min left", "By hand · under a minute left", "Changed by hand" with nothing to count to */
+  function handText(c, now = Date.now()) {
+    if (c.hold?.at == null) return "Changed by hand";
     const min = Math.floor((c.hold.at - now) / 60000);
-    return min < 1 ? "Paused · under a minute left" : `Paused · ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`} left`;
+    return min < 1 ? "By hand · under a minute left" : `By hand · ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`} left`;
   }
-  /* how it is switched off: "Off", or "Off until 6:46 AM" when it comes back on by itself */
+  /* how it is paused: "Paused", or "Paused until 6:46 AM" when it resumes by itself */
   function offText(hass, c) {
     const o = { hour: "numeric", minute: "2-digit", timeZone: hass.config?.time_zone || undefined };
-    return c.until ? `Off until ${new Date(c.until).toLocaleTimeString(hass.locale?.language || [], o)}` : "Off";
+    return c.until ? `Paused until ${new Date(c.until).toLocaleTimeString(hass.locale?.language || [], o)}` : "Paused";
   }
-  const isOn = (state) => state !== "off" && state !== "none";   // Cadence runs, and is not switched off
+  const isOn = (state) => state !== "off" && state !== "none";   // Cadence runs, and is not paused
   const SILENT = "Cadence did not answer";
   /* What is said of a command once it is answered. The card's own sentence (`own`: {stands(m), says(m)}) when Cadence has taken it and the state
      stands as it asked; else Cadence's own words. Written alike in station-cadence-view.js and cadence-card.js */
   const saying = (res, m, own) => (res.ok && own?.stands(m) ? own.says(m) : res.message) || (res.ok ? "Done" : "Cadence refused that");
-  const STATE_COLOR = { running: "var(--success-color, #43a047)", hold: "var(--orange-color, #ff9800)", idle: "#7d8ea3", off: "var(--disabled-color, #8a8a8a)", none: "var(--disabled-color, #8a8a8a)" };
+  const STATE_COLOR = { running: "var(--primary-color, #03a9f4)", hold: "var(--orange-color, #ff9800)", idle: "#7d8ea3", off: "var(--disabled-color, #8a8a8a)", none: "var(--disabled-color, #8a8a8a)" };
   const STATE_ICON = { running: "mdi:robot-outline", hold: "mdi:hand-back-left-outline", idle: "mdi:robot-confused-outline", off: "mdi:robot-off-outline", none: "mdi:robot-off-outline" };
 
   /* the cards inside the zones card: the leaves, whatever stacks or grids hold them */
@@ -238,11 +239,11 @@
     else if (cfg && typeof cfg === "object") out.push(cfg);
     return out;
   }
-  /* what the borrowed panel is told: view-only, which storylines it shows, and which words to leave out of names */
+  /* what the borrowed panel is told: to show, with its action button, which storylines it shows, and which words to leave out of names */
   const panelConfig = (c) => ({
     type: "custom:station-cadence-view", entity: c.entity || DEF.entity, script: c.script || DEF.script, panel_only: true, readonly: true, height: "100%",
     ...(c.name != null ? { name: c.name } : {}), ...(c.storylines != null ? { storylines: c.storylines } : {}),
-    ...(c.hide_text != null ? { hide_text: c.hide_text } : {}), ...(c.skip != null ? { skip: c.skip } : {}), ...(c.skip_fade != null ? { skip_fade: c.skip_fade } : {}),
+    ...(c.switch_storylines != null ? { switch_storylines: c.switch_storylines } : {}), ...(c.hide_text != null ? { hide_text: c.hide_text } : {}), ...(c.skip != null ? { skip: c.skip } : {}), ...(c.skip_fade != null ? { skip_fade: c.skip_fade } : {}),
   });
   const lightIds = (cfg) => leaves(cfg).map((c) => c.lightcount_entity || c.light_count_entity).filter((e) => typeof e === "string");
   const isLit = (s) => !["lights off", "unavailable", "unknown", "off", "0", "null", ""].includes(String(s ?? "").toLowerCase().trim());
@@ -267,7 +268,7 @@
       const hide = hiding(config.hide_text);
       if (Array.isArray(config.storylines)) config.storylines.forEach((s) => hiding(s?.hide_text, `"hide_text" of "${s?.id}"`));
       // the panel judges its own part, in words: at once when it is loaded, as it is when a dashboard is edited
-      if ((config.storylines ?? config.skip ?? config.skip_fade) != null && customElements.get("station-cadence-view")?.panelOnly) document.createElement("station-cadence-view").setConfig(panelConfig(config));
+      if ((config.storylines ?? config.switch_storylines ?? config.skip ?? config.skip_fade) != null && customElements.get("station-cadence-view")?.panelOnly) document.createElement("station-cadence-view").setConfig(panelConfig(config));
       const same = this._config && JSON.stringify(this._config) === JSON.stringify(config);
       this._config = { ...config };
       store.lightIds = lightIds(config.zones);
@@ -287,7 +288,7 @@
     set hass(h) {
       this._hass = h;
       const on = isOn(cadence(h, this._eid()).state);
-      if (on && this._wasOn === false) store.set("cadence");   // switched on: show Cadence
+      if (on && this._wasOn === false) store.set("cadence");   // resumed: show Cadence
       this._wasOn = on;
       if (this._wants() !== this._shown) this.requestUpdate();
       else this._feed();
@@ -449,7 +450,7 @@
       store.set(store.mode === "cadence" ? "zones" : "cadence");
     }
 
-    /* ---------- Switch on, while Cadence is off ---------- */
+    /* ---------- Resume, while Cadence is paused ---------- */
     /* whose status this is: a storyline's id, or null for the first. station-cadence-view.js names the entity by the id (statusOf) */
     get _sid() { return /^sensor\.cadence_(.+)_status$/.exec(this._eid())?.[1] || null; }
     /* A command for the first storyline goes out as it is given. One for another names it, and only a script that has a
@@ -487,7 +488,7 @@
       clearTimeout(this._st);
       if (msg) this._st = setTimeout(() => (this._said = null), 6000);
     }
-    /* at once, as Resume. Taken, the tile itself shows it: Cadence is on, and its panel comes back. Anything else is said */
+    /* at once. Taken, the tile itself shows it: Cadence runs, and its panel comes back. Anything else is said */
     async _switchOn(e) {
       e.stopPropagation();
       if (this._busy) return;
@@ -521,7 +522,7 @@
         sub = c.state === "none" ? (c.missing ? "Status sensor not found" : "Not running")
           : c.state === "off" ? offText(h, c)
           : c.state === "idle" ? "Nothing scheduled"
-          : c.state === "hold" ? pausedText(c)
+          : c.state === "hold" ? handText(c)
           : `${store.hide ? store.hide.name(c.chapter) : c.chapter}${c.away ? " · away" : ""}`;
       }
       const label = on ? `Show ${store.mode === "cadence" ? name : "Cadence"}: ${sub}` : `${name}: ${sub}`;
@@ -531,7 +532,7 @@
           <div class="icon"><ha-icon .icon=${icon}></ha-icon></div>
           <div class="text">${said ? html`<span class="sub said" role="alert" title=${said}>${said}</span>` : html`<span class="name">${name}</span><span class="sub">${sub}</span>`}</div>
           ${on ? html`<ha-icon class="go" icon="mdi:swap-horizontal"></ha-icon>` : off ? html`
-            <button class="onbtn" ?disabled=${this._busy} @click=${(e) => this._switchOn(e)} @keydown=${(e) => e.stopPropagation()} aria-label="Switch Cadence on">Switch on</button>` : ""}
+            <button class="onbtn" ?disabled=${this._busy} @click=${(e) => this._switchOn(e)} @keydown=${(e) => e.stopPropagation()} aria-label="Resume Cadence">Resume</button>` : ""}
         </ha-card>`;
     }
 
@@ -551,7 +552,7 @@
         .name { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--primary-text-color); }
         .sub { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
         .go { flex-shrink: 0; --mdc-icon-size: 18px; color: var(--secondary-text-color); opacity: .6; }
-        /* switched off, the button takes room: the words go on two lines, and on a narrow tile the icon makes way */
+        /* paused, the button takes room: the words go on two lines, and on a narrow tile the icon makes way */
         ha-card.off { container-type: inline-size; padding-top: 4px; padding-bottom: 4px; }
         .off .sub { white-space: normal; line-height: 14px; text-wrap: balance; }
         .off .said { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; color: var(--primary-text-color); overflow-wrap: anywhere; }
