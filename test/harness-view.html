@@ -3751,6 +3751,17 @@ BY_SCENE.playlists = [
     SPOTIFY.down = false; inEl(pickEl, ".say .chip")[0].click(); await shows(t, "again");
     eq(t, "nothing found, Spotify down and trying again are told apart", [none, down, plLines(pickEl).length], ["No playlists found for \u201cnothing\u201d", "Spotify did not answerTry again", 9]); await gone(t);
   },
+  async (t) => {   // a pick from before another search
+    await openPick(t); const left = []; const pick = async () => { inEl(pickEl, ".pl")[1].click(); await drawn(t); left.push(inEl(pickEl, ".use")[0].disabled); };
+    await pick(); type("jazz"); await shows(t, "jazz"); await drawn(t); left.push(inEl(pickEl, ".use")[0]?.disabled ?? true);
+    await pick(); inEl(pickEl, ".kinds button")[1].click(); await shows(t, "jazz Album"); await drawn(t); left.push(inEl(pickEl, ".use")[0]?.disabled ?? true);
+    eq(t, "another search, or albums for playlists, lets go of what was picked", left, [false, true, false, true]); await gone(t);
+  },
+  async (t) => {   // Spotify never answers: 15 seconds, here at once
+    await openPick(t); const real = window.setTimeout; SPOTIFY.hang = true; window.setTimeout = (f, ms, ...a) => real(f, ms === 15000 ? 50 : ms, ...a);
+    type("slowly"); await t.until(() => inEl(pickEl, ".say[role=alert]").length, 3000); window.setTimeout = real; SPOTIFY.hang = false;
+    eq(t, "Spotify that never answers is given up on, and said", txt(inEl(pickEl, ".say")[0]), "Spotify did not answerTry again"); await gone(t);
+  },
   async (t) => {   // the ways out
     await openPick(t); const n = t.calls.length; esc(); await t.until(() => !pickEl(), 1000); const one = [!pickEl(), !!listEl()]; esc(); await t.until(() => !listEl(), 1000);
     await openPick(t); t.card.remove(); await t.settle(); const away = [!pickEl(), !listEl()]; document.getElementById("ha").appendChild(t.card); await t.settle();

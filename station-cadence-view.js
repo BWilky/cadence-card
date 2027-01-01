@@ -1701,7 +1701,7 @@
     _typed(q) {
       this._q = q;
       clearTimeout(this._wait);
-      this._key = this._found = null;
+      this._key = this._found = this._pick = null;   // (what is picked is always in sight)
       this._wait = setTimeout(() => this._look(), q.trim() ? SEARCH_WAIT : 0);
     }
     _clear() { haptic("selection"); this._typed(""); this.renderRoot.querySelector("input").focus(); }
@@ -1710,6 +1710,7 @@
       haptic("selection");
       clearTimeout(this._wait);
       this._type = type;
+      this._pick = null;
       this._look();
     }
     _use() {

@@ -17,7 +17,7 @@ first: see [More than one storyline](#more-than-one-storyline).
 ### Versions
 
 These are `cadence-card` 1.9.0, `station-cadence-view` 1.21.0 and `station-cadence-tablet` 1.7.0. They need Cadence 0.33.0: on an
-older one a chapter [started early](#starting-a-chapter-early) goes away again within seconds. Update Cadence first.
+older one a chapter [started early](#starting-a-chapter-early) goes away again within seconds. *Change playlist* needs Cadence 0.35.0. Update Cadence first.
 
 ## Install
 
