@@ -144,6 +144,8 @@
  * 1.18.0: "Skip to <the next chapter>" (Cadence 0.33.0+) in place of the "Skip ahead" link, also on a wall tablet: over 5 min, now, or another
  *   chapter still to come. While it fades the button is "<chapter> now"; "Back to schedule" takes it back. `skip` and `skip_fade`, for the first
  *   storyline and for each entry of `storylines`. On a wide screen a question stands in the middle.
+ * 1.19.0: a skip to a chapter that has other music than what plays asks when it changes: when this song ends, or now (Cadence 0.34.0+). A line says
+ *   when the music waits for a song to end, or is changing.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -159,7 +161,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.18.0";
+  const VERSION = "1.19.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -426,6 +428,7 @@
       events_dropped: +a.events_dropped || 0,
       tomorrow: a.tomorrow && typeof a.tomorrow === "object" ? a.tomorrow : null,
       transition: a.transition && typeof a.transition === "object" ? a.transition : null,
+      music_change: a.music_change || null,
       // Cadence 0.23.0+: the default beneath the day {id, name, color}; 0.24.0+: tonight's chapters that start after midnight.
       // Both only on a day that has them
       beneath: a.beneath?.name ? a.beneath : null,
@@ -585,6 +588,11 @@
   const waitsFor = (c) => !!c.latest || /^(motion|asleep|sensor)$/.test(c.kind);   // a chapter that waits has no time of its own
   /* today's chapters still to come, after the last one started: those that Cadence starts early. Alike in cadence-card.js */
   const laterOf = (m, nowMs = Date.now()) => m.timeline.slice(m.timeline.reduce((n, r, i) => (r.start && Date.parse(r.start) <= nowMs ? i + 1 : n), 0));
+
+  /* what a change of music under way says (Cadence 0.34.0+), and the question when what plays is to change. Written alike in cadence-card.js */
+  const musicText = (m) => ({ waiting: "Music changes after this song", changing: "Music is changing" })[m.music_change?.state] || "";
+  const MUSIC_WHEN = { icon: "mdi:music-note-outline", title: "Change the music when?", text: "Music is playing now. The lights change either way." };
+  const MUSIC_WAYS = [["When this song ends", "after_song"], ["Now", "now"]];
 
   /* the running chapter's row when somebody started it early; isEarly: its own time is still to come, so there is a schedule to go back to */
   const byHand = (m) => (m.chapter?.by === "hand" && m.timeline.find((r) => r.id === m.chapter.id)) || null;
@@ -1864,15 +1872,19 @@
     }
     /* Start a chapter still to come early, over so many minutes, or at once; the one that is fading in: at once now. Its music comes with it, and
        plays on when it is on already */
-    _start(r, min, sid = this._sid) {
+    _start(r, min, sid = this._sid, music = "auto") {
       const own = { stands: (m) => m?.chapter?.id === r.id, says: () => (min ? `${r.name} started early, fading over ${min} min` : `${r.name} is on`) };
-      this._send({ command: "apply", chapter_id: r.id, variant_key: "", fade_minutes: min, music: "auto" }, own, sid);
+      this._send({ command: "apply", chapter_id: r.id, variant_key: "", fade_minutes: min, music }, own, sid);
     }
     async _askSkip(r, later, fade, sid = this._sid) {
       const look = { icon: "mdi:skip-next-outline", tone: "var(--cad-on)" }, when = (x) => fmtT(this._hass, x.start || x.nominal);
       const a = await ask({ ...look, title: `Skip to ${r.name}?`, text: `It is on the schedule ${r.start ? "for" : "from"} ${when(r)}. The lights${r.music?.length ? " and music" : ""} change to it.`,
         ways: [...(fade ? [{ go: `Fade over ${fade} min`, answer: { min: fade } }] : []), { go: "Now", answer: { min: 0 } }, ...(later.length > 1 ? [{ go: "Pick another chapter", answer: { pick: true }, quiet: true }] : [])] }, this);
-      if (!a?.pick) { if (a) this._start(r, a.min, sid); return; }
+      if (!a?.pick) {
+        const music = a && (r.music_new ? await ask({ ...look, ...MUSIC_WHEN, ways: MUSIC_WAYS.map(([go, answer]) => ({ go, answer })) }, this) : "auto");
+        if (music) this._start(r, a.min, sid, music);
+        return;
+      }
       const other = await ask({ ...look, title: "Skip to which chapter?", text: "", ways: later.map((x) => ({ go: `${when(x)} · ${x.name}`, answer: x, quiet: true })) }, this);
       if (other) this._askSkip(other, later, fade, sid);
     }
@@ -2160,6 +2172,7 @@
                 <span class="p-t">${cur.end ? fmtT(h, cur.end.by) : minLabel(h, cur.b % 1440)}</span>
               </div>` : ""}
             ${pres ? html`<div class="pres pr-${m.presence.state}"><ha-icon .icon=${pres[0]}></ha-icon><span>${pres[1]}</span></div>` : ""}
+            ${!off && musicText(m) ? html`<div class="pres music"><ha-icon icon="mdi:music-note-outline"></ha-icon><span>${musicText(m)}</span></div>` : ""}
             ${st === "hold" ? html`
               <div class="h-hold" role="group" aria-label="Paused">
                 <span class="hb-what">${holdWhat(m.hold)}</span>

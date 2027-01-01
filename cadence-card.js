@@ -87,6 +87,8 @@
  *   has no hours of its own any more. The pop-up trigger for it is `switch`; a key of `popup:` that is not known is refused.
  * 1.7.0: a chapter still to come is started now, or over some minutes, and stays on (Cadence 0.33.0+); one that is over is not offered any more.
  *   `skip: false` leaves the start out, `skip_fade` is the minutes: on the tile, in openCadenceSheet, and from the view that opens the pop-up.
+ * 1.8.0: starting a chapter that has other music than what plays asks when it changes: when this song ends, or now (Cadence 0.34.0+). The running
+ *   chapter says when its music waits for a song to end, or is changing.
  */
 (async () => {
   if (window.__cadenceCard) return;
@@ -102,7 +104,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.7.0";
+  const VERSION = "1.8.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -387,7 +389,7 @@
       sunrise: a.sunrise, sunset: a.sunset, timeline: tl, show: a.show || null,
       away: normAway(a.away),
       // run only when occupied: where the building stands (null on other days)
-      presence: a.presence && typeof a.presence === "object" ? a.presence : null,
+      presence: a.presence && typeof a.presence === "object" ? a.presence : null, music_change: a.music_change || null,
       // Cadence 0.23.0+: the default beneath the day {id, name, color}; 0.24.0+: tonight's chapters that start after midnight
       beneath, after, tomorrow: a.tomorrow && typeof a.tomorrow === "object" ? a.tomorrow : null,
       // whether the day says how its night goes and when its chapters end (dayOf)
@@ -406,6 +408,11 @@
   const rowOf = (m, id) => m.timeline.find((r) => r.id === id) || m.after.find((r) => r.id === id);
   /* today's chapters still to come, after the last one started: those that Cadence starts early. Alike in station-cadence-view.js */
   const laterOf = (m, nowMs = Date.now()) => m.timeline.slice(m.timeline.reduce((n, r, i) => (r.start && Date.parse(r.start) <= nowMs ? i + 1 : n), 0));
+  /* what a change of music under way says (Cadence 0.34.0+), and the question when what plays is to change. Written alike in station-cadence-view.js */
+  const musicText = (m) => ({ waiting: "Music changes after this song", changing: "Music is changing" })[m.music_change?.state] || "";
+  const MUSIC_WHEN = { icon: "mdi:music-note-outline", title: "Change the music when?", text: "Music is playing now. The lights change either way." };
+  const MUSIC_WAYS = [["When this song ends", "after_song"], ["Now", "now"]];
+
   /* off, hold, idle or running: the status entity's own word; one it does not know is running. Written alike in station-cadence-view.js and
      station-cadence-tablet.js */
   const stateOf = (m) => (!m || m.state === "off" || m.paused ? "off" : m.state === "hold" || m.state === "idle" ? m.state : "running");
@@ -496,7 +503,7 @@
           hold: s.hold,
           chapter_hold: s.chapter_hold ? { chapter: s.chapter_hold.chapter_id, label: s.chapter_hold.label, until: s.chapter_hold.until } : null,
           carry_over: s.carry_over, sky: s.sky?.state, weather: s.sky?.weather, motion: s.motion?.active,
-          occupied: s.occupied, asleep: s.asleep, sunrise: s.sun?.sunrise, sunset: s.sun?.sunset, away: s.away, presence: s.presence,
+          occupied: s.occupied, asleep: s.asleep, sunrise: s.sun?.sunrise, sunset: s.sun?.sunset, away: s.away, presence: s.presence, music_change: s.music_change,
           timeline: (s.timeline || []).map(row), after_midnight: (s.after_midnight || []).map(row), beneath: s.beneath, tomorrow: s.tomorrow, events: s.events,
         } };
         window.dispatchEvent(new Event("cadence-data"));
@@ -1142,17 +1149,18 @@
       const who = this._who, { m } = this._read(), again = cur && m?.chapter?.by !== "hand";
       const what = () => { const now = this._asNow(r); return { name: now.name, look: variant && (now.variants.find((x) => x.key === variant.key) || variant).label }; }; // (by the names of now)
       const named = () => { const { name, look } = what(); return `${name}${look ? ` · ${look}` : ""}`; };
-      const send = (min) => {
+      const send = (min, music = "auto") => {
         const own = { stands: (now) => { const { name, look } = what(), did = now?.chapter?.by === "hand" ? { name: now.chapter.name, variant: now.variant?.label } : now?.applied; return did?.name === name && (!look || did.variant === look); },
           says: () => `Started ${named()}${min ? `, fading over ${min} min` : ""}` };
-        this._send({ command: "apply", chapter_id: r.id, variant_key: variant?.key || "", ...(cur ? {} : { fade_minutes: min }), ...(again ? {} : { music: "auto" }) }, own);
+        this._send({ command: "apply", chapter_id: r.id, variant_key: variant?.key || "", ...(cur ? {} : { fade_minutes: min }), ...(again ? {} : { music }) }, own);
         if (this._sub) this._closeSub();
       };
+      const start = (min) => (rowOf(this._read().m, r.id)?.music_new ? this._ask({ ...MUSIC_WHEN, tone: "on", ways: MUSIC_WAYS.map(([go, music]) => ({ go, run: () => send(min, music) })) }) : send(min));
       this._ask({
         icon: "mdi:play-circle-outline", tone: "on",
         title: () => `Start ${named()}${who ? ` for ${who}` : ""}${cur ? " now" : ""}?`,
         text: `${cur ? `Its scenes${again ? " and music" : ""} start right away.` : `It is on the schedule ${r.start ? "for" : "from"} ${fmtT(this.hass, r.start || r.nominal)}.`} ${m?.state === "off" ? `${switchText(this.hass, m)}: it carries on from there once it is back on.` : "Cadence carries on from there at the next chapter."}`,
-        ways: cur ? [{ go: "Start", run: () => send() }] : [...(this._story.skip ? [{ go: `Fade over ${this._story.skip} min`, run: () => send(this._story.skip) }] : []), { go: "Now", run: () => send(0) }],
+        ways: cur ? [{ go: "Start", run: () => send() }] : [...(this._story.skip ? [{ go: `Fade over ${this._story.skip} min`, run: () => start(this._story.skip) }] : []), { go: "Now", run: () => start(0) }],
       });
     }
     /* Away: send, then wait for Cadence's own answer (last_command) and show it as it is */
@@ -1374,6 +1382,7 @@
             </div>
             <div class="ch-name">${ch.name}</div>
             ${m.scenes?.length ? html`<div class="ch-scenes">${m.scenes.join(" · ")}</div>` : ""}
+            ${!off && musicText(m) ? html`<div class="ch-music"><ha-icon icon="mdi:music-note-outline"></ha-icon>${musicText(m)}</div>` : ""}
             ${progress != null ? html`<div class="prog"><i style="width:${progress * 100}%"></i></div>` : ""}
           ` : html`<div class="ch-top"><span class="ch-label">Now</span></div><div class="ch-name dim">${m.template ? "Between chapters" : "No template runs today"}</div>`}
           ${!nxt ? "" : all && (nxtR || !isDefault(nxt.id)) ? html`
@@ -1827,6 +1836,8 @@
         .ch-scenes { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .prog { height: 4px; border-radius: 2px; background: var(--soft2); margin: 8px 0 2px; overflow: hidden; }
         .prog i { display: block; height: 100%; background: var(--c); border-radius: 2px; transition: width .4s ease; }
+        .ch-music { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary-text-color); }
+        .ch-music ha-icon { --mdc-icon-size: 16px; flex-shrink: 0; }
         .ch-next { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--soft2); font-size: 13px; cursor: pointer; min-width: 0; }
         .ch-next.still { cursor: default; }
         .nx-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }

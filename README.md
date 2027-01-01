@@ -16,7 +16,7 @@ first: see [More than one storyline](#more-than-one-storyline).
 
 ### Versions
 
-These are `cadence-card` 1.7.0, `station-cadence-view` 1.18.0 and `station-cadence-tablet` 1.5.0. They need Cadence 0.33.0: on an
+These are `cadence-card` 1.8.0, `station-cadence-view` 1.19.0 and `station-cadence-tablet` 1.5.0. They need Cadence 0.33.0: on an
 older one a chapter [started early](#starting-a-chapter-early) goes away again within seconds. Update Cadence first.
 
 ## Install
@@ -25,7 +25,7 @@ older one a chapter [started early](#starting-a-chapter-early) goes away again w
    `station-cadence-view.js` if you want the phone view, or that one and `station-cadence-tablet.js` for wall
    tablets.
 2. **Settings → Dashboards → ⋮ → Resources → Add resource**, once per file: URL
-   `/local/cadence-card.js?v=1.7.0`, type *JavaScript module*. Bump the `?v=` after every update,
+   `/local/cadence-card.js?v=1.8.0`, type *JavaScript module*. Bump the `?v=` after every update,
    because `/local/` is cached for 31 days.
 3. Create the [command script](#command-script) so that non-admin screens can control Cadence.
 
@@ -48,9 +48,9 @@ To show a second storyline, go in this order:
 1. Put the [command script](#command-script) in again: the one from before does not pass `storyline` on.
 2. Update the card files, with their `?v=`. Then reload every screen that shows one of these cards, the wall
    tablets and the phone apps too: a page that is already open goes on with the file it has. A screen is done when
-   *This screen* in the pop-up says `Cadence card 1.7.0` (the gear on phones; `#cadence-screen` at the end of the
-   address opens it as well). A browser's console names all three: `CADENCE-CARD 1.7.0`,
-   `STATION-CADENCE-VIEW 1.18.0` and `station-cadence-tablet 1.5.0`.
+   *This screen* in the pop-up says `Cadence card 1.8.0` (the gear on phones; `#cadence-screen` at the end of the
+   address opens it as well). A browser's console names all three: `CADENCE-CARD 1.8.0`,
+   `STATION-CADENCE-VIEW 1.19.0` and `station-cadence-tablet 1.5.0`.
 3. Only when every screen shows the new version, name the storyline on a dashboard. An older card file ignores
    `storyline: exterior`: it shows the first storyline there, and its buttons command the first storyline.
 
@@ -70,6 +70,10 @@ A meal starts early, or is over early: the phone view and the wall tablet have a
 The chapter then stays on until the one after it starts, and those it jumped over do not run that day. Its music comes with it; one
 that has none leaves what is playing alone. While the lights fade the button reads "Evening now", and one press finishes the change.
 **Back to schedule** undoes it, until the chapter's own time comes.
+
+When music is playing and the chapter has another playlist, it asks once more: **When this song ends** or **Now**. The lights change
+either way. While the music waits, the card says "Music changes after this song". This needs Cadence 0.34.0 with its speaker chosen
+there (Settings → System → Connections); without, the chapter's music starts at once, as before.
 
 There is no button while Cadence is off, during Away, or when nothing is left to come today. In the pop-up, a chapter's page asks the
 same.
@@ -637,7 +641,7 @@ Some of them:
 | --- | --- |
 | card and view | `off`, `unconfigured`, `idle`, `queued`, `away`, `visit-active`, `visit-quiet`, `returning`; add `&off=1` for Cadence switched off, or `&off=today` for the rest of today |
 | view | the day's activity on a pinned clock: `activity`, `fading`, `quiet`, `old` (an older Cadence), `swap`, `midnight`, `odd`, `change`, `broken`; chapters that end: `ends` |
-| view, a chapter started early | `skip`, `skip-fading`, `skip-early`, `skip-last` |
+| view, a chapter started early | `skip`, `skip-fading`, `skip-early`, `skip-last`, `skip-music` |
 | view, another storyline alone | `ext-day`, `ext-dusk`, `ext-late`, `ext-small`, `ext-hold`, `ext-dry`, `ext-missing` |
 | view, two on one card | `both-lines`, `both-lane`, `both-switch`, `both-off`, `both-hold`, `both-small`, `both-long` |
 | card, another storyline | `&story=exterior`, with `&controls=full`, `basic` or `none` |

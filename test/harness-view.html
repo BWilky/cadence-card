@@ -241,7 +241,7 @@ const Q = new URLSearchParams(location.search);
 const SCENES = ["off", "unconfigured", "idle", "queued", "away", "visit-active", "visit-quiet", "visit-down", "returning",
   "occ-here", "occ-quiet", "occ-fading", "occ-empty", "occ-down", "wait", "wait-early", "wait-open", "wait-tomorrow",
   "activity", "fading", "quiet", "old", "swap", "midnight", "odd", "change", "broken",
-  "hold-reason", "hold-long", "hold-timed", "hold-none", "hold-pending", "hold-open", "hold-ends", "ends", "skip", "skip-fading", "skip-early", "skip-last",
+  "hold-reason", "hold-long", "hold-timed", "hold-none", "hold-pending", "hold-open", "hold-ends", "ends", "skip", "skip-fading", "skip-early", "skip-last", "skip-music",
   "ext-day", "ext-dusk", "ext-late", "ext-small", "ext-hold", "ext-dry", "ext-missing",
   "both-lines", "both-lane", "both-switch", "both-off", "both-hold", "both-small", "both-long",
   ...["", "-late", "-long", "-two", "-mixed", "-dry", "-hold", "-off", "-offtoday", "-yesterday", "-small", "-missing"].map((k) => `both-track${k}`), "both-hide", "both-hide-popup", "ext-hide"];
@@ -258,7 +258,7 @@ const HOLDS = {
 // the activity scenes and the wall-clock time each one starts at, today
 const PINNED = { ...Object.fromEntries(Object.keys(HOLDS).map((k) => [k, "17:58"])), activity: "17:00", broken: "17:00", fading: "18:38", quiet: "17:00", old: "17:00", swap: "17:00", midnight: Q.has("early") ? "23:59:40" : "00:20", odd: "17:00",
   change: Q.has("late") ? "18:30:40" : Q.has("missing") ? "18:35" : "18:29:30", ends: "08:00",
-  skip: "10:00", "skip-fading": "17:51", "skip-early": "18:05", "skip-last": "23:30",
+  skip: "10:00", "skip-fading": "17:51", "skip-early": "18:05", "skip-last": "23:30", "skip-music": "10:00",
   "both-lines": "17:50", "both-lane": "17:50", "both-switch": "17:50", "both-off": "17:50", "both-hold": "20:00", "both-small": "02:00", "both-long": "17:50",
   ...Object.fromEntries(SCENES.filter((k) => k.startsWith("both-track")).map((k) => [k, { late: "23:10", hold: "20:00", yesterday: "00:20", small: "02:00" }[k.slice(11)] || "20:30"])), "both-hide": "20:30", "both-hide-popup": "20:30" };
 // and every scene whose clock is pinned (wait-tomorrow keeps the mock's own day)
@@ -453,6 +453,8 @@ const SKIP_DAY = [["night", "Nightlight", "#7d8ea3", "00:00"], ["morning", "Morn
   ["dinner", "Daytime Meal", "#f2b24a", "17:00"], ["evening", "Evening", "#e06666", "18:30"], ["night2", "Nightlight", "#7d8ea3", "23:00", { kind: "asleep", latest: "23:20", pending: true }]];
 // started early: {id, at, until: when its fade is over, or null}. skip-fading: Evening, a minute ago, over 5; skip-early: Evening, at 5:50 PM
 let early = { "skip-fading": { id: "evening", at: "17:50", until: "17:55" }, "skip-early": { id: "evening", at: "17:50", until: null } }[scene] || null;
+// skip-music: music plays, and each chapter to come has another (Cadence 0.34.0). change: what Cadence says of a change of music under way
+let plays = scene === "skip-music", change = null;
 function skipDay(a, today, now) {
   const at = (t) => (t.length > 5 ? t : wall(today, t)), first = early ? SKIP_DAY.findIndex(([id]) => id === early.id) : -1;
   const tl = SKIP_DAY.map(([id, name, color, t, w], i) => {
@@ -460,10 +462,11 @@ function skipDay(a, today, now) {
     return { id, name, color, kind: w?.kind || "clock", start: by ? at(early.at) : waits ? null : wall(today, w ? w.latest : t), nominal: wall(today, t), pending: !!waits && !by, latest: w ? wall(today, w.latest) : null,
       enabled: !(i < first && Date.parse(wall(today, t)) > Date.parse(at(early.at))), fade: 5, held_by: null, forced: null, variants: [], music: id === "night2" ? [] : [{ action: "play", label: "Main floor" }], ...(by ? { by: "hand" } : {}) };
   });
-  const on = tl.filter((x) => x.enabled), n = on.reduce((best, x, i) => (x.start && Date.parse(x.start) <= now ? i : best), -1), ch = on[n], nx = on[n + 1], fades = early?.until && Date.parse(at(early.until)) > now;
+  const on = tl.filter((x) => x.enabled), n = on.reduce((best, x, i) => (x.start && Date.parse(x.start) <= now ? i : best), -1); if (plays) on.slice(change ? n : n + 1).forEach((x) => { if (x.music.length) x.music_new = true; });
+  const ch = on[n], nx = on[n + 1], fades = early?.until && Date.parse(at(early.until)) > now;
   return { ...a, away: undefined, template: "Occupied Day", template_id: "occupied_day", template_kind: "default", template_reason: null, timeline: tl, variant: null, events: [], events_dropped: 0, tomorrow: null,
     chapter: { id: ch.id, name: ch.name, color: ch.color, start: ch.start, kind: ch.kind, ...(ch.by === "hand" ? { by: "hand" } : {}) }, next: nx ? { id: nx.id, name: nx.name, at: nx.start || nx.nominal, pending: nx.pending } : null,
-    transition: fades ? { since: at(early.at), until: at(early.until), what: "chapter", label: null } : null };
+    transition: fades ? { since: at(early.at), until: at(early.until), what: "chapter", label: null } : null, ...(change ? { music_change: change } : {}) };
 }
 // what Cadence says to `apply` and `schedule`: [ok, its words]
 function skipSays(d) {
@@ -473,6 +476,7 @@ function skipSays(d) {
   if (a.chapter.id === d.chapter_id) { if (early) early = { ...early, until }; return [true, `Applied${over}`]; }
   if (a.timeline.findIndex((x) => x.id === d.chapter_id) < a.timeline.findIndex((x) => x.id === a.chapter.id)) return [false, `'${row[1]}' is not one of today's chapters still to come`];
   early = { id: d.chapter_id, at: isoAt(Date.now()), until };
+  if (d.music !== "auto") change = d.music === "after_song" ? { state: "waiting", chapter: d.chapter_id, until: inMin(3) } : { state: "changing", chapter: d.chapter_id };
   return [true, `${row[1]} started early${over}`];
 }
 
@@ -3559,6 +3563,32 @@ BY_SCENE.skip = [
     const bad = (over) => { try { document.createElement("station-cadence-view").setConfig({ ...CONFIG, ...over }); return "taken"; } catch (e) { return e.message; } };
     eq(t, "what cannot be is refused in words that name the key, for an entry of storylines too", [bad({ skip: "no" }), bad({ skip_fade: 121 }), bad({ skip_fade: "soon" }), bad({ storylines: [{ id: "exterior", skip: 1 }] }), bad({ skip: null, skip_fade: "7" })],
       ['"skip" is true or false, not "no"', '"skip_fade" is minutes, 0 to 120, not "121"', '"skip_fade" is minutes, 0 to 120, not "soon"', '"skip" of "exterior" is true or false, not "1"', "taken"]);
+  },
+];
+/* music plays and the chapter has another: the second question */
+const MUSIC_Q = ["Change the music when?", "Music is playing now. The lights change either way.", "When this song ends", "Now"];
+const musicLine = (t) => txt(t.$(".music"));
+const then = async (t, name) => { answer(name); await t.until(() => /music when/.test(txt(confirmEl()?.shadowRoot)), 1000); return question(t); };
+const afresh = async (t) => { early = change = null; await t.push(); };
+BY_SCENE["skip-music"] = [
+  async (t) => {
+    pressSkip(t, "Skip to Daytime Meal"); await question(t); const got = [await then(t, "Fade over 5 min"), t.calls.length];
+    got.push(await sent(t, () => answer("When this song ends"))); await idle(t); await t.settle(); got.push(musicLine(t), txt(t.$(".toast")));
+    got.push(await sent(t, () => pressSkip(t, "Daytime Meal now")), confirmEl()); await idle(t); await t.settle();
+    change = { state: "changing", chapter: "lunch" }; await t.push(); got.push(musicLine(t)); change = null; await t.push(); got.push(musicLine(t)); await afresh(t);
+    eq(t, "over 5 min, then when this song ends: asked before anything goes out, one command, and a line until the music has changed. Daytime Meal now, meanwhile: not asked again", got, [MUSIC_Q, 0, startCall("lunch", 5, { music: "after_song" }),
+      "Music changes after this song", "Daytime Meal started early, fading over 5 min", startCall("lunch", 0), null, "Music is changing", ""]);
+  },
+  async (t) => {
+    pressSkip(t, "Skip to Daytime Meal"); await question(t); const got = [await then(t, "Now")]; got.push(await sent(t, () => answer("Now"))); await idle(t); await afresh(t);
+    pressSkip(t, "Skip to Daytime Meal"); await question(t); await then(t, "Now"); const n = t.calls.length; answer("Cancel"); await t.until(() => !confirmEl(), 1000); await t.settle(); got.push(t.calls.length - n, skips(t));
+    eq(t, "both at once; Cancel at the second question sends nothing at all", got, [MUSIC_Q, startCall("lunch", 0, { music: "now" }), 0, ["Skip to Daytime Meal"]]);
+  },
+  async (t) => {
+    pressSkip(t, "Skip to Daytime Meal"); await question(t); answer("Pick another chapter"); await t.until(() => /which/.test(txt(confirmEl()?.shadowRoot)), 1000); answer("11:00 PM · Nightlight"); await t.until(() => /Nightlight\?/.test(txt(confirmEl()?.shadowRoot)), 1000);
+    const got = [await sent(t, () => answer("Now"))]; await idle(t); await afresh(t); plays = false; await t.push();
+    pressSkip(t, "Skip to Daytime Meal"); await question(t); got.push(await sent(t, () => answer("Now"))); await idle(t); plays = true; await afresh(t);
+    eq(t, "not asked for a chapter without music, nor when nothing says that the music would change: as before", got, [startCall("night2", 0), startCall("lunch", 0)]);
   },
 ];
 BY_SCENE["skip-fading"] = [

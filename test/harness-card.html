@@ -297,7 +297,7 @@ function exteriorEntity() {
   const name = (n) => (HIDE ? `${n}, unoccupied` : n), LOOK = HIDE ? [{ key: "night", label: "Unoccupied" }] : ON;
   const dusk = row("dusk", name("Dusk"), "#f2b24a", "sun", lit ? "17:21" : "17:33", { nominal: iso("17:33"), light_from: iso("14:33"), fade: 10, variants: LOOK });
   const dark = row("dark", name("Dark"), "#e06666", "sun", "18:13", { fade: 20, variants: [...LOOK, HIDE ? { key: "bright", label: "Bright" } : { key: "low", label: "Low" }] });
-  const late = row("late", name("Late"), "#8e7cc3", "clock", "22:30", { fade: 15, variants: HIDE ? [...LOOK, { key: "busy", label: "Occupied" }] : LOOK });
+  const late = row("late", name("Late"), "#8e7cc3", "clock", "22:30", { fade: 15, ...(X.plays ? { music: [{ action: "play", label: "Porch" }], music_new: true } : {}), variants: HIDE ? [...LOOK, { key: "busy", label: "Occupied" }] : LOOK });
   const small = { ...row("small", name("Small hours"), "#6fa8dc", "clock", "01:00", { fade: 10, variants: LOOK }), start: iso("01:00", tmr), nominal: iso("01:00", tmr), end: iso("07:42", tmr), end_pending: false, day: TODAY };
   // what has run since last evening, newest last: [from, what, next]
   const ran = [[iso("22:30", addDays(TODAY, -1)), late, nextIs(small, iso("01:00"))], [iso("01:00"), small, nextIs(DEFAULT, iso("07:42"))], [iso("07:42"), DEFAULT, nextIs(dusk, iso("17:33"))],
@@ -310,7 +310,7 @@ function exteriorEntity() {
   if (X.gone === "missing") return null;
   if (X.gone === "unavailable") return { entity_id: OTHER, state: "unavailable", attributes: { friendly_name: "Cadence (Exterior)" }, last_changed: isoAt(new Date()) };
   const attributes = {
-    friendly_name: "Cadence (Exterior)", icon: "mdi:robot-outline", version: "0.31.0", date: TODAY, timezone: TZ, dry_run: X.dry, ha_connected: true, ...(X.off ? { paused: X.off } : {}),
+    friendly_name: "Cadence (Exterior)", icon: "mdi:robot-outline", version: "0.31.0", date: TODAY, timezone: TZ, dry_run: X.dry, ha_connected: true, ...(X.off ? { paused: X.off } : {}), ...(X.change ? { music_change: X.change } : {}),
     template: HIDE ? "Unoccupied night" : "Evenings", template_kind: "default", template_reason: null, chapter: { id: cur.id, name: cur.name, color: cur.color, start, kind: cur.kind, ...(X.hand ? { by: "hand" } : {}) }, variant: LOOK[0], scenes: HIDE ? [cur.name, "Porch lamps"] : [], next,
     hold: X.hold ? { active: true, since: iso("19:40"), until: iso("22:30"), reason: "Lamp A changed at a wall control: holding until 22:30", timed: false } : { active: false, since: null, until: null, reason: null, timed: false }, chapter_hold: null,
     carry_over: ran.length < 2 ? { chapter_id: "late", name: late.name, color: late.color, until: iso("01:00") } : { chapter_id: "small", name: small.name, color: small.color, until: iso("07:42"), since: iso("01:00") },
@@ -920,6 +920,15 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
     btn("5:21 PM").click(); await settle(); const over = [$$(".act, .vbtn").length, txt($(".cd-meta + .muted.small"))]; await back();
     close(); window.openCadenceSheet({ tab: "today", storyline: "exterior", controls: "full", skip_fade: 10 }); await settle(); btn("10:30 PM").click(); await settle(); btn("Start Late").click(); await settle(); const ten = $$(".cf-go").map(txt); await no(); await back();
     close(); window.openCadenceSheet({ tab: "today", storyline: "exterior", controls: "full", skip: false }); await settle(); btn("10:30 PM").click(); await settle(); const none = $$(".act, .vbtn").length; await back(); btn("6:13 PM").click(); await settle(); const runs1 = !!$(".act"); await back(); close();
+    await ext({ tab: "today" }); X.plays = true; await upd(); await settle(); btn("10:30 PM").click(); await settle(); btn("Start Late").click(); let q2, q3; const ways2 = [], n0 = calls.length;
+    const song = await sent(async () => { await yes(0); ways2.push(calls.length - n0, ...$$(".cf-go").map(txt)); q2 = await yes(0); }); await idle(); await wait(260); await settle();
+    btn("10:30 PM").click(); await settle(); btn("Start Late").click(); const now2 = await sent(async () => { await yes(1); await yes(1); }); await idle(); await wait(260); await settle();
+    btn("10:30 PM").click(); await settle(); btn("Start Late").click(); const noSong = await sent(async () => { await yes(1); q3 = await no(); }, 300); await back(); X.plays = false; await upd();
+    eq("music plays and the chapter has another: asked once more before anything goes out; one command each; Cancel sends nothing", [ways2, q2, song, now2, q3, noSong],
+      [[0, "When this song ends", "Now"], ["Change the music when?", "Music is playing now. The lights change either way."], [{ command: "apply", chapter_id: "late", fade_minutes: 5, music: "after_song", storyline: "exterior" }],
+        [{ command: "apply", chapter_id: "late", fade_minutes: 0, music: "now", storyline: "exterior" }], "Change the music when?", []]);
+    const line = []; await tab("Now"); for (const state of ["waiting", "changing", null]) { X.change = state && { state, chapter: "dark" }; await upd(); await settle(); line.push(txt($(".ch-music"))); }
+    eq("the running chapter says that its music waits, or is changing", line, ["Music changes after this song", "Music is changing", ""]); close();
     const bad = (over) => { try { document.createElement("cadence-card").setConfig({ ...CONFIG, ...over }); return "taken"; } catch (e) { return e.message; } };
     eq("one that is over cannot be started; the minutes as set; skip: false leaves only the one running; what cannot be is refused in words", [over, ten, none, runs1, bad({ skip: "no" }), bad({ skip_fade: -1 })],
       [[0, "Only a chapter of today that is still to come can be started."], ["Fade over 10 min", "Now"], 0, true, '"skip" is true or false, not "no"', '"skip_fade" is minutes, 0 to 120, not "-1"']);
