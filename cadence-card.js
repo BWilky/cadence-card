@@ -493,7 +493,7 @@
           id: r.chapter_id, name: r.name, color: r.color, kind: r.kind, start: r.start, nominal: r.nominal, latest: r.latest,
           end: r.end, end_pending: r.end_pending, light_from: r.light_from,
           pending: r.pending_condition, enabled: r.enabled, fade: r.fade_minutes, held_by: r.held_by, forced: r.forced_variant,
-          variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label })),
+          variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label })), music_new: r.music_new,
         });
         this.model = { state: s.paused ? "off" : s.hold?.active ? "hold" : s.chapter ? "running" : "idle", attributes: { // (the word is on the entity alone)
           version: this.version, date: s.date, dry_run: s.dry_run, ha_connected: s.ha_connected, paused: s.paused,
