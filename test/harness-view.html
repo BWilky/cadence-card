@@ -343,7 +343,7 @@ const CHAPTERS = {
 };
 const COLORS = ["#7d8ea3", "#f2b24a", "#93c47d", "#e06666", "#8e7cc3"];
 const today0 = todayStr();
-// the switch, as the status says it while Cadence is off: until someone switches it on, or for the rest of today, until `at` tomorrow
+// the switch, as the status says it while Cadence is paused: until someone switches it on, or for the rest of today, until `at` tomorrow
 const switchedOff = (today, at = "06:46") => ({ since: inMin(-20), until: today ? wall(addDays(todayStr(), 1), at) : null });
 // the status entity's own word, and such an entity with some attributes replaced, its word as well
 const wordOf = (a) => (a.paused ? "off" : a.hold?.active ? "hold" : a.chapter ? "running" : "idle");
@@ -803,7 +803,7 @@ const CONFIG = {
   type: "custom:station-cadence-view",
   ...(!EXT ? {} : Q.get("by") === "entity" ? { entity: OTHER } : { storyline: "exterior" }),
   ...(EXT && Q.has("controls") ? { controls: Q.get("controls") } : {}), ...(EXT && HIDE && Q.get("words") !== "0" ? { hide_text: ["unoccupied", "occupied"] } : {}),
-  ...(BOTH ? { name: scene === "both-long" ? "The station and its workshops" : "Station", storylines: [
+  ...(BOTH ? { switch_storylines: true, name: scene === "both-long" ? "The station and its workshops" : "Station", storylines: [
     { id: "exterior", ...(scene === "both-long" || TRACK === "long" ? { name: "Exterior, car park and paths" } : HIDE ? { name: "Exterior" } : {}), show: Q.get("show") || (scene === "both-lane" ? "lane" : HIDE || TRACK && TRACK !== "mixed" ? "track" : "lines"), ...(Q.has("controls") ? { controls: Q.get("controls") } : {}), ...(HIDE && Q.get("words") !== "0" ? { hide_text: ["unoccupied", "occupied"] } : {}) },
     ...(scene === "both-long" ? [{ id: "garden", show: Q.get("show") || "lines" }] : []),
     ...(["two", "mixed"].includes(TRACK) ? [{ id: "garden", show: Q.get("show") || "track" }] : []), ...(TRACK === "mixed" ? [{ id: "yard", show: Q.get("show") || "lane" }] : [])] } : {}),
@@ -887,58 +887,39 @@ const RESUME_CALL = { domain: "script", service: "cadence_command", data: { comm
 const OFF_CALL = { domain: "script", service: "cadence_command", data: { command: "switch", mode: "off" } };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const confirmEl = () => document.querySelector("station-cadence-confirm");
-// a hold running: the pill (Resume, then power), the amber line, no hold box
+/* the action button: what it says ("Resume +": an undo, and the arrow), its menu, the menu's lines ("(...)": grey), and a press on one of them.
+   at: ".panel", or ".strip" while Cadence is paused */
+const pillOf = (t, at = ".panel .h-top") => { const p = t.$(`${at} .pill`); return !p ? null : p.querySelector(".p-go") ? `${txt(p.querySelector(".p-go"))}${p.querySelector(".p-more") ? " +" : ""}` : txt(p); };
+const menuEl = () => document.querySelector("station-cadence-menu");
+const openMenu = async (t, at = ".panel .h-top") => { menuEl()?.remove(); t.$(`${at} .pill .p-more`)?.click(); await t.settle(); await menuEl()?.updateComplete; return menuEl(); };
+const lineBtns = () => [...(menuEl()?.shadowRoot.querySelectorAll(".ln") || [])];
+const lineSays = () => lineBtns().map((b) => { const w = [".ln-n", ".ln-s"].map((q) => txt(b.querySelector(q))).join(" | "); return b.disabled ? `(${w})` : w; });
+const menuSays = async (t, at) => { await openMenu(t, at); const got = lineSays(); menuEl()?.remove(); return got; };
+const choose = async (t, name, at) => { await openMenu(t, at); const b = lineBtns().find((x) => txt(x.querySelector(".ln-n")) === name); if (!b) throw new Error(`no line "${name}" in ${lineSays().join("; ")}`); b.click(); await t.settle(); };
+// a hold running: Resume and the arrow on the button, the amber line
 const pillChecks = [
   (t) => {
-    const p = t.$$(".hero .h-pill"), b = p[0] ? [...p[0].children] : [];
-    t.ok("one pill at the hero's top right: Resume, then power, nothing else", p.length === 1 && b.length === 2 && b[0].matches("button.h-resume") && b[1].matches("button.h-power")
-      && p[0].parentElement.classList.contains("h-top") && !p[0].nextElementSibling, b.map((x) => x.className));
+    const p = t.$$(".hero .pill"), b = p[0] ? [...p[0].children] : [], top = p[0]?.parentElement;
+    t.ok("one button at the hero's top right: Resume, then the arrow to the menu, nothing else", p.length === 1 && b.length === 2 && b[0].matches("button.p-go") && b[1].matches("button.p-more.arrow") && top.classList.contains("h-top") && !p[0].nextElementSibling, b.map((x) => x.className));
+    t.ok("Resume has its icon; the arrow is named, with no text", pillOf(t) === "Resume +" && b[0].querySelector("ha-icon")?.icon === "mdi:play" && b[1].getAttribute("aria-label") === "More actions" && !txt(b[1]), [pillOf(t), b[1]?.getAttribute("aria-label")]);
+  },
+  (t) => pillFits(t),
+  (t) => {
+    const p = t.$(".h-top .pill"), fill = over(look(p).backgroundColor, look(t.$(".panel")).backgroundColor), a = contrast(look(p.querySelector(".p-go")).color, fill);
+    t.ok("it is amber, its words 4.5:1 or more on it", p.classList.contains("amber") && a >= 4.5, `${a.toFixed(2)} (${look(p).color} on ${fill})`);
   },
   (t) => {
-    const r = t.$(".h-pill .h-resume"), w = t.$(".h-pill .h-power");
-    t.ok("Resume has an icon and its label; power is the power icon, named, with no text", txt(r) === "Resume" && !!r.querySelector("ha-icon")
-      && w?.getAttribute("aria-label") === "Switch Cadence off" && !txt(w) && w.querySelector("ha-icon")?.icon === "mdi:power", [txt(r), w?.getAttribute("aria-label"), txt(w)]);
-  },
-  (t) => t.ok("the hold box and the labelled Switch off are gone", !t.$(".holdbox, .resume, .hb-text, .offbtn"), t.$(".holdbox, .resume, .hb-text, .offbtn")?.className),
-  (t) => {
-    const r = t.$(".h-pill .h-resume"), w = t.$(".h-pill .h-power"), [rb, wb] = [r, w].map((x) => x?.getBoundingClientRect());
-    t.ok("tap targets: both halves 40 px tall at least, power 40 px wide at least", rb?.height >= 40 && wb?.height >= 40 && wb?.width >= 40, rb && [rb.height, wb.height, wb.width]);
-  },
-  (t) => {
-    const p = t.$(".h-pill"), w = t.$(".h-pill .h-power"), r = t.$(".h-pill .h-resume");
-    const pb = p?.getBoundingClientRect(), rr = r?.getBoundingClientRect(), wr = w?.getBoundingClientRect();
-    t.ok("one rounded container, the halves edge to edge with a hairline between", !!p && parseFloat(look(p).borderTopLeftRadius) >= pb.height / 2 && Math.abs(rr.right - wr.left) <= 0.5
-      && parseFloat(look(w).borderLeftWidth) >= 0.5 && parseFloat(look(w).borderLeftWidth) <= 1.5 && look(w).borderLeftStyle === "solid", p && [look(p).borderTopLeftRadius, rr.right, wr.left, look(w).borderLeft]);
-  },
-  (t) => {
-    const r = t.$(".h-pill .h-resume"), fill = look(r).backgroundColor, ic = r.querySelector("ha-icon");
-    const [a, b] = [contrast(look(r).color, fill), contrast(look(ic).color, fill)];
-    t.ok("Resume is amber, its label and icon 4.5:1 or more against it", fill === paint(t.$(".hero"), "var(--cad-hold)") && a >= 4.5 && b >= 4.5, `${a.toFixed(2)} / ${b.toFixed(2)} (${look(r).color} on ${fill})`);
-  },
-  (t) => {
-    const p = t.$(".h-pill"), bad = [".h-resume", ".h-power"].filter((sel) => {
-      const b = t.$(`.h-pill ${sel}`);
-      b.focus();
-      const c = look(b), ok = t.panel.activeElement === b && b.matches(":focus-visible") && c.outlineStyle !== "none" && parseFloat(c.outlineWidth) >= 2;
-      b.blur();
-      return !ok;
-    });
-    t.ok("each half shows a focus ring, and the pill does not clip it", !bad.length && look(p).overflow === "visible", [bad, p && look(p).overflow]);
+    const bad = t.$$(".h-top .pill button").filter((b) => { b.focus(); const c = look(b), ok = t.panel.activeElement === b && b.matches(":focus-visible") && c.outlineStyle !== "none" && parseFloat(c.outlineWidth) >= 2; b.blur(); return !ok; });
+    t.ok("each half shows a focus ring, and the button does not clip it", !bad.length && look(t.$(".h-top .pill")).overflow === "visible", bad.map(txt));
   },
   (t) => {
     const l = t.$(".hero .h-hold"), amber = paint(t.$(".hero"), "var(--cad-hold-text)");
-    t.ok("one amber box: what was changed (bold), since when and until when, what comes next", !!l && holdBox(t).what === "Lights changed by hand" && holdBox(t).line === "Paused since 1:39 PM · carries on in 1 h 30 min"
+    t.ok("one amber box: what was changed (bold), since when and until when, what comes next", !!l && holdBox(t).what === "Lights changed by hand" && holdBox(t).line === "Since 1:39 PM · carries on in 1 h 30 min"
       && holdBox(t).then === "Then Evening starts at 6:30 PM" && look(l).color === amber && look(l.querySelector(".hb-what")).fontWeight >= 600, [holdBox(t), l && look(l).color]);
   },
   (t) => {
     const l = t.$(".hero .h-hold"), ratio = l ? contrast(look(l).color, over(look(l).backgroundColor, look(t.$(".panel")).backgroundColor)) : 0;
     t.ok("the box's text reads: 4.5:1 or more against the box on the panel", ratio >= 4.5, ratio.toFixed(2));
-  },
-  (t) => {
-    const p = t.$(".h-pill"), w = t.$(".h-pill .h-power"), r = t.$(".h-pill .h-resume");
-    const side = over(look(p).backgroundColor, look(t.$(".panel")).backgroundColor), line = over(look(w).borderLeftColor, side);
-    const [a, b] = [contrast(line, look(r).backgroundColor), contrast(line, side)];
-    t.ok("the line between Resume and power shows: 1.5:1 or more against the amber and against the power half", a >= 1.5 && b >= 1.5, `${a.toFixed(2)} / ${b.toFixed(2)} (${line})`);
   },
 ];
 // where Now sits: its row's middle less the middle of the timeline's visible box, once the card has had time to scroll
@@ -1236,8 +1217,8 @@ const BY_SCENE = {
       t.ok("the first hold row is b-hold", !!h?.classList.contains("b-hold"), h?.className || "no hold row");
     },
     (t) => {
-      const want = ["Motion · Lobby Occupancy, lights on", "Changed by hand · paused", "Quiet 15 min · fading off", "Empty · lights off",
-        "Motion · Lobby Occupancy, lights on", "Dark to Light", "Changed by hand · paused until 6:30 PM"];
+      const want = ["Motion · Lobby Occupancy, lights on", "Changed by hand", "Quiet 15 min · fading off", "Empty · lights off",
+        "Motion · Lobby Occupancy, lights on", "Dark to Light", "Changed by hand · until 6:30 PM"];
       t.ok("the events read as the design words them", JSON.stringify(evText(t)) === JSON.stringify(want), evText(t));
     },
     (t) => {
@@ -1354,7 +1335,7 @@ const BY_SCENE = {
       await t.withAttrs({ events: [...t.attrs.events, ...evs] });
       const got = evs.map((e) => txt(rowAt(t, e.t, ".k-ev")?.querySelector(".blk")));
       await t.push();
-      eq(t, "the switch has its rows, off and on; that nothing runs any more is no switch", got, ["Cadence switched off", "Cadence is back on", "Nothing scheduled"]);
+      eq(t, "the switch has its rows, off and on; that nothing runs any more is no switch", got, ["Cadence paused", "Cadence resumed", "Nothing scheduled"]);
     },
     async (t) => {
       const d = t.attrs.date, h = t.card.hass, base = h.config.time_zone, other = base === "Asia/Tokyo" ? "Europe/London" : "Asia/Tokyo";
@@ -1389,7 +1370,7 @@ const BY_SCENE = {
       await t.withAttrs({ events: [...t.attrs.events, a, b] });
       const ra = rowAt(t, a.t, ".k-ev"), rb = rowAt(t, b.t, ".k-ev"), got = [txt(ra?.querySelector(".blk")), ra?.querySelector(".node ha-icon")?.icon, txt(rb?.querySelector(".blk"))];
       await t.push();
-      t.ok("lights on by hand has the hand icon; a hold whose end does not read says paused alone", same(got, ["By hand · lights on", "mdi:hand-back-left-outline", "Changed by hand · paused"]), got);
+      t.ok("lights on by hand has the hand icon; a hold whose end does not read says paused alone", same(got, ["By hand · lights on", "mdi:hand-back-left-outline", "Changed by hand"]), got);
     },
     async (t) => {
       const a = t.attrs, got = [];
@@ -1401,13 +1382,13 @@ const BY_SCENE = {
       got.push(Object.values(holdBox(t)).slice(1).join(" | "));
       await t.push();
       t.ok("a hold with no end: counted to the next chapter's time; nothing to count to when it waits or there is none (no Then line with no next)", same(got, [
-        "Lights changed by hand | Paused since 1:39 PM · carries on in 1 h 30 min | Then Evening starts at 6:30 PM",
-        "Lights changed by hand | Paused since 1:39 PM | Then Evening starts when it is ready, 6:30 PM at the earliest",
-        "Lights changed by hand | Paused since 1:39 PM | "]), got);
+        "Lights changed by hand | Since 1:39 PM · carries on in 1 h 30 min | Then Evening starts at 6:30 PM",
+        "Lights changed by hand | Since 1:39 PM | Then Evening starts when it is ready, 6:30 PM at the earliest",
+        "Lights changed by hand | Since 1:39 PM | "]), got);
     },
     async (t) => {
       const n = t.calls.length;
-      t.$(".h-pill .h-resume").click();
+      t.$(".h-top .pill.amber .p-go").click();
       await t.settle();
       t.ok("Resume sends what the old Resume sent, with no prompt", t.calls.length === n + 1 && same(t.calls[n], RESUME_CALL) && !confirmEl(), t.calls.slice(n));
       await t.until(() => !t.card._busy, 8000);
@@ -1415,13 +1396,13 @@ const BY_SCENE = {
     async (t) => {
       const n = t.calls.length;
       t.advance(1000);
-      t.$(".h-pill .h-power").click();
+      await choose(t, "Pause");
       await t.settle();
-      const cf = confirmEl(), asked = !!cf && t.calls.length === n && same([".cf-title", ".cf-text", ".cf-go", ".cf-cancel"].map((q) => [...cf.shadowRoot.querySelectorAll(q)].map(txt).join("|")), ["Switch Cadence off?",
-        "Cadence stops changing lights and music. Everything stays as it is now; the light zones open up for hand control.", "Until I switch it back on|For the rest of today", "Cancel"]);
+      const cf = confirmEl(), asked = !!cf && t.calls.length === n && same([".cf-title", ".cf-text", ".cf-go", ".cf-cancel"].map((q) => [...cf.shadowRoot.querySelectorAll(q)].map(txt).join("|")), ["Pause Cadence?",
+        "Cadence stops changing lights and music. Everything stays as it is now; the light zones open up for hand control.", "Until I resume it|For the rest of today", "Cancel"]);
       cf?.shadowRoot.querySelector(".cf-go").click();
       await t.until(() => t.calls.length > n, 2000);
-      t.ok("power asks for how long, as Switch off does, then sends that", asked && t.calls.length === n + 1 && same(t.calls[n], OFF_CALL), [asked, t.calls.slice(n)]);
+      t.ok("Pause asks for how long, then sends that", asked && t.calls.length === n + 1 && same(t.calls[n], OFF_CALL), [asked, t.calls.slice(n)]);
       await t.until(() => !!t.attrs.paused && !t.card._busy, 3000); await t.settle();
       // off, "for the rest of today", and on again: the strip (or tile) says which, and the strip has Switch on
       const strip = () => [txt(t.$(".strip .s-name, .face.cad .t-name")), txt(t.$(".strip .s-sub, .face.cad .t-sub")), txt(t.$(".toast")), !!t.$(".panel"), t.$(".wrap").classList.contains("zopen")], got = [strip()];
@@ -1431,18 +1412,18 @@ const BY_SCENE = {
         const box = document.getElementById("ha"), was = box.style.cssText, cut = [], whole = (e) => !!e && e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1;
         for (const [name, w] of [...[430, 390, 374, 344, 304].map((w) => [undefined, w]), ...[430, 390, 374, 344, 304].map((w) => ["Station", w])]) {
           await t.withConfig({ name }); Object.assign(box.style, { width: `${w}px`, maxWidth: "none" }); await t.settle();
-          const words = t.$(".strip .s-sub, .face.cad .t-sub"), b = t.$(".strip .offbtn"), a = t.$(".strip .awaybtn"), card = t.$(".strip, .tile.wide"), slot = t.$(".strip-slot");
-          if (![whole(words), inside(words, card), !b || (whole(b) && inside(b, card)), !a || (a.getBoundingClientRect().width >= 38 && inside(a.querySelector("ha-icon"), a)), !slot || slot.scrollHeight <= slot.clientHeight + 1].every(Boolean)) cut.push([name, w, txt(words)]);
+          const words = t.$(".strip .s-sub, .face.cad .t-sub"), b = t.$(".strip .p-go"), card = t.$(".strip, .tile.wide"), slot = t.$(".strip-slot");
+          if (![whole(words), inside(words, card), !b || (whole(b) && inside(b, card)), !slot || slot.scrollHeight <= slot.clientHeight + 1].every(Boolean)) cut.push([name, w, txt(words)]);
         }
         box.style.cssText = was; await t.withConfig({});
-        eq(t, "until when it is off is whole at every phone's width, with a name of its own too, and so is Switch on; the Away button gives way, and keeps its icon", cut, []);
+        eq(t, "until when it is off is whole at every phone's width, with a name of its own too, and so is Resume", cut, []);
       }
       t.advance(1000);
       const m = t.calls.length;
-      if (flags.tiles) t.card._switchOn(); else t.$(".strip .offbtn").click();
+      t.$(".strip .p-go").click();
       await t.until(() => !t.attrs.paused && !t.card._busy, 3000); await t.settle();
-      eq(t, "switched off: the zones, and a strip or tile that says until when; Switch on sends at once, and the panel is back", [got, t.calls.slice(m).map((c) => c.data), !!confirmEl(), !!t.$(".panel"), txt(t.$(".toast"))],
-        [[["Cadence", "Off", "Cadence is off", false, true], ["Cadence", "Off until 6:46 AM"], ["Hall", "Cadence off until 6:46 AM"]], [{ command: "switch", mode: "on" }], false, true, "Cadence is on"]);
+      eq(t, "switched off: the zones, and a strip or tile that says until when; Resume sends at once, and the panel is back", [got, t.calls.slice(m).map((c) => c.data), !!confirmEl(), !!t.$(".panel"), txt(t.$(".toast"))],
+        [[["Cadence", "Paused", "Cadence is paused", false, true], ["Cadence", "Paused until 6:46 AM"], ["Hall", "Cadence paused until 6:46 AM"]], [{ command: "switch", mode: "on" }], false, true, "Cadence is running"]);
     },
     async (t) => {   // the audio zones' names: as they are, or without the words of `hide_text`
       const a = t.attrs, h = t.card.hass, zones = { porch: "Living Audio Porch", hall: "LIVING AUDIO MainHall", all: "Living Audio", den: "Den Living Audio", phile: "Living Audiophile", under: "Living Audio_Foyer" };
@@ -1468,7 +1449,7 @@ const BY_SCENE = {
     },
     (t) => t.ok("the kicker says transitioning", /transitioning/i.test(txt(t.$(".h-kicker"))), txt(t.$(".h-kicker"))),
     kicker,
-    (t) => t.ok("the hold released: no Resume, no amber line, Switch off as before", !t.$(".h-resume, .h-pill, .h-hold") && txt(t.$(".h-top .offbtn")) === "Switch off", txt(t.$(".h-top"))),
+    (t) => t.ok("the hold released: no Resume, no amber line, Actions as before", !t.$(".pill.amber, .h-hold") && pillOf(t) === "Actions", txt(t.$(".h-top"))),
     (t) => {
       const l = t.$(".hero .h-icon")?.getAttribute("aria-label") || "";
       t.ok("the ring's label names the chapter and the minutes left, and still says what the button does", l === "Transitioning to Evening, 12 min left. Open Cadence", l);
@@ -1521,11 +1502,11 @@ const BY_SCENE = {
     async (t) => {
       const a = t.attrs, until = a.next?.at || null;   // (this scene has the real clock: after 11 PM nothing is next, and there is nothing to count to)
       await t.withAttrs({ hold: { active: true, since: a.chapter?.start || null, until, reason: "lights changed by hand" } });
-      const pill = !!t.$(".h-pill .h-resume + .h-power"), line = txt(t.$(".h-hold")), box = !!t.$(".awaybox"), kick = txt(t.$(".h-kicker"));
+      const pill = !!t.$(".h-top .pill.amber .p-go + .p-more"), line = txt(t.$(".h-hold")), box = !!t.$(".awaybox"), kick = txt(t.$(".h-kicker"));
       await t.push();
-      t.ok("a hold during Away: the pill and the amber line, the away box stays", pill && (until ? /^Lights changed by hand Paused since .* · carries on in / : /^Lights changed by hand Paused since [^·]*$/).test(line) && box && /paused/i.test(kick) && !t.$(".h-pill"), [pill, line, box, kick]);
+      t.ok("a hold during Away: the pill and the amber line, the away box stays", pill && (until ? /^Lights changed by hand Since .* · carries on in / : /^Lights changed by hand Since [^·]*$/).test(line) && box && /by hand/i.test(kick), [pill, line, box, kick]);
     },
-    (t) => t.ok("Away, no hold: Switch off with its label, as before", txt(t.$(".h-top .offbtn")) === "Switch off" && !t.$(".h-pill, .h-hold"), txt(t.$(".h-top"))),
+    (t) => t.ok("Away, no hold: Actions, as before", pillOf(t) === "Actions" && !t.$(".h-hold"), txt(t.$(".h-top"))),
     (t) => {
       if (!Q.has("fade")) return;
       t.ok("away with a fade running: the kicker keeps its Away wording, the ring still draws", txt(t.$(".h-kicker")) === "Cadence · away" && !!t.$(".h-ring"), txt(t.$(".h-kicker")));
@@ -1534,18 +1515,16 @@ const BY_SCENE = {
   quiet: [
     (t) => t.ok("no ring", !t.$(".h-ring"), "an .h-ring"),
     (t) => {
-      const b = t.$(".h-top .offbtn");
-      t.ok("no hold: no pill, no amber line; the Switch off button with its label", !t.$(".h-pill, .h-resume, .h-power, .h-hold") && txt(b) === "Switch off"
-        && b.getAttribute("aria-label") === "Switch Cadence off", [txt(b), t.$(".h-pill, .h-resume, .h-power, .h-hold")?.className]);
+      t.ok("no hold: the Actions button, no amber line", pillOf(t) === "Actions" && !t.$(".pill.amber, .h-hold"), pillOf(t));
     },
     async (t) => {   // the entity's own word: one that is not known is running; off without a word of until when; and off goes before a hold
       const st = hass.states[EID], got = {}, held = { active: true, since: wall(t.attrs.date, "16:40"), until: null, reason: "" };
       for (const [k, state, over] of [["unknown", "driving", {}], ["idle", "idle", { chapter: null, variant: null }], ["off", "off", {}], ["held", "off", { hold: held, paused: switchedOff(false) }]]) {
         await t.withHass({ states: { ...hass.states, [EID]: { ...st, state, attributes: { ...st.attributes, ...over } } } });
-        got[k] = [!!t.$(".panel"), txt(t.$(".h-kicker")), txt(t.$(".h-name")), txt(t.$(".strip .s-sub")), !!t.$(".h-resume")];
+        got[k] = [!!t.$(".panel"), txt(t.$(".h-kicker")), txt(t.$(".h-name")), txt(t.$(".strip .s-sub")), !!t.$(".h-top .pill.amber .p-go")];
       }
       await t.push();
-      eq(t, "the state is the entity's own word, and any that is not known is running", got, { unknown: [true, "Cadence", "Daytime", "", false], idle: [true, "Cadence", "Nothing scheduled now", "", false], off: [false, "", "", "Off", false], held: [false, "", "", "Off", false] });
+      eq(t, "the state is the entity's own word, and any that is not known is running", got, { unknown: [true, "Cadence", "Daytime", "", false], idle: [true, "Cadence", "Nothing scheduled now", "", false], off: [false, "", "", "Paused", false], held: [false, "", "", "Paused", false] });
     },
     (t) => t.ok("the hero still says when the lights fade off", /lights fade off at /.test(txt(t.$(".hero .pres"))), txt(t.$(".hero .pres"))),
     (t) => t.ok("six event rows (no afternoon hold)", rows(t, ".k-ev").length === 6, evText(t)),
@@ -1562,7 +1541,7 @@ const BY_SCENE = {
     (t) => t.ok("no dropped line", !t.$(".tl .dropped"), txt(t.$(".tl .dropped"))),
     (t) => t.ok("no tomorrow attribute: no divider, no tomorrow rows, the brace still drawn", !rows(t, ".k-day").length && !rows(t, ".k-tch").length && t.$$(".tl .chap.cur > .brace").length === 1,
       [rows(t, ".k-day").length, rows(t, ".k-tch").length, t.$$(".tl .brace").length]),
-    (t) => t.ok("on hold: the pill and the amber line, as with a newer Cadence", !!t.$(".h-pill .h-resume + .h-power") && holdBox(t).line === "Paused since 1:39 PM · carries on in 1 h 30 min" && holdBox(t).then === "Then Evening starts at 6:30 PM", holdBox(t)),
+    (t) => t.ok("on hold: the pill and the amber line, as with a newer Cadence", !!t.$(".h-top .pill.amber .p-go + .p-more") && holdBox(t).line === "Since 1:39 PM · carries on in 1 h 30 min" && holdBox(t).then === "Then Evening starts at 6:30 PM", holdBox(t)),
   ],
   swap: [
     (t) => {
@@ -1661,7 +1640,7 @@ const BY_SCENE = {
     },
   ],
   broken: [
-    (t) => t.ok("the hero draws: the running chapter's name, the kicker and Resume", txt(t.$(".hero .h-name")) === "Daytime" && /paused/i.test(txt(t.$(".h-kicker"))) && !!t.$(".h-pill .h-resume"),
+    (t) => t.ok("the hero draws: the running chapter's name, the kicker and Resume", txt(t.$(".hero .h-name")) === "Daytime" && /by hand/i.test(txt(t.$(".h-kicker"))) && !!t.$(".h-top .pill.amber .p-go"),
       [txt(t.$(".hero .h-name")), txt(t.$(".h-kicker"))]),
     (t) => {
       const mode = Q.get("throw"), h = heads(t), ev = rows(t, ".k-ev").length;
@@ -1698,13 +1677,13 @@ const BY_SCENE = {
 };
 /* ---------- the hold scenes: the exact words, on a clock that stands still at 5:58 PM ---------- */
 const HOLD_WANT = {
-  "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
-  "hold-long": ["Lamp A, Lamp B, Lamp C, Lamp D, Lamp E and Lamp F changed at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
-  "hold-timed": ["Lamp A and Lamp B changed at a wall control", "Paused since 5:10 PM · carries on in 22 min", "Then fades back to Daytime"],
-  "hold-none": ["The lights were changed by hand", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
-  "hold-pending": ["Lamp A switched off at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts when it is ready, 6:30 PM at the earliest"],
-  "hold-open": ["Lamp A changed at a wall control", "Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
-  "hold-ends": ["Lamp A and Lamp B changed at a wall control", "Paused since 5:10 PM · carries on in 17 min", "Then Daytime ends at 6:15 PM"],
+  "hold-reason": ["Lamp A, Lamp B and Lamp C changed at a wall control", "Since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
+  "hold-long": ["Lamp A, Lamp B, Lamp C, Lamp D, Lamp E and Lamp F changed at a wall control", "Since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
+  "hold-timed": ["Lamp A and Lamp B changed at a wall control", "Since 5:10 PM · carries on in 22 min", "Then fades back to Daytime"],
+  "hold-none": ["The lights were changed by hand", "Since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
+  "hold-pending": ["Lamp A switched off at a wall control", "Since 5:10 PM · carries on in 32 min", "Then Evening starts when it is ready, 6:30 PM at the earliest"],
+  "hold-open": ["Lamp A changed at a wall control", "Since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"],
+  "hold-ends": ["Lamp A and Lamp B changed at a wall control", "Since 5:10 PM · carries on in 17 min", "Then Daytime ends at 6:15 PM"],
 };
 // one case: the hold (and next) the card is shown, and the box it must draw: [what, line, then]
 const holdCase = async (t, name, over, want) => {
@@ -1714,21 +1693,21 @@ const holdCase = async (t, name, over, want) => {
   t.ok(`hold box: ${name}`, same([b.what, b.line, b.then], want), b);
 };
 const at = (t, min) => wall(t.attrs.date, `${String(Math.floor((1078 + min) / 60)).padStart(2, "0")}:${String((1078 + min) % 60).padStart(2, "0")}`);   // minutes from 5:58 PM
-// the strip's (or tile's) Cadence face: "Paused · 32 min left"
+// the strip's (or tile's) Cadence face: "By hand · 32 min left"
 const stripSub = (t) => txt(t.$(".face.cad .s-sub, .face.cad .t-sub"));
 const holdScene = [
   (t) => {
-    const want = { "hold-timed": "Paused · 22 min left", "hold-ends": "Paused · 17 min left" }[t.scene] || "Paused · 32 min left";
+    const want = { "hold-timed": "By hand · 22 min left", "hold-ends": "By hand · 17 min left" }[t.scene] || "By hand · 32 min left";
     t.ok(`the strip or tile Cadence face reads "${want}", not Holding`, stripSub(t) === want && !/holding|on hold/i.test(txt(t.$(".face.cad"))), stripSub(t));
   },
   (t) => {
     const b = holdBox(t), w = HOLD_WANT[t.scene];
-    t.ok("the kicker says Cadence · paused, in the hold's amber, and the hero no longer says holding or changed by hand",
-      b.kick === "Cadence · paused" && look(t.$(".h-kicker")).color === paint(t.$(".hero"), "var(--cad-hold)") && !/holding|changed by hand ·/i.test(txt(t.$(".hero"))) && /^Cadence · paused$/.test(b.kick), [b.kick, txt(t.$(".hero"))]);
+    t.ok("the kicker says Cadence · by hand, in the hold's amber, and the hero does not say holding",
+      b.kick === "Cadence · by hand" && look(t.$(".h-kicker")).color === paint(t.$(".hero"), "color-mix(in srgb, var(--cad-hold) 70%, var(--primary-text-color))") && !/holding/i.test(txt(t.$(".hero"))), [b.kick, txt(t.$(".hero"))]);
     t.ok("the box says what was changed, since when and until when, and what comes next", same([b.what, b.line, b.then], w), b);
   },
   (t) => {
-    const r = t.$(".h-top .h-resume");
+    const r = t.$(".h-top .pill.amber .p-go");
     t.ok("Resume stays beside the chapter name, with its label", !!r && txt(r) === "Resume" && !!t.$(".h-top .h-name") && r.closest(".h-top") === t.$(".h-name").closest(".h-top"), txt(t.$(".h-top")));
   },
   (t) => {
@@ -1767,22 +1746,22 @@ BY_SCENE["hold-reason"] = [...holdScene,
   async (t) => {
     const a = t.attrs, n = a.next, W = HOLD_WANT[t.scene];
     const L = (line, then = W[2]) => [W[0], line, then];
-    await holdCase(t, "60 minutes or more reads 1 h 5 min", { hold: { until: at(t, 65) } }, L("Paused since 5:10 PM · carries on in 1 h 5 min"));
-    await holdCase(t, "whole hours read 2 h", { hold: { until: at(t, 120) } }, L("Paused since 5:10 PM · carries on in 2 h"));
-    await holdCase(t, "exactly 60 minutes reads 1 h", { hold: { until: at(t, 60) } }, L("Paused since 5:10 PM · carries on in 1 h"));
-    await holdCase(t, "59 minutes", { hold: { until: at(t, 59) } }, L("Paused since 5:10 PM · carries on in 59 min"));
-    await holdCase(t, "59 min 59 s reads 59 min", { hold: { until: wall(a.date, "18:57:59") } }, L("Paused since 5:10 PM · carries on in 59 min"));
-    await holdCase(t, "30 seconds: under a minute (and the chapter's own end comes first)", { hold: { until: wall(a.date, "17:58:30") } }, L("Paused since 5:10 PM · carries on in under a minute", "Then Daytime ends at 5:58 PM"));
-    await holdCase(t, "59 seconds still reads under a minute", { hold: { until: wall(a.date, "17:58:59") } }, L("Paused since 5:10 PM · carries on in under a minute", "Then Daytime ends at 5:58 PM"));
-    await holdCase(t, "exactly 0 ms left: any moment", { hold: { until: at(t, 0) } }, L("Paused since 5:10 PM · carries on any moment", "Then Daytime ends at 5:58 PM"));
-    await holdCase(t, "an end already past", { hold: { until: at(t, -5) } }, L("Paused since 5:10 PM · carries on any moment", "Then Daytime ends at 5:53 PM"));
-    await holdCase(t, "no end, a next chapter with a time: counted to it", { hold: { until: null } }, L("Paused since 5:10 PM · carries on in 32 min"));
-    await holdCase(t, "no end, the next chapter's time already past: any moment", { hold: { until: null }, next: { ...n, at: at(t, -5) } }, L("Paused since 5:10 PM · carries on any moment", "Then Evening starts at 5:53 PM"));
-    await holdCase(t, "no end, the next chapter waits: nothing to count to", { hold: { until: null }, next: { ...n, pending: true } }, L("Paused since 5:10 PM", "Then Evening starts when it is ready, 6:30 PM at the earliest"));
-    await holdCase(t, "no end, no next chapter: no Then line", { hold: { until: null }, next: null }, L("Paused since 5:10 PM", ""));
-    await holdCase(t, "timed, no end: nothing to count to, fades back", { hold: { until: null, timed: true } }, L("Paused since 5:10 PM", "Then fades back to Daytime"));
+    await holdCase(t, "60 minutes or more reads 1 h 5 min", { hold: { until: at(t, 65) } }, L("Since 5:10 PM · carries on in 1 h 5 min"));
+    await holdCase(t, "whole hours read 2 h", { hold: { until: at(t, 120) } }, L("Since 5:10 PM · carries on in 2 h"));
+    await holdCase(t, "exactly 60 minutes reads 1 h", { hold: { until: at(t, 60) } }, L("Since 5:10 PM · carries on in 1 h"));
+    await holdCase(t, "59 minutes", { hold: { until: at(t, 59) } }, L("Since 5:10 PM · carries on in 59 min"));
+    await holdCase(t, "59 min 59 s reads 59 min", { hold: { until: wall(a.date, "18:57:59") } }, L("Since 5:10 PM · carries on in 59 min"));
+    await holdCase(t, "30 seconds: under a minute (and the chapter's own end comes first)", { hold: { until: wall(a.date, "17:58:30") } }, L("Since 5:10 PM · carries on in under a minute", "Then Daytime ends at 5:58 PM"));
+    await holdCase(t, "59 seconds still reads under a minute", { hold: { until: wall(a.date, "17:58:59") } }, L("Since 5:10 PM · carries on in under a minute", "Then Daytime ends at 5:58 PM"));
+    await holdCase(t, "exactly 0 ms left: any moment", { hold: { until: at(t, 0) } }, L("Since 5:10 PM · carries on any moment", "Then Daytime ends at 5:58 PM"));
+    await holdCase(t, "an end already past", { hold: { until: at(t, -5) } }, L("Since 5:10 PM · carries on any moment", "Then Daytime ends at 5:53 PM"));
+    await holdCase(t, "no end, a next chapter with a time: counted to it", { hold: { until: null } }, L("Since 5:10 PM · carries on in 32 min"));
+    await holdCase(t, "no end, the next chapter's time already past: any moment", { hold: { until: null }, next: { ...n, at: at(t, -5) } }, L("Since 5:10 PM · carries on any moment", "Then Evening starts at 5:53 PM"));
+    await holdCase(t, "no end, the next chapter waits: nothing to count to", { hold: { until: null }, next: { ...n, pending: true } }, L("Since 5:10 PM", "Then Evening starts when it is ready, 6:30 PM at the earliest"));
+    await holdCase(t, "no end, no next chapter: no Then line", { hold: { until: null }, next: null }, L("Since 5:10 PM", ""));
+    await holdCase(t, "timed, no end: nothing to count to, fades back", { hold: { until: null, timed: true } }, L("Since 5:10 PM", "Then fades back to Daytime"));
     await holdCase(t, "no since: the line starts with a capital", { hold: { since: null } }, L("Carries on in 32 min"));
-    await holdCase(t, "no since and nothing to count to", { hold: { since: null, until: null }, next: { ...n, pending: true } }, L("Paused", "Then Evening starts when it is ready, 6:30 PM at the earliest"));
+    await holdCase(t, "no since and nothing to count to", { hold: { since: null, until: null }, next: { ...n, pending: true } }, L("Cadence leaves it as it is", "Then Evening starts when it is ready, 6:30 PM at the earliest"));
     await holdCase(t, "no since, an end past", { hold: { since: null, until: at(t, -1) } }, L("Carries on any moment", "Then Daytime ends at 5:57 PM"));
     await t.push();
   },
@@ -1790,22 +1769,22 @@ BY_SCENE["hold-reason"] = [...holdScene,
   async (t) => {
     const a = t.attrs, n = a.next, W = HOLD_WANT[t.scene];
     const L = (line, then) => [W[0], line, then];
-    await holdCase(t, "ends at the chapter's own end, more than a minute before the next chapter", { hold: { until: wall(a.date, "18:15") } }, L("Paused since 5:10 PM · carries on in 17 min", "Then Daytime ends at 6:15 PM"));
-    await holdCase(t, "1 min 1 s before the next chapter: the chapter's end", { hold: { until: wall(a.date, "18:28:59") } }, L("Paused since 5:10 PM · carries on in 30 min", "Then Daytime ends at 6:28 PM"));
-    await holdCase(t, "exactly a minute before the next chapter: it starts", { hold: { until: wall(a.date, "18:29") } }, L("Paused since 5:10 PM · carries on in 31 min", "Then Evening starts at 6:30 PM"));
-    await holdCase(t, "within a minute of the next chapter: it starts", { hold: { until: wall(a.date, "18:29:30") } }, L("Paused since 5:10 PM · carries on in 31 min", "Then Evening starts at 6:30 PM"));
-    await holdCase(t, "after the next chapter's time: it starts", { hold: { until: wall(a.date, "18:45") } }, L("Paused since 5:10 PM · carries on in 47 min", "Then Evening starts at 6:30 PM"));
-    await holdCase(t, "no next chapter, an end: the chapter's end", { hold: { until: wall(a.date, "18:15") }, next: null }, L("Paused since 5:10 PM · carries on in 17 min", "Then Daytime ends at 6:15 PM"));
-    await holdCase(t, "the next chapter waits, the end well before its earliest time", { hold: { until: wall(a.date, "18:15") }, next: { ...n, pending: true } }, L("Paused since 5:10 PM · carries on in 17 min", "Then Daytime ends at 6:15 PM"));
-    await holdCase(t, "the next chapter waits, the end at its earliest time", { hold: { until: wall(a.date, "18:30") }, next: { ...n, pending: true } }, L("Paused since 5:10 PM · carries on in 32 min", "Then Evening starts when it is ready, 6:30 PM at the earliest"));
-    await holdCase(t, "a next chapter with no name: no Then line, never undefined", { next: { ...n, name: undefined } }, L("Paused since 5:10 PM · carries on in 32 min", ""));
-    await holdCase(t, "a next chapter with no name, and an early end: no Then line either", { hold: { until: wall(a.date, "18:15") }, next: { ...n, name: "" } }, L("Paused since 5:10 PM · carries on in 17 min", ""));
+    await holdCase(t, "ends at the chapter's own end, more than a minute before the next chapter", { hold: { until: wall(a.date, "18:15") } }, L("Since 5:10 PM · carries on in 17 min", "Then Daytime ends at 6:15 PM"));
+    await holdCase(t, "1 min 1 s before the next chapter: the chapter's end", { hold: { until: wall(a.date, "18:28:59") } }, L("Since 5:10 PM · carries on in 30 min", "Then Daytime ends at 6:28 PM"));
+    await holdCase(t, "exactly a minute before the next chapter: it starts", { hold: { until: wall(a.date, "18:29") } }, L("Since 5:10 PM · carries on in 31 min", "Then Evening starts at 6:30 PM"));
+    await holdCase(t, "within a minute of the next chapter: it starts", { hold: { until: wall(a.date, "18:29:30") } }, L("Since 5:10 PM · carries on in 31 min", "Then Evening starts at 6:30 PM"));
+    await holdCase(t, "after the next chapter's time: it starts", { hold: { until: wall(a.date, "18:45") } }, L("Since 5:10 PM · carries on in 47 min", "Then Evening starts at 6:30 PM"));
+    await holdCase(t, "no next chapter, an end: the chapter's end", { hold: { until: wall(a.date, "18:15") }, next: null }, L("Since 5:10 PM · carries on in 17 min", "Then Daytime ends at 6:15 PM"));
+    await holdCase(t, "the next chapter waits, the end well before its earliest time", { hold: { until: wall(a.date, "18:15") }, next: { ...n, pending: true } }, L("Since 5:10 PM · carries on in 17 min", "Then Daytime ends at 6:15 PM"));
+    await holdCase(t, "the next chapter waits, the end at its earliest time", { hold: { until: wall(a.date, "18:30") }, next: { ...n, pending: true } }, L("Since 5:10 PM · carries on in 32 min", "Then Evening starts when it is ready, 6:30 PM at the earliest"));
+    await holdCase(t, "a next chapter with no name: no Then line, never undefined", { next: { ...n, name: undefined } }, L("Since 5:10 PM · carries on in 32 min", ""));
+    await holdCase(t, "a next chapter with no name, and an early end: no Then line either", { hold: { until: wall(a.date, "18:15") }, next: { ...n, name: "" } }, L("Since 5:10 PM · carries on in 17 min", ""));
     // a timed hold
-    await holdCase(t, "timed, ending before the next chapter: it fades back", { hold: { timed: true, until: wall(a.date, "18:20") } }, L("Paused since 5:10 PM · carries on in 22 min", "Then fades back to Daytime"));
-    await holdCase(t, "timed, cut short: the next chapter at or before its end: counted to the chapter, it starts", { hold: { timed: true, until: wall(a.date, "19:30") } }, L("Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"));
-    await holdCase(t, "timed, ending exactly when the next chapter starts: it starts", { hold: { timed: true, until: wall(a.date, "18:30") } }, L("Paused since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"));
-    await holdCase(t, "timed, the next chapter waits: counted to its end, fades back", { hold: { timed: true, until: wall(a.date, "19:30") }, next: { ...n, pending: true } }, L("Paused since 5:10 PM · carries on in 1 h 32 min", "Then fades back to Daytime"));
-    await holdCase(t, "timed, no next chapter: counted to its end, fades back", { hold: { timed: true, until: wall(a.date, "19:30") }, next: null }, L("Paused since 5:10 PM · carries on in 1 h 32 min", "Then fades back to Daytime"));
+    await holdCase(t, "timed, ending before the next chapter: it fades back", { hold: { timed: true, until: wall(a.date, "18:20") } }, L("Since 5:10 PM · carries on in 22 min", "Then fades back to Daytime"));
+    await holdCase(t, "timed, cut short: the next chapter at or before its end: counted to the chapter, it starts", { hold: { timed: true, until: wall(a.date, "19:30") } }, L("Since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"));
+    await holdCase(t, "timed, ending exactly when the next chapter starts: it starts", { hold: { timed: true, until: wall(a.date, "18:30") } }, L("Since 5:10 PM · carries on in 32 min", "Then Evening starts at 6:30 PM"));
+    await holdCase(t, "timed, the next chapter waits: counted to its end, fades back", { hold: { timed: true, until: wall(a.date, "19:30") }, next: { ...n, pending: true } }, L("Since 5:10 PM · carries on in 1 h 32 min", "Then fades back to Daytime"));
+    await holdCase(t, "timed, no next chapter: counted to its end, fades back", { hold: { timed: true, until: wall(a.date, "19:30") }, next: null }, L("Since 5:10 PM · carries on in 1 h 32 min", "Then fades back to Daytime"));
     await t.push();
   },
   async (t) => {
@@ -1823,11 +1802,11 @@ BY_SCENE["hold-reason"] = [...holdScene,
     await holdCase(t, "a Cadence too old to send since or timed: a sensible box", { hold: { since: undefined, timed: undefined, reason: undefined } }, ["The lights were changed by hand", "Carries on in 32 min", H[2]]);
     const { since, timed, ...old } = a.hold;
     await t.withAttrs({ hold: old });
-    t.ok("an old hold object (no since, no timed keys at all) draws the box and Resume", !!t.$(".h-hold .hb-what") && !!t.$(".h-top .h-resume") && /paused/i.test(holdBox(t).kick), holdBox(t));
+    t.ok("an old hold object (no since, no timed keys at all) draws the box and Resume", !!t.$(".h-hold .hb-what") && !!t.$(".h-top .pill.amber .p-go") && /by hand/i.test(holdBox(t).kick), holdBox(t));
     // the event row of the timeline cuts the clause the same way
     const d = a.date, e = { t: wall(d, "17:20:00"), type: "hold", band: "hold", reason: "holding until 13:15", until: wall(d, "18:30") };
     await t.withAttrs({ events: [...a.events, e] });
-    t.ok("the timeline row for a bare clause reads Changed by hand · paused until …", txt(rowAt(t, e.t, ".k-ev")?.querySelector(".blk")) === "Changed by hand · paused until 6:30 PM", txt(rowAt(t, e.t, ".k-ev")?.querySelector(".blk")));
+    t.ok("the timeline row for a bare clause reads Changed by hand · until …", txt(rowAt(t, e.t, ".k-ev")?.querySelector(".blk")) === "Changed by hand · until 6:30 PM", txt(rowAt(t, e.t, ".k-ev")?.querySelector(".blk")));
     await t.push();
   },
   async (t) => {
@@ -1836,23 +1815,23 @@ BY_SCENE["hold-reason"] = [...holdScene,
     t.card._onTick();
     await t.settle();
     const after = holdBox(t).line;
-    t.ok("a minute on, the box counts down by itself (the card's own timer tick, no new sensor state)", before.endsWith("in 32 min") && after === "Paused since 5:10 PM · carries on in 31 min" && !!t.card._t, [before, after]);
+    t.ok("a minute on, the box counts down by itself (the card's own timer tick, no new sensor state)", before.endsWith("in 32 min") && after === "Since 5:10 PM · carries on in 31 min" && !!t.card._t, [before, after]);
     t.advance(-60000);
     await t.push();
   },
   // the strip's and tile's short form, the same maths
   async (t) => {
     const a = t.attrs, n = a.next, sub = [];
-    const cases = [["until in 65 min", { hold: { until: at(t, 65) } }, "Paused · 1 h 5 min left"], ["until in 2 h", { hold: { until: at(t, 120) } }, "Paused · 2 h left"],
-      ["59 min 59 s", { hold: { until: wall(a.date, "18:57:59") } }, "Paused · 59 min left"],
-      ["until in 30 s", { hold: { until: wall(a.date, "17:58:30") } }, "Paused · under a minute left"], ["until already past", { hold: { until: at(t, -5) } }, "Paused · under a minute left"],
-      ["exactly 0 ms left", { hold: { until: at(t, 0) } }, "Paused · under a minute left"],
-      ["no end: counted to the next chapter", { hold: { until: null } }, "Paused · 32 min left"],
-      ["no end, the next chapter's time already past", { hold: { until: null }, next: { ...n, at: at(t, -5) } }, "Paused · under a minute left"],
-      ["no end, the next chapter waits", { hold: { until: null }, next: { ...n, pending: true } }, "Paused"], ["timed, no end", { hold: { until: null, timed: true } }, "Paused"],
-      ["timed, cut short by the next chapter", { hold: { timed: true, until: wall(a.date, "19:30") } }, "Paused · 32 min left"],
-      ["timed, the next chapter waits", { hold: { timed: true, until: wall(a.date, "19:30") }, next: { ...n, pending: true } }, "Paused · 1 h 32 min left"],
-      ["no end, no next chapter", { hold: { until: null }, next: null }, "Paused"]];
+    const cases = [["until in 65 min", { hold: { until: at(t, 65) } }, "By hand · 1 h 5 min left"], ["until in 2 h", { hold: { until: at(t, 120) } }, "By hand · 2 h left"],
+      ["59 min 59 s", { hold: { until: wall(a.date, "18:57:59") } }, "By hand · 59 min left"],
+      ["until in 30 s", { hold: { until: wall(a.date, "17:58:30") } }, "By hand · under a minute left"], ["until already past", { hold: { until: at(t, -5) } }, "By hand · under a minute left"],
+      ["exactly 0 ms left", { hold: { until: at(t, 0) } }, "By hand · under a minute left"],
+      ["no end: counted to the next chapter", { hold: { until: null } }, "By hand · 32 min left"],
+      ["no end, the next chapter's time already past", { hold: { until: null }, next: { ...n, at: at(t, -5) } }, "By hand · under a minute left"],
+      ["no end, the next chapter waits", { hold: { until: null }, next: { ...n, pending: true } }, "Changed by hand"], ["timed, no end", { hold: { until: null, timed: true } }, "Changed by hand"],
+      ["timed, cut short by the next chapter", { hold: { timed: true, until: wall(a.date, "19:30") } }, "By hand · 32 min left"],
+      ["timed, the next chapter waits", { hold: { timed: true, until: wall(a.date, "19:30") }, next: { ...n, pending: true } }, "By hand · 1 h 32 min left"],
+      ["no end, no next chapter", { hold: { until: null }, next: null }, "Changed by hand"]];
     for (const [name, over, want] of cases) {
       await t.withAttrs({ ...over, hold: { ...a.hold, ...over.hold } });
       t.ok(`strip: ${name}: ${want}`, stripSub(t) === want, stripSub(t));
@@ -1861,11 +1840,11 @@ BY_SCENE["hold-reason"] = [...holdScene,
   },
   async (t) => {
     await t.withAttrs({ hold: { active: false, since: null, until: null, reason: null, timed: false } });
-    t.ok("no hold: no box, no Resume, the kicker as before, Switch off", !t.$(".h-hold") && !t.$(".h-resume") && txt(t.$(".h-kicker")) === "Cadence" && txt(t.$(".h-top .offbtn")) === "Switch off", [txt(t.$(".h-kicker")), !!t.$(".h-hold")]);
+    t.ok("no hold: no box, no Resume, the kicker as before, Switch off", !t.$(".h-hold") && !t.$(".h-top .pill.amber .p-go") && txt(t.$(".h-kicker")) === "Cadence" && pillOf(t) === "Actions", [txt(t.$(".h-kicker")), !!t.$(".h-hold")]);
     await t.withAttrs({ paused: switchedOff(false) });
     // switched off the card draws no Cadence panel (the strip stands in): there must be a card, and no hold anywhere in it
     const drawn = t.$(".strip-slot, .tiles, .switch");
-    t.ok("switched off: the card is drawn without its panel, no hold box, nothing paused", !!drawn && !t.$(".panel") && !t.$(".h-hold") && !/paused/i.test(txt(t.panel)), [!!drawn, !!t.$(".panel"), txt(drawn)]);
+    t.ok("switched off: the card is drawn without its panel, no hold box, nothing by hand", !!drawn && !t.$(".panel") && !t.$(".h-hold") && !/by hand/i.test(txt(t.panel)), [!!drawn, !!t.$(".panel"), txt(drawn)]);
     await t.push();
   },
 ];
@@ -1974,14 +1953,14 @@ const EXT_RESUME = { domain: "script", service: "cadence_command", data: { comma
 const EXT_OFF = { domain: "script", service: "cadence_command", data: { command: "switch", mode: "off", storyline: "exterior" } };
 const NO_FIELD = 'script.cadence_command does not pass "storyline" on yet: see the README';
 const extChecks = [
-  (t) => t.ok("the card reads Exterior's entity and is of that storyline", t.card._sid === "exterior" && t.card._eid() === OTHER && hero(t).name === t.attrs.chapter.name && txt(t.$(".tpl-name, .tl-tpl")) === t.attrs.template,
-    [t.card._sid, t.card._eid(), hero(t).name, txt(t.$(".tpl-name, .tl-tpl"))]),
+  (t) => t.ok("the card reads Exterior's entity and is of that storyline", t.card._sid === "exterior" && t.card._eid() === OTHER && hero(t).name === t.attrs.chapter.name && txt(t.$(".tl-tpl")) === t.attrs.template,
+    [t.card._sid, t.card._eid(), hero(t).name, txt(t.$(".tl-tpl"))]),
   (t) => {
     const h = t.card.hass, other = (id) => ({ ...h, states: { ...h.states, [id]: { ...h.states[id] } } });
     t.ok("it redraws for Exterior's entity and not for the first storyline's", t.card._relevant(h, other(OTHER)) === true && t.card._relevant(h, other(FIRST)) === false, [t.card._relevant(h, other(OTHER)), t.card._relevant(h, other(FIRST))]);
   },
   (t) => t.ok("no id, entity or \"main\" is ever shown", !/\bmain\b|\bexterior\b|storyline|entity|sensor\.|default:/.test(txt(t.panel)), txt(t.panel).match(/.{0,30}(\bmain\b|\bexterior\b|storyline|entity|sensor\.|default:).{0,30}/)?.[0]),
-  (t) => t.ok("Away is not set up for Exterior: it is not offered", !t.$(".awy, .awaybtn, .awayq, .awaybox"), t.$(".awy, .awaybtn, .awayq, .awaybox")?.className),
+  (t) => t.ok("Away is not set up for Exterior: it is not offered", !t.$(".awayq, .awaybox") && !t.card._menuLines("exterior").some((l) => l.key === "away"), t.$(".awayq, .awaybox")?.className),
 ];
 const TONIGHT = ["5:33 PM | Dusk | 5:33 PM, or sooner from 2:33 PM", "6:13 PM | Dark | with the sun · 4 h 17 min", "10:30 PM | Late | 2 h 30 min · 15 min fade", "1:00 AM | Small hours | 6 h 42 min · 10 min fade", "Tomorrow",
   "*>7:42 AM | Daytime: all off", ">5:34 PM | Dusk | 5:34 PM, or sooner from 2:34 PM", ">6:14 PM | Dark | with the sun · 4 h 16 min", ">10:30 PM | Late | at a set time · 15 min fade"];
@@ -2041,17 +2020,17 @@ BY_SCENE["ext-day"] = [...extChecks,
     const top = () => [txt(t.$(".face.cad .s-name, .face.cad .t-name")), txt(t.$(".face.cad .s-sub, .face.cad .t-sub"))], got = [offPanel(t), ...top()];
     X.off = switchedOff(true, "07:42"); await t.push(); got.push(offPanel(t).name, offPanel(t).why, ...top());
     t.advance(1000);
-    const on = await sent(t, () => t.$(".offbtn").click()), asked = !!confirmEl();
+    const on = await sent(t, () => t.$(".panel .p-go").click()), asked = !!confirmEl();
     await idle(t); await t.settle();
     const back = [X.off, hero(t).name, txt(t.$(".toast"))];
     X.off = switchedOff(false); await t.push();
     const may = {};
-    for (const [k, c] of [["basic", { controls: "basic" }], ["none", { controls: "none" }], ["readonly", { readonly: true }]]) { await t.withConfig(c); await t.push(); may[k] = !!t.$(".offbtn"); }
+    for (const [k, c] of [["basic", { controls: "basic" }], ["none", { controls: "none" }], ["readonly", { readonly: true }]]) { await t.withConfig(c); await t.push(); may[k] = pillOf(t); }
     X.off = null; await t.withConfig({}); await t.push();
-    eq(t, "switched off: Exterior's panel is still there, says so and until when, with Switch on; no bar, no chapter's name", got, [{ name: "Exterior", why: "Cadence is off", bar: false, button: "Switch on", rows: true }, "Exterior", "Cadence off",
-      "Exterior", "Cadence is off until 7:42 AM", "Exterior", "Cadence off until 7:42 AM"]);
-    eq(t, "Switch on asks nothing, names Exterior, and it is on again", [asked, on.map((c) => c.data), back], [false, [{ command: "switch", mode: "on", storyline: "exterior" }], [null, "Daytime: all off", "Cadence is on"]]);
-    eq(t, "Switch on is offered with basic controls, not with none, nor on a readonly card", may, { basic: true, none: false, readonly: false });
+    eq(t, "switched off: Exterior's panel is still there, says so and until when, with Resume; no bar, no chapter's name", got, [{ name: "Exterior", why: "Cadence is paused", bar: false, button: "Resume +", rows: true }, "Exterior", "Cadence paused",
+      "Exterior", "Cadence is paused until 7:42 AM", "Exterior", "Cadence paused until 7:42 AM"]);
+    eq(t, "Resume asks nothing, names Exterior, and it is on again", [asked, on.map((c) => c.data), back], [false, [{ command: "switch", mode: "on", storyline: "exterior" }], [null, "Daytime: all off", "Cadence is running"]]);
+    eq(t, "Resume is offered with basic controls (alone, with nothing else to choose) and on a readonly card, not with none", may, { basic: "Resume", none: null, readonly: "Resume +" });
   },
   async (t) => {   // what opens elsewhere: only a pop-up that takes a storyline
     const open = window.openCadenceSheet, n = t.sheets.length, hash = location.hash;
@@ -2077,15 +2056,15 @@ BY_SCENE["ext-dusk"] = [...extChecks,
   async (t) => {   // switched off: nothing is next, nor counted down to, that will not come
     const got = {}, d = t.attrs.date, see = async (k, paused) => {
       X.off = paused; await t.push(); got[k] = [cut(t, "5:21 PM", 1)[0], nextTag(t)];
-      t.$(".tpl:not(.awy)").click(); await t.settle(); const el = sheetEl(), q = (sel) => [...el.shadowRoot.querySelectorAll(sel)]; q(".item:not(.cur)")[0].click(); await el.updateComplete; got[k].push(txt(q(".s2 .sh-sub")[0]), q(".s2 .opt, .s2 .quiet, .s2 .toggle").map((e) => txt(e.querySelector(".o-text") || e).replace(/ ?2 min.*$/, "")));
+      await choose(t, "Switch template"); await t.settle(); const el = sheetEl(), q = (sel) => [...el.shadowRoot.querySelectorAll(sel)]; q(".item:not(.cur)")[0].click(); await el.updateComplete; got[k].push(txt(q(".s2 .sh-sub")[0]), q(".s2 .opt, .s2 .quiet, .s2 .toggle").map((e) => txt(e.querySelector(".o-text") || e).replace(/ ?2 min.*$/, "")));
       if (k !== "on") got[k].push((await sent(t, () => q(".opt.now")[0].click())).map((c) => c.data)); await idle(t); el.remove(); X.template_id = "ext_evenings"; };
     await see("on", null); await see("off", switchedOff(false)); await see("today", switchedOff(true, "07:42")); await see("before", { since: wall(d, "17:00"), until: wall(d, "18:00") });   // (never so in the evening: to see that it goes by the time)
     X.off = null; await t.push();
     const now = "5:21 PM | Dusk | since 5:21 PM", all = [`${now} · 23 min left · by light`, ["6:13 PM Dark"]], none = [`${now} · by light`, []], set = [{ command: "template", template_id: "ext_dark", storyline: "exterior" }];
-    eq(t, "off: no time left and no NEXT; what comes after it is back on has them. The template sheet then has one way, for all three do the same, and says when lights change", got, {
+    eq(t, "off: no time left and no NEXT; what comes after it resumes has them. The template sheet then has one way, for all three do the same, and says when lights change", got, {
       on: [...all, "The current chapter re-applies from this template.", ["NowLights change at once", "Fade over 5 minutes", "From the next chapter · Dark · 6:13 PM", "Keep music as is"]],
-      off: [...none, "Cadence is off.", ["Set for todayLights change when Cadence is switched on"], set], today: [...none, "Cadence is off until 7:42 AM.", ["Set for todayLights change if Cadence is switched on before 7:42 AM"], set],
-      before: [...all, "Cadence is off until 6:00 PM.", ["Set for todayLights change when Cadence is back on, at 6:00 PM"], set] });
+      off: [...none, "Cadence is paused.", ["Set for todayLights change when Cadence resumes"], set], today: [...none, "Cadence is paused until 7:42 AM.", ["Set for todayLights change if Cadence resumes before 7:42 AM"], set],
+      before: [...all, "Cadence is paused until 6:00 PM.", ["Set for todayLights change when Cadence resumes, at 6:00 PM"], set] });
   },
   (t) => eq(t, "Dusk runs, by light, from when it started", [hero(t), cut(t, "5:21 PM", 3), nextTag(t)], [{ kick: "Cadence", name: "Dusk", bar: "5:21 PM to 6:13 PM" }, ["5:21 PM | Dusk | since 5:21 PM · 23 min left · by light", "Now", "6:13 PM | Dark | with the sun · 4 h 17 min"], ["6:13 PM Dark"]]),
   (t) => t.ok("once it has started nothing says it may come sooner", !/sooner/.test(lines(t).slice(0, lines(t).indexOf("Tomorrow")).join()), lines(t)),
@@ -2182,18 +2161,18 @@ BY_SCENE["ext-missing"] = [
   },
 ];
 // a storyline's panel while it is switched off
-const offPanel = (t) => ({ name: txt(t.$(".hero .h-name")), why: txt(t.$(".hero .h-why")), bar: !!t.$(".hero .prog"), button: txt(t.$(".h-top .offbtn")), rows: rows(t).length > 5 });
+const offPanel = (t) => ({ name: txt(t.$(".hero .h-name")), why: txt(t.$(".hero .h-why")), bar: !!t.$(".hero .prog"), button: pillOf(t), rows: rows(t).length > 5 });
 // one press, and what the card sent for it
 const sent = async (t, act) => { const n = t.calls.length; await act(); await t.until(() => t.calls.length > n, 1500); return t.calls.slice(n); };
 const yes = async (t, way = 0) => { await t.settle(); const c = confirmEl(), said = txt(c?.shadowRoot.querySelector(".cf-title")); c?.shadowRoot.querySelectorAll(".cf-go")[way].click(); return said; };   // (way: which of several)
 const idle = (t) => t.until(() => !t.card._busy, 8000);
 const sheetEl = (k = "templates") => document.querySelector(`station-cadence-${k}`);
 BY_SCENE["ext-hold"] = [...extChecks,
-  (t) => eq(t, "on hold: the box and Resume, as for the first storyline", [hero(t), holdBox(t)], [{ kick: "Cadence · paused", name: "Dark", bar: "6:13 PM to 10:30 PM" },
-    { kick: "Cadence · paused", what: "Lamp A changed at a wall control", line: "Paused since 7:40 PM · carries on in 2 h 30 min", then: "Then Late starts at 10:30 PM" }]),
+  (t) => eq(t, "on hold: the box and Resume, as for the first storyline", [hero(t), holdBox(t)], [{ kick: "Cadence · by hand", name: "Dark", bar: "6:13 PM to 10:30 PM" },
+    { kick: "Cadence · by hand", what: "Lamp A changed at a wall control", line: "Since 7:40 PM · carries on in 2 h 30 min", then: "Then Late starts at 10:30 PM" }]),
   async (t) => {
     X.mute = true;
-    const got = await sent(t, () => t.$(".h-resume").click());
+    const got = await sent(t, () => t.$(".h-top .pill.amber .p-go").click());
     t.advance(1000);
     // the first storyline's answer to a Resume of its own, newer: not this one's
     S.last_command = { command: "resume", ok: true, message: "Hold released", at: new Date().toISOString() };
@@ -2212,16 +2191,16 @@ BY_SCENE["ext-hold"] = [...extChecks,
   async (t) => {
     t.advance(1000);
     let said;
-    const got = await sent(t, async () => { t.$(".h-power").click(); await t.settle(); t.card._sid = null; said = await yes(t, 1); });   // the storyline shown changes while it asks
+    const got = await sent(t, async () => { await choose(t, "Pause"); await t.settle(); t.card._sid = null; said = await yes(t, 1); });   // the storyline shown changes while it asks
     t.card._sid = "exterior";
     await idle(t);
     const heard = [X.off && X.off.until.slice(11, 16), txt(t.$(".toast"))];
     X.off = null; await t.push();
-    eq(t, "Switch off asks by name, and names Exterior though another storyline shows by the time of the answer", [said, got.map((c) => c.data), heard], ["Switch Cadence off for Exterior?", [{ ...EXT_OFF.data, mode: "off_today" }], ["07:42", "Cadence is off until 7:42 AM"]]);
+    eq(t, "Switch off asks by name, and names Exterior though another storyline shows by the time of the answer", [said, got.map((c) => c.data), heard], ["Pause Cadence for Exterior?", [{ ...EXT_OFF.data, mode: "off_today" }], ["07:42", "Cadence is paused until 7:42 AM"]]);
   },
   async (t) => {
     t.advance(1000);
-    t.$(".tpl").click();
+    await choose(t, "Switch template");
     await t.settle();
     const el = sheetEl(), $ = (q) => el.shadowRoot.querySelector(q), title = txt($(".sh-title")), list = [...el.shadowRoot.querySelectorAll(".it-name")].map(txt);
     t.card._sid = null;
@@ -2239,8 +2218,8 @@ BY_SCENE["ext-hold"] = [...extChecks,
     t.advance(1000);
     const st = hass.states, away = { configured: true, active: false, state: null, periods: [{ id: "x1", start: addDays(today0, 3), end: addDays(today0, 4), note: "", current: false }], problem: null, template: "Away", timeout_minutes: 60 };
     await t.withHass({ states: { ...st, [OTHER]: { ...st[OTHER], attributes: { ...st[OTHER].attributes, away } } } });
-    const shown = !!t.$(".tpl.awy") && !!t.$(".awayq");
-    t.$(".tpl.awy").click();
+    const shown = t.card._menuLines("exterior").some((l) => l.key === "away") && !!t.$(".awayq");
+    await choose(t, "Away");
     await t.settle();
     const el = sheetEl("away"), $ = (q) => el.shadowRoot.querySelector(q), title = txt($(".sh-title"));
     t.card._sid = null;
@@ -2278,13 +2257,13 @@ BY_SCENE["ext-hold"] = [...extChecks,
     for (const [k, services] of [["no field", old], ["no such script known", { script: {} }], ["no services", undefined], ["fields unknown", { script: { cadence_command: {} } }]]) {
       await t.withHass({ services });
       const n = t.calls.length;
-      t.$(".h-resume").click();
-      await t.settle(); await t.until(() => !t.card._busy, 1000); await t.settle();
+      t.$(".h-top .pill.amber .p-go").click();
+      await t.settle(); await idle(t); await t.settle();
       got[k] = [t.calls.length - n, txt(t.$(".toast"))];
     }
     const tst = t.$(".toast"), whole = tst.scrollWidth <= tst.clientWidth + 1 && inside(tst, t.$(".wrap"));
     await t.withHass({ services: old });
-    t.$(".tpl").click(); await t.settle();
+    await choose(t, "Switch template"); await t.settle();
     const el = sheetEl();
     [...el.shadowRoot.querySelectorAll(".item")].find((b) => /Lights off tonight/.test(txt(b))).click(); await el.updateComplete;
     const n = t.calls.length;
@@ -2294,7 +2273,7 @@ BY_SCENE["ext-hold"] = [...extChecks,
     el.remove();
     await t.withConfig({ script: "script.light_command" });
     await t.withHass({ states: { ...h.states, "script.light_command": { state: "off", attributes: {} } } });
-    t.$(".h-resume").click(); await t.settle(); await t.until(() => !t.card._busy, 1000); await t.settle();
+    t.$(".h-top .pill.amber .p-go").click(); await t.settle(); await idle(t); await t.settle();
     got.renamed = [t.calls.length - n, txt(t.$(".toast"))];
     await t.withConfig({}); await t.push();
     eq(t, "the script has no storyline field, or it cannot be told: nothing is sent, and the card says what to do", got, { "no field": [0, NO_FIELD], "no such script known": [0, NO_FIELD], "no services": [0, NO_FIELD], "fields unknown": [0, NO_FIELD],
@@ -2305,14 +2284,14 @@ BY_SCENE["ext-hold"] = [...extChecks,
     t.advance(1000);
     const { "script.cadence_command": gone, ...states } = hass.states;
     await t.withHass({ states, services: {} });
-    const got = await sent(t, () => t.$(".h-resume").click());
+    const got = await sent(t, () => t.$(".h-top .pill.amber .p-go").click());
     await idle(t); X.hold = true; await t.push();
     eq(t, "no script at all: the card fires the event itself, with the storyline in it", got, [{ ws: { type: "fire_event", event_type: "cadence_command", event_data: { command: "resume", storyline: "exterior" } } }]);
   },
   async (t) => {   // named by its entity alone
     t.advance(1000);
     await t.withConfig({ storyline: undefined, entity: OTHER });
-    const got = [t.card._sid, hero(t).name, await sent(t, () => t.$(".h-resume").click())];
+    const got = [t.card._sid, hero(t).name, await sent(t, () => t.$(".h-top .pill.amber .p-go").click())];
     await idle(t); X.hold = true; await t.push();
     await t.withConfig({ entity: "sensor.renamed_outside" });
     const renamed = [t.card._sid, t.card._eid(), txt(t.$(".panel"))];
@@ -2335,45 +2314,44 @@ BY_SCENE["ext-hold"] = [...extChecks,
     for (const services of [hass.services, undefined]) {
       t.advance(1000);
       await t.withHass({ states: held, services });
-      const got = await sent(t, () => t.$(".h-resume").click()); await idle(t);
+      const got = await sent(t, () => t.$(".h-top .pill.amber .p-go").click()); await idle(t);
       eq(t, `the first storyline's Resume is what it was, with no storyline in it${services ? "" : " (nor is the script asked for its fields)"}`, got, [RESUME_CALL]);
     }
     t.advance(1000);
     await t.withHass({ states: held });
     let said;
-    const off = await sent(t, async () => { t.$(".h-power").click(); said = await yes(t); }); await idle(t);
+    const off = await sent(t, async () => { await choose(t, "Pause"); said = await yes(t); }); await idle(t);
     S.off = null; t.advance(1000); await t.push();
-    t.$(".tpl:not(.awy)").click(); await t.settle();
+    await choose(t, "Switch template"); await t.settle();
     const el = sheetEl(), title = txt(el.shadowRoot.querySelector(".sh-title"));
     [...el.shadowRoot.querySelectorAll(".item")].find((b) => /Open Day/.test(txt(b))).click(); await el.updateComplete;
     const tpl = await sent(t, () => el.shadowRoot.querySelector(".opt.now").click());
     await t.until(() => !sheetEl(), 4000);
     const n = t.sheets.length; t.$(".h-icon").click();
     await t.withConfig({});
-    eq(t, "... and so are its Switch off, its template sheet and its round icon", [said, off, title, tpl, t.sheets.slice(n).map((o) => Object.keys(o).join())],
-      ["Switch Cadence off?", [OFF_CALL], "Today's template", [{ domain: "script", service: "cadence_command", data: { command: "template", template_id: "open_day", fade_minutes: 0 } }], ["tab,from"]]);
+    eq(t, "... and so are its Pause, its template sheet and its round icon", [said, off, title, tpl, t.sheets.slice(n).map((o) => Object.keys(o).join())],
+      ["Pause Cadence?", [OFF_CALL], "Today's template", [{ domain: "script", service: "cadence_command", data: { command: "template", template_id: "open_day", fade_minutes: 0 } }], ["tab,from"]]);
   },
   async (t) => {   // controls: what the card offers
-    const seen = () => ({ resume: !!t.$(".h-resume"), off: !!t.$(".h-power, .offbtn"), skip: !!t.$(".skips"), tpl: t.$(".tpl:not(.awy)")?.tagName || txt(t.$(".tl-tpl")), away: !!t.$(".awy") });
+    const has = (k) => t.card._menuLines(t.card._sid).some((l) => l.key === k && l.run), seen = () => ({ resume: !!t.$(".h-top .pill.amber .p-go"), off: has("pause"), skip: has("skip"), tpl: has("template") ? "BUTTON" : txt(t.$(".tl-tpl")), away: has("away") });
     const st = hass.states, got = {}, n = t.calls.length;
     const away = { configured: true, active: true, state: "visit", sensor_active: true, periods: [], period: { start: today0, end: today0 } };
     for (const controls of ["full", "basic", "none"]) {
       await t.withConfig({ controls });
       await t.push(); got[controls] = [seen()];
       await t.withHass({ states: { ...st, [OTHER]: withA(st[OTHER], { away, hold: { active: false } }) } });
-      got[controls].push([!!t.$(".offbtn"), !!t.$(".awaybox"), t.$$(".awaybox button").length, !!t.$(".awy")]);
+      got[controls].push([has("pause"), !!t.$(".awaybox"), t.$$(".awaybox button").length, has("away")]);
       if (controls !== "full") { t.card._openTemplates(); t.card._openAway(); t.card._awayNow(); await t.card._awayEnd(); }
-      if (controls === "none") { t.card._resume(); t.card._switchOn(); await t.card._switchOff(); }
       await t.settle();
       got[controls].push([!!sheetEl(), !!sheetEl("away"), !!confirmEl(), t.calls.length - n]);
       await t.push();
     }
-    // a readonly card offers Resume alone, whatever `controls` says
+    // a readonly card offers Resume of any storyline, and the rest by `controls`
     await t.withConfig({ controls: "none", readonly: true }); await t.push();
-    got.readonly = [!!t.$(".h-resume"), ...[".h-power", ".skips", ".awy"].map((q) => { const e = t.$(q); return !!e && look(e).display !== "none"; })];
+    got.readonly = [!!t.$(".h-top .pill.amber .p-go"), ...["pause", "skip", "away"].map(has)];
     await t.withConfig({}); await t.push();
     const no = [false, false, false, 0];
-    eq(t, "controls: full offers everything, basic Resume and the switch, none only shows; a readonly card Resume alone; the start of the next chapter goes by `skip`, not by these", got, {
+    eq(t, "controls: full offers everything, basic Resume and the switch, none only shows; a readonly card Resume all the same; the start of the next chapter goes by `skip`, not by these", got, {
       full: [{ resume: true, off: true, skip: true, tpl: "BUTTON", away: false }, [true, true, 3, true], no],
       basic: [{ resume: true, off: true, skip: true, tpl: "Evenings", away: false }, [true, true, 0, false], no],
       none: [{ resume: false, off: false, skip: true, tpl: "Evenings", away: false }, [false, true, 0, false], no], readonly: [true, false, true, false] });
@@ -2388,13 +2366,13 @@ BY_SCENE["ext-hold"] = [...extChecks,
       { [FIRST]: words, "sensor.cadence_main_status": words, [THIRD]: words, [OTHER]: "taken", "sensor.renamed_outside": "taken" });
   },
   async (t) => {   // the card's own storyline, by its entity, named in the list as well
-    const seen = () => [t.card._sid, t.card._who(), !!t.$(".h-resume"), !!t.$(".skips"), segs(t)];
+    const seen = () => [t.card._sid, t.card._who(), !!t.$(".h-top .pill.amber .p-go"), t.card._menuLines("exterior").some((l) => l.key === "skip"), segs(t)];
     await t.withConfig({ storyline: undefined, entity: OTHER, storylines: [{ id: "exterior", name: "Outside", controls: "none" }] });
     const got = [seen()];
-    await t.withConfig({ storyline: undefined, entity: OTHER, controls: "full", storylines: [{ id: "north_2", name: "North" }, { id: "exterior", name: "Outside", controls: "basic" }] });
+    await t.withConfig({ storyline: undefined, entity: OTHER, controls: "full", switch_storylines: true, storylines: [{ id: "north_2", name: "North" }, { id: "exterior", name: "Outside", controls: "basic" }] });
     got.push(seen());
     await t.withConfig({}); await t.push();
-    eq(t, "what the list says of the card's own storyline holds: its name, its controls; it stands on the switch once, and not alone", got, [["exterior", "Outside", false, true, []], ["exterior", "Outside", true, true, ["[Outside", "North"]]]);
+    eq(t, "what the list says of the card's own storyline holds: its name, its controls; it is among those to show once", got, [["exterior", "Outside", false, true, ["[Outside"]], ["exterior", "Outside", true, true, ["[Outside", "North"]]]);
   },
   async (t) => {   // a storyline the config does not know
     const n = t.sheets.length;
@@ -2421,23 +2399,23 @@ BY_SCENE["ext-hold"] = [...extChecks,
 ];
 /* ---------- both on one card: the switch, the marker lines and the lane ---------- */
 const marks = (t) => rows(t, ".k-mk");
-const seg = (t, name) => t.$$(".segs .seg").find((b) => txt(b) === name);
-const segs = (t) => t.$$(".segs .seg").map((b) => `${b.getAttribute("aria-pressed") === "true" ? "[" : ""}${txt(b)}${b.querySelector(".held") ? " *" : ""}${b.getAttribute("aria-label") !== txt(b) ? ` (${b.getAttribute("aria-label")})` : ""}`);
-const press = async (t, name) => { seg(t, name).click(); await t.settle(); };
+/* what the menu can show ("[": what shows now), and a change of it. Nothing where that is already shown */
+const segs = (t) => { const c = t.card, can = c._menuLines(c._sid).map((l) => l.key); return [c._own, ...c._others.map((s) => s.id)].filter((id) => id === c._sid || can.includes(`show-${id || "first"}`)).map((id) => `${id === c._sid ? "[" : ""}${c._who(id)}`); };
+const press = async (t, name) => { if (t.card._who() !== name) await choose(t, `Show ${name}`, t.$(".panel") ? ".panel .h-top" : ".strip"); };
 // what is drawn of a storyline's own rows, whatever stands between them
 const ownRows = (t) => rows(t).filter((r) => !r.matches(".k-mk")).map((r) => [r.className, r.dataset.t, r.getAttribute("style"), txt(r), !!r.closest(".chap.cur")].join("|"));
-const STATION = ["12:00 AM | Nightlight | until 7:00 AM", "12:22 AM | Motion · Lobby Occupancy, lights on", "12:23 AM | Changed by hand · paused", "3:57 AM | Quiet 15 min · fading off", "4:07 AM | Empty · lights off", "7:00 AM | Morning | until 8:30 AM",
+const STATION = ["12:00 AM | Nightlight | until 7:00 AM", "12:22 AM | Motion · Lobby Occupancy, lights on", "12:23 AM | Changed by hand", "3:57 AM | Quiet 15 min · fading off", "4:07 AM | Empty · lights off", "7:00 AM | Morning | until 8:30 AM",
   "7:35 AM | Motion · Lobby Occupancy, lights on", "8:30 AM | Daytime | since 8:30 AM · 40 min left", "9:04 AM | Dark to Light", "4:45 PM | Sunset", "Now", "6:30 PM | Evening | 4 h 30 min · 20 min fade", "~11:00 PM | Nightlight | on a sensor · 11:00 PM to 11:55 PM"];
 const woven = (extra) => STATION.flatMap((l) => [l, ...(extra[l.split(" | ")[0]] || [])]);
 const bothChecks = [
   async (t) => {   // the first storyline's timeline is what it is without the others
     if (scene === "both-off") return;
-    const now = [ownRows(t), txt(t.$(".hero"))];
+    const own = () => [ownRows(t), txt(t.$(".hero")).replace(t.$$(".o-hold").map(txt).join(" "), "").trim()], now = own();   // (without the line that says the other one was changed by hand)
     await t.withConfig({ storylines: undefined });
-    const alone = [ownRows(t), txt(t.$(".hero"))], plain = [marks(t).length, t.$$(".segs, .lane").length];
+    const alone = own(), plain = [marks(t).length, t.$$(".lane").length];
     await t.withConfig({});
     t.ok("Station's own rows, their order, bands and running group, and its hero, are the same with Exterior in them as without", same(now, alone) && now[0].length > 5, now[0].filter((x, i) => x !== alone[0][i]));
-    eq(t, "without storylines: no switch, no rows, no lane", plain, [0, 0]);
+    eq(t, "without storylines: no rows, no lane", plain, [0, 0]);
   },
   async (t) => {
     if (scene === "both-off") return;
@@ -2453,13 +2431,11 @@ const bothChecks = [
       Object.assign(ha.style, { width: `${w}px`, maxWidth: "none" });
       await t.settle();
       const wrap = t.$(".wrap"), panel = t.$(".panel");
-      t.$$(".segs, .segs .seg, .tl .k-mk .blk, .tl .k-mk .mk").forEach((e) => { const x = e.getBoundingClientRect(), y = wrap.getBoundingClientRect(); if (x.left < y.left || x.right > y.right) bad.push([w, e.className, x.right, y.right]); });
-      const b = t.$$(".segs .seg").map((e) => e.getBoundingClientRect());
-      if (b.some((x) => x.height < 34 || x.width < 60)) bad.push([w, "seg", b.map((x) => [x.width, x.height])]);
+      t.$$(".h-top .pill, .strip .pill, .tl .k-mk .blk, .tl .k-mk .mk").forEach((e) => { const x = e.getBoundingClientRect(), y = wrap.getBoundingClientRect(); if (x.left < y.left || x.right > y.right) bad.push([w, e.className, x.right, y.right]); });
       if (panel && t.$(".tl").scrollWidth > t.$(".tl").clientWidth) bad.push([w, "tl", t.$(".tl").scrollWidth]);
     }
     ha.style.cssText = was; await t.settle();
-    t.ok("at 430, 390, 360 and 320 px the switch and the rows stay inside the card, each half of the switch big enough to press", !bad.length, bad);
+    t.ok("at 430, 390, 360 and 320 px the button and the rows stay inside the card", !bad.length, bad);
   },
 ];
 // how many px down the middle of an element a press reaches it, as the page has it now
@@ -2521,15 +2497,15 @@ BY_SCENE["ext-hold"].push(   // (last: it moves the clock)
     X.off = switchedOff(false); await t.push(); X.lag = true; await press("taken, not so on the sensor", () => t.card._switchOn()); X.lag = false;
     await press("taken", () => t.card._switchOn());
     const real = hass.callService; t.card.hass = { ...hass, callService: () => new Promise(() => {}) }; await press("never through", () => t.card._resume(), 7000);
-    const el = (t.$(".tpl:not(.awy)").click(), await t.settle(), sheetEl()); el.shadowRoot.querySelector(".item:not(.cur)").click(); await el.updateComplete; el.shadowRoot.querySelector(".opt.now").click(); await new Promise((r) => setTimeout(r, 400)); const waits = el._busy; t.advance(7000);
+    const el = (await choose(t, "Switch template"), await t.settle(), sheetEl()); el.shadowRoot.querySelector(".item:not(.cur)").click(); await el.updateComplete; el.shadowRoot.querySelector(".opt.now").click(); await new Promise((r) => setTimeout(r, 400)); const waits = el._busy; t.advance(7000);
     await t.until(() => !el._busy, 2000); await el.updateComplete; got.sheet = [waits, el._busy, txt(el.shadowRoot.querySelector(".err"))]; t.advance(-7000); el.remove(); await t.push();
-    eq(t, "taken and so on the sensor: the card's own sentence; taken and not so there: Cadence's; never through: given up after 6 s, in the template sheet as well", got, { "taken, not so on the sensor": [false, false, "Cadence is on for Exterior"], taken: [false, false, "Cadence is on"],
+    eq(t, "taken and so on the sensor: the card's own sentence; taken and not so there: Cadence's; never through: given up after 6 s, in the template sheet as well", got, { "taken, not so on the sensor": [false, false, "Cadence is on for Exterior"], taken: [false, false, "Cadence is running"],
       "never through": [true, false, "Cadence did not answer"], sheet: ["now", null, "Cadence did not answer"] });
   });
 BY_SCENE["both-lines"] = [...bothChecks, reachCheck,
   async (t) => {
     eq(t, "Exterior in a dry run: each of its lines says so, small and quiet, whole at 430, 390 and 360 px; not when it is over", await dryCheck(t),
-      { cut: [], said: Array(6).fill(true), look: [true, true, 400, true], label: "Exterior: Dusk, 5:21 PM · dry run. Open Exterior", off: "Exterior · Small hours · Cadence off · dry run", over: true });
+      { cut: [], said: Array(6).fill(true), look: [true, true, 400, true], label: "Exterior: Dusk, 5:21 PM · dry run. Open Exterior", off: "Exterior · Small hours · Cadence paused · dry run", over: true });
   },
   (t) => eq(t, "Exterior's starts of today and tonight stand at their own times in Station's timeline, before Tomorrow", lines(t).slice(0, lines(t).indexOf("Tomorrow")), woven(LINES)),
   (t) => {
@@ -2548,16 +2524,14 @@ BY_SCENE["both-lines"] = [...bothChecks, reachCheck,
     const got = t.sheets.slice(n).map(({ from, ...o }) => o), shown = t.card._sid;
     delete window.openCadenceSheet.storylines;
     b().click(); await t.settle();
-    const old = [t.sheets.length - n, t.card._sid, hero(t).name];
-    await press(t, "Station");
+    const old = [t.sheets.length - n, t.card._sid, txt(t.$(".toast"))];
     window.openCadenceSheet = undefined;
     b().click(); await t.settle();
     const gone = [location.hash, t.card._sid];
     window.openCadenceSheet = open;
-    await press(t, "Station");
     const o = (name, controls) => ({ tab: "today", storyline: "exterior", name, controls });
     eq(t, "a press opens the pop-up on Exterior's Today page, with what the card may do there", [got, shown], [[o("Exterior", "full"), o("Outside", "basic"), o("Outside", "none")], null]);
-    eq(t, "with a pop-up that takes no storyline, or none, the panel changes over instead", [old, gone], [[3, "exterior", "Dusk"], ["", "exterior"]]);
+    eq(t, "with a pop-up that takes no storyline, or none, the card says so and stays", [old, gone], [[3, null, "cadence-card does not open Exterior yet: see the README"], ["", null]]);
   },
   async (t) => {   // starts close together
     const a = hass.states[OTHER].attributes, d = a.date, at = (id, hhmm) => ({ ...a.timeline.find((r) => r.id === id), start: wall(d, hhmm), nominal: wall(d, hhmm) }), only = (h) => lines(t).filter((l) => /^\+(5|6|7|10):\d\d PM/.test(l)).slice(...h);
@@ -2583,12 +2557,12 @@ BY_SCENE["both-lines"] = [...bothChecks, reachCheck,
     await t.withOther({ timeline: [a.timeline[0], { ...a.timeline[1], kind: "asleep", pending: true, start: null, latest: wall(a.date, "20:00") }, { ...a.timeline[2], kind: "asleep", pending: true, start: null, nominal: wall(a.date, "17:30"), latest: null }], next: null }); got.waits = lines(t).filter((l) => /^\+(~|any)/.test(l));
     await t.withOther({ paused: switchedOff(false) }); got.off = lines(t).filter((l) => /^\+(5|6|10)/.test(l));
     await t.withOther({ paused: { since: wall(a.date, "17:00"), until: wall(a.date, "20:00") } }); got.until = lines(t).filter((l) => /^\+(5|6|10)/.test(l));   // (never so in the evening: to see that it goes by the time)
-    await t.withConfig({ storylines: [{ id: "exterior", show: "none" }] }); await t.push(); got.none = [count(), t.$$(".segs .seg").length];
-    await t.withConfig({ readonly: true }); got.readonly = [count(), t.$$(".k-mk button, .segs").length];
+    await t.withConfig({ storylines: [{ id: "exterior", show: "none" }] }); await t.push(); got.none = [count(), segs(t).length];
+    await t.withConfig({ readonly: true }); got.readonly = [count(), t.$$(".k-mk button").length];
     await t.withConfig({}); await t.push();
     eq(t, "no rows of a storyline that is not running, or that is on another day for a moment, or whose day cannot be read (Station's stay); a waiting start says so; what will not come while it is off says that, and what comes after it does not", got, {
       missing: 0, unavailable: 0, otherDay: 0, broken: [0, true, 1], waits: ["+any time | Exterior · Late", "+~6:13 PM | Exterior · Dark"],
-      off: ["+5:21 PM | Exterior · Dusk", "+6:13 PM | Exterior · Dark · Cadence off", "+10:30 PM | Exterior · Late · Cadence off"], until: ["+5:21 PM | Exterior · Dusk", "+6:13 PM | Exterior · Dark · Cadence off", "+10:30 PM | Exterior · Late"], none: [0, 2], readonly: [6, 0] });
+      off: ["+5:21 PM | Exterior · Dusk", "+6:13 PM | Exterior · Dark · Cadence paused", "+10:30 PM | Exterior · Late · Cadence paused"], until: ["+5:21 PM | Exterior · Dusk", "+6:13 PM | Exterior · Dark · Cadence paused", "+10:30 PM | Exterior · Late"], none: [0, 2], readonly: [6, 0] });
   },
   async (t) => {
     const h = t.card.hass, st = h.states[OTHER], a = st.attributes, d = a.date, rowsOn = (over) => a.timeline.map((r) => (r.id === "dark" ? { ...r, ...over } : r));
@@ -2624,7 +2598,7 @@ const unsaidEnd = async (t, read, sel) => {
 BY_SCENE["both-lane"] = [...bothChecks,
   async (t) => {
     eq(t, "Exterior in a dry run: the lane's names say so, small and quiet beside a bold one too, whole at 430, 390 and 360 px; not when it is over", await dryCheck(t),
-      { cut: [], said: Array(6).fill(true), look: [true, true, 400, true], label: "Exterior: Dusk, 5:21 PM · dry run. Open Exterior", off: "Exterior · Small hours · Cadence off · dry run", over: true });
+      { cut: [], said: Array(6).fill(true), look: [true, true, 400, true], label: "Exterior: Dusk, 5:21 PM · dry run. Open Exterior", off: "Exterior · Small hours · Cadence paused · dry run", over: true });
     await goTo(t, "00:20"); await t.withOther({ dry_run: true }); const top = lines(t)[0]; await goTo(t, "17:50");
     t.ok("... at the top of the lane as well", top === "+ | Exterior · Late · dry run", top);
   },
@@ -2684,28 +2658,33 @@ BY_SCENE["both-lane"] = [...bothChecks,
   },
 ];
 BY_SCENE["both-switch"] = [...bothChecks,
-  (t) => eq(t, "the switch stands at the top of the panel, on Station", [segs(t), t.$(".panel").firstElementChild === t.$(".segs"), t.$(".segs").getAttribute("role"), hero(t).name], [["[Station", "Exterior"], true, "group", "Daytime"]),
+  async (t) => {
+    const got = [segs(t), lastOf((await menuSays(t)).slice(0, -1)), hero(t).name], n = t.sheets.length; window.openCadenceSheet.storylines = true;
+    t.$(".tl button.mk").click(); delete window.openCadenceSheet.storylines; got.push(t.sheets.slice(n).map((o) => [o.tab, o.storyline]), t.card._sid);
+    await t.withConfig({ switch_storylines: undefined }); got.push((await menuSays(t)).filter((l) => /^Show/.test(l))); await t.withConfig({});
+    eq(t, "the menu shows Exterior where the card asks for that; a press on one of its starts opens its own pop-up; nothing of it in the menu by itself", got, [["[Station", "Exterior"], "Show Exterior | Dusk", "Daytime", [["today", "exterior"]], null, []]);
+  },
   async (t) => {
     const top = () => txt(t.$(".switch, .tiles")), was = top();
     fakeScroll(t); userScroll(t, 0);   // someone has scrolled Station's timeline
     await press(t, "Exterior"); await scrolled(t);
-    const got = [segs(t), hero(t), txt(t.$(".tpl-name")), marks(t).length, curRow(t), top() === was, centred(t)];
+    const got = [segs(t), hero(t), txt(t.$(".tl-tpl")), marks(t).length, curRow(t), top() === was, centred(t)];
     await press(t, "Station"); await scrolled(t);
     eq(t, "a press shows Exterior in the whole panel: hero, template, timeline, Now in its middle; the top of the card stays Station's", got, [["Station", "[Exterior"], { kick: "Cadence", name: "Dusk", bar: "5:21 PM to 6:13 PM" }, "Evenings", 0, "5:21 PM Dusk", true, true]);
-    eq(t, "and back", [segs(t), hero(t).name, txt(t.$(".tpl-name")), centred(t)], [["[Station", "Exterior"], "Daytime", "Weekday", true]);
+    eq(t, "and back", [segs(t), hero(t).name, txt(t.$(".tl-tpl")), centred(t)], [["[Station", "Exterior"], "Daytime", "Weekday", true]);
   },
   async (t) => {   // whose the commands are
-    const data = async (act) => (await sent(t, act)).map((c) => c.data), off = async () => { t.$(".offbtn").click(); said.push(await yes(t)); }, said = [], got = [];
+    const data = async (act) => (await sent(t, act)).map((c) => c.data), off = async () => { await choose(t, "Pause"); said.push(await yes(t)); }, said = [], got = [];
     for (const [name, X0] of [["Station", S], ["Exterior", X]]) { t.advance(1000); await press(t, name); got.push(await data(off)); await idle(t); await t.settle(); got.push(txt(t.$(".toast"))); X0.off = null; await t.push(); }
     await press(t, "Station");
-    eq(t, "each command names the storyline shown, and the first one's nothing; the prompt says which", [got, said], [[[{ command: "switch", mode: "off" }], "Cadence is off", [{ command: "switch", mode: "off", storyline: "exterior" }], "Cadence is off"],
-      ["Switch Cadence off for Station?", "Switch Cadence off for Exterior?"]]);
+    eq(t, "each command names the storyline shown, and the first one's nothing; the prompt says which", [got, said], [[[{ command: "switch", mode: "off" }], "Cadence is paused", [{ command: "switch", mode: "off", storyline: "exterior" }], "Cadence is paused"],
+      ["Pause Cadence for Station?", "Pause Cadence for Exterior?"]]);
   },
   async (t) => {   // the switch is pressed while a command waits for its answer
     t.advance(1000); t.card._toastMsg = null;
     await press(t, "Exterior");
     X.mute = true;
-    const n = await sent(t, async () => { t.$(".offbtn").click(); await yes(t); });
+    const n = await sent(t, async () => { await choose(t, "Pause"); await yes(t); });
     await press(t, "Station");
     t.advance(1000);
     S.last_command = { command: "switch", ok: true, message: "Station's own answer", at: new Date().toISOString() }; await t.push();
@@ -2718,16 +2697,16 @@ BY_SCENE["both-switch"] = [...bothChecks,
     t.advance(1000);
     await press(t, "Exterior");
     await t.withHass({ services: fieldsOf(FIELDS.filter((f) => f !== "storyline")) });
-    t.$(".offbtn").click(); await t.settle(); const cf = confirmEl(); await press(t, "Station"); cf.shadowRoot.querySelector(".cf-go").click(); await t.settle(); await t.until(() => !t.card._busy, 1000); await t.settle();
+    await choose(t, "Pause"); await t.settle(); const cf = confirmEl(); await press(t, "Station"); cf.shadowRoot.querySelector(".cf-go").click(); await t.settle(); await idle(t); await t.settle();
     const refused = txt(t.$(".toast"));
     await t.push();
     eq(t, "a command sent before the switch keeps its storyline and its answer, and the message says whose it is", [n.map((c) => c.data), waiting, heard, refused],
-      [[{ command: "switch", mode: "off", storyline: "exterior" }], [true, ""], "Exterior: Cadence is off", `Exterior: ${NO_FIELD}`]);
+      [[{ command: "switch", mode: "off", storyline: "exterior" }], [true, ""], "Exterior: Cadence is paused", `Exterior: ${NO_FIELD}`]);
   },
   async (t) => {   // a sheet that is open when the switch is pressed stays the one it was
     t.advance(1000);
     await press(t, "Exterior");
-    t.$(".tpl").click(); await t.settle();
+    await choose(t, "Switch template"); await t.settle();
     const el = sheetEl();
     await press(t, "Station");
     await el.updateComplete;
@@ -2737,7 +2716,7 @@ BY_SCENE["both-switch"] = [...bothChecks,
     await t.until(() => !sheetEl(), 4000); await t.settle();
     const heard = txt(t.$(".toast"));
     X.template_id = "ext_evenings"; await t.push();
-    t.$(".tpl:not(.awy)").click(); await t.settle();
+    await choose(t, "Switch template"); await t.settle();
     const first = txt(sheetEl().shadowRoot.querySelector(".sh-title")); sheetEl().remove();
     eq(t, "the template sheet stays Exterior's to the end: title, list, command, answer", [got, cmd, heard, first], [["Today's template · Exterior", ["Evenings", "Lights off tonight"]],
       [{ command: "template", template_id: "ext_dark", fade_minutes: 0, storyline: "exterior" }], "Exterior: Switched to Lights off tonight", "Today's template · Station"]);
@@ -2753,75 +2732,67 @@ BY_SCENE["both-switch"] = [...bothChecks,
     eq(t, "the zones open and close under it, and Exterior is still chosen", [open, back], [[true, "Daytime · Light"], [false, "Dusk"]]);
     eq(t, "opened again, the card is back on Station", [segs(t), hero(t).name], [["[Station", "Exterior"], "Daytime"]);
   },
-  async (t) => {   // the keyboard stays where it was
-    const at = () => { const a = t.panel.activeElement; return a ? `${a.className.trim()} ${txt(a)}` : null; }, by = async (el) => { el.focus(); el.click(); await t.settle(); }, got = {}, st = hass.states;
-    const { [OTHER]: _, ...gone } = st;
-    await t.withHass({ states: gone });
-    await by(seg(t, "Exterior")); got.toMissing = [txt(t.$(".hero .h-name")), at()];
-    await by(seg(t, "Station")); got.back = at();
-    await by(seg(t, "Exterior")); await t.push(); got.returns = [hero(t).name, at()];
-    await t.withHass({ states: gone }); got.stops = at();
-    await t.push(); await press(t, "Station");
-    await by(marks(t)[3].querySelector("button.mk")); got.mark = [t.card._sid, at()];
-    t.panel.activeElement?.blur(); await press(t, "Station"); await t.push(); got.none = at();
-    eq(t, "a key press on the switch keeps the keyboard on the half pressed, to and from a storyline that is not running; one on a marker line brings it to the switch; nothing takes it unasked", got,
-      { toMissing: ["Exterior is not running", "seg on Exterior"], back: "seg on Station", returns: ["Dusk", "seg on Exterior"], stops: "seg on Exterior", mark: ["exterior", "seg on Exterior"], none: null });
+  async (t) => {   // one that is not running
+    const { [OTHER]: _, ...gone } = hass.states, got = [];
+    await press(t, "Exterior"); got.push(t.panel.activeElement?.className.trim());
+    await t.withHass({ states: gone }); got.push(txt(t.$(".hero .h-name")), pillOf(t), await menuSays(t));
+    await press(t, "Station"); got.push(hero(t).name); await t.push();
+    eq(t, "the keyboard is on the button after a change; a storyline that is not running has the way back to Station, and nothing else", got, ["p-more", "Exterior is not running", "Actions", ["Show Station | Daytime"], "Daytime"]);
   },
   async (t) => {   // left while a command waits for its answer
     t.advance(1000);
     await press(t, "Exterior");
     X.mute = true;
-    await sent(t, async () => { t.$(".offbtn").click(); await yes(t); });
+    await sent(t, async () => { await choose(t, "Pause"); await yes(t); });
     const waiting = t.card._busy, host = t.card.parentNode;
     t.card.remove(); host.appendChild(t.card); await t.settle();
     X.mute = false;
-    const got = [waiting, t.$(".offbtn").disabled, t.card._busy];
-    await press(t, "Exterior"); got.push(t.$(".offbtn").disabled);
+    const got = [waiting, t.card._busy];
+    await press(t, "Exterior"); got.push(t.$(".panel .p-go")?.disabled);
     await press(t, "Station"); await t.push();
-    eq(t, "a view left while a command waits comes back with its buttons on, both storylines'", got, [true, false, false, false]);
+    eq(t, "a view left while a command waits comes back with its buttons on, both storylines'", got, [true, false, false]);
   },
   async (t) => {   // a readonly card, one named storyline, controls on the list
     const got = {}; X.off = switchedOff(false); await t.push();
-    await t.withConfig({ readonly: true }); got.readonly = t.$$(".segs").length;
-    await t.withConfig({ storylines: undefined, storyline: "exterior" }); got.alone = t.$$(".segs").length;
-    await t.withConfig({ storylines: [] }); got.empty = t.$$(".segs").length;
+    await t.withConfig({ readonly: true }); got.readonly = segs(t).length;
+    await t.withConfig({ storylines: undefined, storyline: "exterior" }); got.alone = segs(t).length;
+    await t.withConfig({ storylines: [] }); got.empty = segs(t).length;
     await t.withConfig({ name: undefined, storylines: [{ id: "exterior", name: "Outside", controls: "basic" }] }); got.names = segs(t);
-    await press(t, "Outside"); got.basic = [!!t.$(".offbtn"), !!t.$(".skips"), t.$(".tpl")?.tagName || null];
-    await press(t, "Cadence"); got.first = [!!t.$(".offbtn"), !!t.$(".skips"), t.$(".tpl")?.tagName || null];
+    await press(t, "Outside"); got.basic = (await menuSays(t)).map((l) => l.split(" | ")[0]);
+    await press(t, "Cadence"); got.first = (await menuSays(t)).map((l) => l.split(" | ")[0]);
     await t.withConfig({}); await t.push();
-    eq(t, "no switch on a readonly card, nor with one storyline; names from the config; `controls` holds for the one it is given for", got, { readonly: 0, alone: 0, empty: 0, names: ["[Cadence", "Outside"], basic: [true, false, null], first: [true, true, "BUTTON"] });   // (Exterior is off here, so no start of a chapter)
+    eq(t, "a readonly card can show the other too, a card of one storyline cannot; names from the config; `controls` holds for the one it is given for", got, { readonly: 2, alone: 1, empty: 1, names: ["[Cadence", "Outside"],
+      basic: ["(Skip chapter", "(Hold chapter", "(Pause", "Show Cadence", "(More"], first: ["Skip chapter", "(Hold chapter", "Pause", "Switch template", "Away", "Show Outside", "(More"] });   // (Exterior is paused here)
   },
 ];
 BY_SCENE["both-off"] = [...bothChecks,
   (t) => {
-    const s = t.$(".segs"), below = t.$(".strip, .harness-none") || t.$(".zones");
-    eq(t, "Station is switched off: the switch between the two stands above the strip (or under the tiles), the zones are open", [segs(t), before(s, below), s.getBoundingClientRect().bottom <= below.getBoundingClientRect().top + 1, !!t.$(".panel"), t.$(".wrap").classList.contains("zopen"), flags.tiles ? "" : txt(t.$(".strip .s-text"))],
-      [["[Station", "Exterior"], true, true, false, true, flags.tiles ? "" : "Station Cadence off"]);
+    eq(t, "Station is paused: its strip, with the button; the zones are open", [segs(t), !!t.$(".panel"), t.$(".wrap").classList.contains("zopen"), txt(t.$(".strip .s-text")), pillOf(t, ".strip")], [["[Station", "Exterior"], false, true, "Station Cadence paused", "Resume +"]);
   },
   async (t) => {
     await press(t, "Exterior"); await scrolled(t);
     const z = t.$(".zones"), p = t.$(".panel").getBoundingClientRect();
-    const got = [segs(t), hero(t).name, t.$$(".segs").length, z.hasAttribute("inert"), t.$(".wrap").classList.contains("zopen"), centred(t), flags.tiles ? "" : txt(t.$(".strip .s-text"))], seen = p.height > 300 && (!!flags.tiles || t.$(".strip").getBoundingClientRect().height > 40);
-    if (!flags.tiles) { const n = t.sheets.length; t.$(".strip").click(); got.push(Object.keys(lastOf(t.sheets.slice(n)) || {}).join()); }
+    const got = [segs(t), hero(t).name, z.hasAttribute("inert"), t.$(".wrap").classList.contains("zopen"), centred(t), txt(t.$(".strip .s-text"))], seen = p.height > 240 && t.$(".strip").getBoundingClientRect().height > 40;
+    { const n = t.sheets.length; t.$(".strip").click(); got.push(Object.keys(lastOf(t.sheets.slice(n)) || {}).join()); }
     t.advance(1000);
-    const off = (await sent(t, async () => { t.$(".panel .offbtn").click(); await yes(t); })).map((c) => c.data); await idle(t); await t.settle();
+    const off = (await sent(t, async () => { await choose(t, "Pause"); await yes(t); })).map((c) => c.data); await idle(t); await t.settle();
     const both = [offPanel(t).name, offPanel(t).why];
     X.off = null; await t.push();
-    if (!flags.tiles) {   // Station's own switch, in the strip, while Exterior shows
-      t.advance(1000); const n = t.sheets.length, on = (await sent(t, () => t.$(".strip .offbtn").click())).map((c) => c.data); await idle(t); await t.settle();
+    {   // Station's own switch, in the strip, while Exterior shows
+      t.advance(1000); const n = t.sheets.length, on = (await sent(t, () => t.$(".strip .p-go").click())).map((c) => c.data); await idle(t); await t.settle();
       const now = [S.off, t.sheets.length - n, segs(t), txt(t.$(".toast"))]; S.off = switchedOff(false); await t.push();
-      eq(t, "Switch on in the strip is Station's though Exterior shows, and opens nothing", [on, now], [[{ command: "switch", mode: "on" }], [null, 0, ["Station", "[Exterior"], "Station: Cadence is on"]]);
+      eq(t, "Resume in the strip is Station's though Exterior shows, and opens nothing", [on, now], [[{ command: "switch", mode: "on" }], [null, 0, ["Station", "[Exterior"], "Station: Cadence is running"]]);
     }
     await press(t, "Station");
-    eq(t, "Exterior's panel can be shown all the same, the zones folded, the strip still Station's and opening Station's pop-up", got, [["Station", "[Exterior"], "Dusk", 1, true, false, true, flags.tiles ? "" : "Station Cadence off", ...(flags.tiles ? [] : ["tab,from"])]);
+    eq(t, "Exterior's panel can be shown all the same, the zones folded, the strip still Station's and opening Station's pop-up", got, [["Station", "[Exterior"], "Dusk", true, false, true, "Station Cadence paused", "tab,from"]);
     t.ok("... with the room it needs", seen, p.height);
-    eq(t, "its commands are Exterior's; with both off its panel says so", [off, both], [[{ command: "switch", mode: "off", storyline: "exterior" }], ["Exterior", "Cadence is off"]]);
+    eq(t, "its commands are Exterior's; with both off its panel says so", [off, both], [[{ command: "switch", mode: "off", storyline: "exterior" }], ["Exterior", "Cadence is paused"]]);
     eq(t, "and back to the zones", [!!t.$(".panel"), t.$(".wrap").classList.contains("zopen")], [false, true]);
   },
   async (t) => {   // the wide tile, which does not swap while Station is off
     if (!flags.tiles) return;
     const tile = () => { const w = t.$(".tile.wide"), seen = [...w.querySelectorAll(".face")].filter((f) => f.getAttribute("aria-hidden") === "false"); return [seen.map((f) => txt(f.querySelector(".t-name"))).join(), w.getAttribute("aria-label"), w.classList.contains("flip")]; };
-    const got = {}, says = ["Station", "Station, Cadence off. Open Cadence", true];
+    const got = {}, says = ["Station", "Station, Cadence paused. Open Cadence", true];
     got.station = tile();
     await press(t, "Exterior"); got.exterior = tile();
     const n = t.sheets.length; t.$(".tile.wide").click(); await t.settle();
@@ -2834,9 +2805,8 @@ BY_SCENE["both-off"] = [...bothChecks,
       { station: says, exterior: says, press: [["tab,from"], "exterior"], zones: [true, false, true], missing: ["Station", "Station, Status sensor not found. Open Cadence", true] });
   },
   async (t) => {   // Station's Away, pressed in the strip while Exterior shows
-    if (flags.tiles) return;
     await press(t, "Exterior");
-    t.$(".awaybtn").click(); await t.settle();
+    await choose(t, "Away", ".strip"); await t.settle();
     const el = sheetEl("away"), title = txt(el.shadowRoot.querySelector(".sh-title"));
     el.shadowRoot.querySelector(".item.auto").click(); await el.updateComplete;
     el.shadowRoot.querySelectorAll(".chip")[2].click(); await el.updateComplete;
@@ -2844,37 +2814,31 @@ BY_SCENE["both-off"] = [...bothChecks,
     t.advance(1000);
     const add = (await sent(t, () => el.shadowRoot.querySelector(".opt.now").click())).map((c) => c.data);
     el.remove(); S.periods = []; await t.push(); await press(t, "Station");
-    eq(t, "Away promises no change of the lights before Cadence is back on", says, ["Away from now until the end of today. Lights change once Cadence is back on and the building has been quiet for 60 min.", "Away from now until the end of today. Lights change once the building has been quiet for 60 min."]);
+    eq(t, "Away promises no change of the lights before Cadence is back on", says, ["Away from now until the end of today. Lights change once Cadence has resumed and the building has been quiet for 60 min.", "Away from now until the end of today. Lights change once the building has been quiet for 60 min."]);
     eq(t, "the strip's Away is Station's, whichever storyline shows", [title, add], ["Away mode · Station", [{ command: "away", action: "add", start: today0, end: today0 }]]);
   },
   async (t) => {
     await t.withConfig({ panel_only: true });
-    const got = [[segs(t), txt(t.$(".strip .s-text")), !!t.$(".panel")]];
-    await press(t, "Exterior"); got.push([segs(t), hero(t).name, !!t.$(".strip")]);
-    await t.withConfig({ panel_only: true, readonly: true }); got.push(txt(t.$(".wrap")));
-    await t.withConfig({}); await t.push();
-    eq(t, "a panel_only card keeps the switch between the two while Station is off; a readonly one shows nothing then, as ever", got, [[["[Station", "Exterior"], "Station Cadence off", false], [["Station", "[Exterior"], "Dusk", false], ""]);
+    const got = [txt(t.$(".wrap"))];
+    await t.withConfig({}); await press(t, "Exterior"); await t.withConfig({}); await t.push();
+    eq(t, "a panel_only card shows nothing while Station is paused, as ever", got, [""]);
   },
 ];
 BY_SCENE["both-hold"] = [...bothChecks, reachCheck,
   async (t) => {
-    const got = [segs(t)];
-    await press(t, "Exterior"); got.push(segs(t), hero(t).kick, holdBox(t).what);
-    S.hold = true; await t.push(); got.push(segs(t));
-    await press(t, "Station"); got.push(segs(t));
-    X.off = switchedOff(false); await t.push(); got.push(segs(t));
+    const got = [holdLine(t)];
+    await press(t, "Exterior"); got.push(holdLine(t), hero(t).kick, holdBox(t).what);
+    S.hold = true; await t.push(); got.push(holdLine(t).map((l) => l.split(" · ")[0]));
+    await press(t, "Station"); X.off = switchedOff(false); await t.push(); got.push(holdLine(t));
     X.off = null; S.hold = false; await t.push();
-    eq(t, "a dot on the half not shown while that storyline is on hold, in words for a screen reader; none on the one shown, nor for one that is off", got, [["[Station", "Exterior * (Exterior, paused)"], ["Station", "[Exterior"], "Cadence · paused", "Lamp A changed at a wall control",
-      ["Station * (Station, paused)", "[Exterior"], ["[Station", "Exterior * (Exterior, paused)"], ["[Station", "Exterior"]]);
-    const d = t.$(".segs .held");
-    t.ok("the dot is the hold's amber", !!d && look(d).backgroundColor === paint(t.$(".segs"), "var(--cad-hold)"), d && look(d).backgroundColor);
+    eq(t, "a line says that the storyline not shown was changed by hand; none for the one shown, nor for one that is paused", got, [["Exterior was changed by hand · 2 h 30 min left"], [], "Cadence · by hand", "Lamp A changed at a wall control", ["Station was changed by hand"], []]);
   },
   async (t) => {
     t.advance(1000);
     await press(t, "Exterior");
-    const got = (await sent(t, () => t.$(".h-resume").click())).map((c) => c.data); await idle(t);
+    const got = (await sent(t, () => t.$(".h-top .pill.amber .p-go").click())).map((c) => c.data); await idle(t);
     X.hold = true; S.hold = true; t.advance(1000); await t.push(); await press(t, "Station");
-    const first = (await sent(t, () => t.$(".h-resume").click())).map((c) => c.data); await idle(t); await t.push();
+    const first = (await sent(t, () => t.$(".h-top .pill.amber .p-go").click())).map((c) => c.data); await idle(t); await t.push();
     eq(t, "Resume is for the storyline shown", [got, first], [[{ command: "resume", storyline: "exterior" }], [{ command: "resume" }]]);
   },
 ];
@@ -2882,7 +2846,7 @@ const holdLine = (t) => t.$$(".o-hold").map((e) => txt(e.querySelector("span")))
 BY_SCENE["both-hold"].push(
   async (t) => {   // a readonly card, as on a wall tablet
     S.last_command = X.last_command = null; await goTo(t, "20:00");   // (the checks before moved the clock on)
-    const got = [holdLine(t)], a = hass.states[OTHER].attributes;   // the switch's dot says it on a phone
+    const got = [holdLine(t)], a = hass.states[OTHER].attributes;
     await t.withConfig({ readonly: true, storylines: [{ id: "exterior", show: "lane", controls: "none" }] }); await t.push();
     got.push(holdLine(t), t.$$("button").filter((b) => look(b).display !== "none" && look(b).pointerEvents !== "none").map(txt));
     const b = t.$(".o-hold button"), size = b.getBoundingClientRect(), fits = inside(t.$(".o-hold"), t.$(".hero"));
@@ -2892,19 +2856,19 @@ BY_SCENE["both-hold"].push(
     await t.withOther({ dry_run: true }); got.push(holdLine(t));
     await t.withOther(null); got.push(holdLine(t));
     await t.withConfig({ readonly: true, storylines: [{ id: "exterior", show: "none" }] }); await t.push(); got.push(holdLine(t));
-    eq(t, "on a readonly card one line says Exterior is paused, whatever its controls and what is shown of it, with a Resume, the only thing to press but for the start of the next chapter; it counts down, and says a dry run; gone when it is off or not running", got,
-      [[], ["Exterior is paused · 2 h 30 min left"], ["Resume", "Skip to Nightlight"], ["Exterior is paused · 2 h 29 min left"], ["Exterior is paused"], [], ["Exterior is paused · 2 h 30 min left · dry run"], [], ["Exterior is paused · 2 h 30 min left"]]);
+    eq(t, "on a readonly card one line says Exterior is paused, whatever its controls and what is shown of it, with a Resume, the only thing to press but for the action button; it counts down, and says a dry run; gone when it is off or not running", got,
+      [["Exterior was changed by hand · 2 h 30 min left"], ["Exterior was changed by hand · 2 h 30 min left"], ["Actions", "Resume"], ["Exterior was changed by hand · 2 h 29 min left"], ["Exterior was changed by hand"], [], ["Exterior was changed by hand · 2 h 30 min left · dry run"], [], ["Exterior was changed by hand · 2 h 30 min left"]]);
     t.ok("its Resume is 40 px high, says whose it is, and the line stands inside the panel", size.height >= 40 && b.getAttribute("aria-label") === "Resume Exterior" && fits, [size.height, b.getAttribute("aria-label"), fits]);
     await t.withConfig({}); await t.push();
   },
   async (t) => {   // whose Resume is whose
     await t.withConfig({ readonly: true });
     t.advance(1000); S.hold = true; await t.push();
-    const first = await sent(t, () => t.$(".h-top .h-resume").click()); await idle(t); await t.settle();
-    const left = [holdLine(t).length, !!t.$(".h-top .h-resume")];
+    const first = await sent(t, () => t.$(".h-top .pill.amber .p-go").click()); await idle(t); await t.settle();
+    const left = [holdLine(t).length, !!t.$(".h-top .pill.amber .p-go")];
     t.advance(1000);
     await t.withHass({ services: fieldsOf(FIELDS.filter((f) => f !== "storyline")) });
-    const n = t.calls.length; t.$(".o-hold button").click(); await t.settle(); await t.until(() => !t.card._busy, 1000); await t.settle();
+    const n = t.calls.length; t.$(".o-hold button").click(); await t.settle(); await idle(t); await t.settle();
     const refused = [t.calls.length - n, holdLine(t).length, txt(t.$(".toast"))];
     await t.push(); t.advance(1000);
     const theirs = await sent(t, () => t.$(".o-hold button").click()); await idle(t); await t.settle();
@@ -2914,7 +2878,7 @@ BY_SCENE["both-hold"].push(
       [[RESUME_CALL], [1, false], [0, 1, `Exterior: ${NO_FIELD}`], [EXT_RESUME], [0, "Exterior: Hold released"]]);
   });
 BY_SCENE["both-small"] = [...bothChecks,
-  (t) => eq(t, "at 2:00 AM: last night's Small hours, then today's and tonight's", lines(t).slice(0, lines(t).indexOf("Tomorrow")), ["12:00 AM | Nightlight | since 12:00 AM · 5 h left", "12:22 AM | Motion · Lobby Occupancy, lights on", "12:23 AM | Changed by hand · paused", "+1:00 AM | Exterior · Small hours", "Now",
+  (t) => eq(t, "at 2:00 AM: last night's Small hours, then today's and tonight's", lines(t).slice(0, lines(t).indexOf("Tomorrow")), ["12:00 AM | Nightlight | since 12:00 AM · 5 h left", "12:22 AM | Motion · Lobby Occupancy, lights on", "12:23 AM | Changed by hand", "+1:00 AM | Exterior · Small hours", "Now",
     "7:00 AM | Morning | 1 h 30 min · 20 min fade", "7:42 AM | Sunrise", "+7:42 AM | Exterior · Daytime: all off", "8:30 AM | Daytime | 10 h · 10 min fade", "4:45 PM | Sunset", "+5:33 PM | Exterior · Dusk", "+6:13 PM | Exterior · Dark", "6:30 PM | Evening | 4 h 30 min · 20 min fade", "+10:30 PM | Exterior · Late", "~11:00 PM | Nightlight | on a sensor · 11:00 PM to 11:55 PM", "+1:00 AM | Exterior · Small hours"]),
   async (t) => {
     await t.withConfig({ storylines: [{ id: "exterior", show: "lane" }] });
@@ -3072,7 +3036,7 @@ const covered = (t) => {
   return bad;
 };
 const headFaults = (t) => {
-  const h = t.$(".tk-head"), bad = [], b = h?.getBoundingClientRect(), top = Math.max(...t.$$(".tl-left > *, .tl-head .skips > *").map((e) => e.getBoundingClientRect().bottom)), tl = t.$(".tl").getBoundingClientRect(), p = t.$(".panel").getBoundingClientRect();
+  const h = t.$(".tk-head"), bad = [], b = h?.getBoundingClientRect(), top = Math.max(...t.$$(".tl-left > *").map((e) => e.getBoundingClientRect().bottom)), tl = t.$(".tl").getBoundingClientRect(), p = t.$(".panel").getBoundingClientRect();
   if (!h) return ["no heading"];
   const w = ink(h);
   if (h.closest(".tl") || h.previousElementSibling !== t.$(".tl-head") || h.nextElementSibling !== t.$(".tl")) bad.push("not between the Today line and the timeline");
@@ -3122,8 +3086,8 @@ BY_SCENE["both-track"] = [...trackChecks,
     window.openCadenceSheet.storylines = true; b()[3].click(); delete window.openCadenceSheet.storylines;
     const got = t.sheets.slice(n).map(({ from, ...o }) => o);
     b()[3].click(); await t.settle();
-    const old = [t.card._sid, t.$(".track, .tk-head")?.className ?? null]; await press(t, "Station");
-    eq(t, "a press opens Exterior's Today page, or its panel, which has no track, while the pop-up cannot", [got, old], [[{ tab: "today", storyline: "exterior", name: "Exterior", controls: "full" }], ["exterior", null]]);
+    const old = [t.card._sid, t.sheets.length - n];
+    eq(t, "a press opens Exterior's Today page, and nothing while the pop-up cannot", [got, old], [[{ tab: "today", storyline: "exterior", name: "Exterior", controls: "full" }], [null, 1]]);
     // the target takes in the dot
     const r = trackRows(t)[3], d = () => mid(r.querySelector(".track b")); r.scrollIntoView({ block: "center" });
     t.ok("... on its dot as well", t.panel.elementFromPoint(...d())?.closest("button.mk") === b()[3], t.panel.elementFromPoint(...d())?.className);
@@ -3207,7 +3171,7 @@ BY_SCENE["both-track-long"] = [...trackChecks,
     const got = await atWidths(t, () => trackRows(t).map((r) => { const n = r.querySelector(".tk-n"); return [n.scrollWidth > n.clientWidth, look(n).textOverflow]; }));
     t.ok("a long name ends in ..., a short one is whole", WIDTHS.every((w) => got[w].filter(([c, o]) => c && o === "ellipsis").length >= 2 && got[w].some(([c]) => !c)), got);
     await t.withOther({ dry_run: true, paused: switchedOff(true, "07:42") });
-    const head = await atWidths(t, () => [...headFaults(t), ...[...t.$$(".tk-s")].filter((e) => !/dry run · Cadence off until 7:42 AM$/.test(txt(e)))]);
+    const head = await atWidths(t, () => [...headFaults(t), ...[...t.$$(".tk-s")].filter((e) => !/dry run · Cadence paused until 7:42 AM$/.test(txt(e)))]);
     await t.push();
     t.ok("a long storyline name gives way in the heading, not what is so of it", none(head) && heading(t).startsWith("Exterior, car park and paths"), head);
   },
@@ -3222,7 +3186,7 @@ BY_SCENE["both-track-two"] = [...trackChecks,
     await t.withHass({ states: { ...st, [OTHER]: { ...st[OTHER], state: "unavailable", attributes: {} } } });
     const one = [heading(t), trackCells(rows(t)[0]).length, trackFaults(t), t.$$(".brace").length];
     await t.push();
-    t.ok("the heading names them in the tracks' order, each with what is so of it", same(got[0], ["Exterior · dry run", "Garden · paused"]) && none(got[1]), got);
+    t.ok("the heading names them in the tracks' order, each with what is so of it", same(got[0], ["Exterior · dry run", "Garden · by hand"]) && none(got[1]), got);
     eq(t, "one that is not running takes its track and its name with it, and the other's stands at the right", one, ["Garden", 1, [], 0]);
   },
 ];
@@ -3254,27 +3218,27 @@ BY_SCENE["both-track-dry"] = [...trackChecks,
     await t.withOther({ paused: switchedOff(false) }); got.push(heading(t));
     await t.withOther({ paused: switchedOff(true, "07:42"), hold: { active: true, since: null, until: null, reason: "" } }); got.push(heading(t));
     await t.withOther({ dry_run: false }); got.push(heading(t)); await t.push();
-    eq(t, "more than one thing is said one after the other; switched off it is not paused", got, ["Exterior · dry run · paused", "Exterior · dry run · Cadence off", "Exterior · dry run · Cadence off until 7:42 AM", "Exterior"]);
+    eq(t, "more than one thing is said one after the other; switched off it is not paused", got, ["Exterior · dry run · by hand", "Exterior · dry run · Cadence paused", "Exterior · dry run · Cadence paused until 7:42 AM", "Exterior"]);
   },
 ];
 BY_SCENE["both-track-hold"] = [...trackChecks,
   async (t) => {
     const got = [heading(t)]; X.hold = false; await t.push(); got.push(heading(t)); X.hold = true; await t.push(); got.push(heading(t));
-    eq(t, "on hold the heading says paused, and no more once it is over", got, ["Exterior · paused", "Exterior", "Exterior · paused"]);
+    eq(t, "on hold the heading says by hand, and no more once it is over", got, ["Exterior · by hand", "Exterior", "Exterior · by hand"]);
     await t.withConfig({ readonly: true, panel_only: true }); const fits = await atWidths(t, () => [...headFaults(t), ...trackFaults(t)], [343, 415]), line = holdLine(t);
     await t.withConfig({}); await t.push();
-    t.ok("on a readonly card the line with its Resume stands in the panel as before", same(line, ["Exterior is paused · 2 h 30 min left"]) && none(fits), [line, fits]);
+    t.ok("on a readonly card the line with its Resume stands in the panel as before", same(line, ["Exterior was changed by hand · 2 h 30 min left"]) && none(fits), [line, fits]);
   },
 ];
 BY_SCENE["both-track-off"] = BY_SCENE["both-track-offtoday"] = [...trackChecks.filter((c) => c !== reachCheck),
-  (t) => eq(t, "Exterior is switched off: the track stops at Now; what would still have started stays in the list, its dot without a line", [heading(t), tracks(t).slice(-12)], [TRACK === "off" ? "Exterior · Cadence off" : "Exterior · Cadence off until 7:42 AM", ["5:21 PM *Dusk", "6:13 PM *Dark", "6:30 PM Dark", "Now -", "10:30 PM o-", "~11:00 PM -", "1:00 AM o-", "Tomorrow -", "12:00 AM -", "7:00 AM -", "8:30 AM -", "6:30 PM -"]]),
+  (t) => eq(t, "Exterior is switched off: the track stops at Now; what would still have started stays in the list, its dot without a line", [heading(t), tracks(t).slice(-12)], [TRACK === "off" ? "Exterior · Cadence paused" : "Exterior · Cadence paused until 7:42 AM", ["5:21 PM *Dusk", "6:13 PM *Dark", "6:30 PM Dark", "Now -", "10:30 PM o-", "~11:00 PM -", "1:00 AM o-", "Tomorrow -", "12:00 AM -", "7:00 AM -", "8:30 AM -", "6:30 PM -"]]),
   (t) => {
     const by = (s, i = 0) => trackRows(t).filter((r) => entriesOf(r).startsWith(s))[i], bg = look(t.$(".panel")).backgroundColor, faded = (e, c = look(e).color) => { let o = 1; for (let p = e; p && !p.matches(".row"); p = p.parentElement) o *= +look(p).opacity; return over(rgba(c).slice(0, 3).join(", ").replace(/^(.*)$/, `rgba($1, ${o})`), bg); };
     const read = ["Late", "Small"].flatMap((n) => [".tk-n", ".tk-t"].map((q) => contrast(faded(trackRows(t).filter((r) => entriesOf(r).startsWith(n)).pop().querySelector(q)), bg)));
     const ring = by("Late").querySelector(".track b"), inks = contrast(faded(ring, paint(ring, "var(--l)")), bg), full = contrast(paint(ring, "var(--l)"), bg);
     t.ok("... its name and time can be read as well as any grey entry's (4.5:1 or more), and it is told apart by a fainter ring with no line; not a word more in the row: the heading says why", read.length === 4 && read.every((c) => c >= 4.5) && inks < full - 0.8 && !by("Late").querySelector(".track i")
       && entriesOf(by("Late")) === "Late" && !/off/.test(txt(by("Late"))), [read, inks, full, txt(by("Late"))]);
-    eq(t, "... and to a screen reader as a line says it", by("Late").querySelector(".mk").getAttribute("aria-label"), "Exterior: Late, 10:30 PM · Cadence off. Open Exterior");
+    eq(t, "... and to a screen reader as a line says it", by("Late").querySelector(".mk").getAttribute("aria-label"), "Exterior: Late, 10:30 PM · Cadence paused. Open Exterior");
   },
 ];
 BY_SCENE["both-track-yesterday"] = [...trackChecks.filter((c) => c !== reachCheck),
@@ -3304,7 +3268,7 @@ BY_SCENE["both-track-small"] = [...trackChecks,
     await t.withOther({ paused: { since: wall(today0, "01:30"), until: wall(today0, "07:42") } });
     const got = [heading(t), tracks(t).slice(3, 8), tracks(t).slice(-8), trackRows(t).filter((r) => r.matches(".gone")).length, trackRows(t)[2].querySelector(".mk").getAttribute("aria-label")];
     await t.push();
-    eq(t, "off until 7:42 AM: nothing of Small hours past Now, and from 7:42 AM on the day is drawn as ever, for it comes back then", got, ["Exterior · Cadence off until 7:42 AM", ["1:00 AM *Small", "Now -", "7:00 AM -", "7:42 AM -", "7:42 AM o(off)..."], NIGHT, 0, "Exterior: Dusk, 5:33 PM. Open Exterior"]);
+    eq(t, "off until 7:42 AM: nothing of Small hours past Now, and from 7:42 AM on the day is drawn as ever, for it comes back then", got, ["Exterior · Cadence paused until 7:42 AM", ["1:00 AM *Small", "Now -", "7:00 AM -", "7:42 AM -", "7:42 AM o(off)..."], NIGHT, 0, "Exterior: Dusk, 5:33 PM. Open Exterior"]);
   },
 ];
 BY_SCENE["both-track-missing"] = [
@@ -3358,7 +3322,7 @@ BY_SCENE["both-hide"] = [...trackChecks,
     const got = {}, re = /occupied/i;
     for (const show of ["track", "lines", "lane"]) { await t.withConfig({ storylines: [{ ...CONFIG.storylines[0], show }] }); got[show] = [saying(t.$(".panel"), re), marks(t).length]; }
     await t.withConfig({}); await press(t, "Exterior");
-    got.own = [saying(t.$(".hero"), re), saying(t.$(".tl"), re), hero(t).name, t.$$(".h-var, .tl .var").length, txt(t.$(".tpl-name")), txt(t.$(".h-text"))];
+    got.own = [saying(t.$(".hero"), re), saying(t.$(".tl"), re), hero(t).name, t.$$(".h-var, .tl .var").length, txt(t.$(".tl-tpl")), txt(t.$(".h-text"))];
     got.next = [holdThenOf(t), curRow(t)];
     await press(t, "Station");
     eq(t, "the words stand nowhere: not in lines or a lane, not in Exterior's own panel, its hero, chips or timeline; its template keeps its name", got,
@@ -3439,8 +3403,8 @@ const station = async (t, name) => {
 const holdThenOf = (t) => txt(t.$(".hb-then"));
 BY_SCENE["ext-hide"] = [...extChecks.slice(1),
   (t) => eq(t, "on hold: the chapter, the reason that names its look's scene, what comes next; no look, and no separator without a word", [hero(t), holdBox(t), t.$$(".h-var").length, txt(t.$(".face.cad .s-name, .face.cad .t-name"))],
-    [{ kick: "Cadence · paused", name: "Dark", bar: "6:13 PM to 10:30 PM" }, { kick: "Cadence · paused", what: "The lights of Dark were changed by hand", line: "Paused since 7:40 PM · carries on in 2 h 30 min", then: "Then Late starts at 10:30 PM" }, 0, "Dark"]),
-  (t) => eq(t, "every row of the day, tonight and tomorrow", lines(t).map((l) => l.split(" | ")[1] || l).filter((l) => !/^(Now|Tomorrow|Sun)/.test(l)), ["Small hours", "Daytime: all off", "Dusk", "Dark", "Changed by hand · paused until 10:30 PM", "Late", "Small hours", "Daytime: all off", "Dusk", "Dark", "Late"]),
+    [{ kick: "Cadence · by hand", name: "Dark", bar: "6:13 PM to 10:30 PM" }, { kick: "Cadence · by hand", what: "The lights of Dark were changed by hand", line: "Since 7:40 PM · carries on in 2 h 30 min", then: "Then Late starts at 10:30 PM" }, 0, "Dark"]),
+  (t) => eq(t, "every row of the day, tonight and tomorrow", lines(t).map((l) => l.split(" | ")[1] || l).filter((l) => !/^(Now|Tomorrow|Sun)/.test(l)), ["Small hours", "Daytime: all off", "Dusk", "Dark", "Changed by hand · until 10:30 PM", "Late", "Small hours", "Daytime: all off", "Dusk", "Dark", "Late"]),
   (t) => { const got = saying(t.$(".panel"), /occupied/i); eq(t, "the words stand in the template's name alone, which is what one picks by", [...new Set(got.map((s) => s.match(/unoccupied night/i)?.[0]))], ["Unoccupied night"]); },
   async (t) => {   // a scene that was pressed at a keypad
     const a = t.attrs, said = async (reason) => { await t.withAttrs({ hold: { ...a.hold, reason } }); return holdBox(t).what; };
@@ -3474,7 +3438,7 @@ BY_SCENE["ext-hide"] = [...extChecks.slice(1),
     X.hold = true; await goTo(t, "20:00");
     const a = t.attrs; await t.withAttrs({ hold: { active: false }, timeline: a.timeline.map((r) => (r.id === "late" ? { ...r, kind: "asleep", pending: true, start: null, latest: null } : r)), next: { ...a.next, pending: true } });
     got.push(cut(t, "6:13 PM", 1)); await t.push();
-    t.$(".tpl").click(); await t.settle(); const el = sheetEl("templates"), items = [...el.shadowRoot.querySelectorAll(".it-name")].map(txt); el.shadowRoot.querySelectorAll(".item")[1].click(); await el.updateComplete;
+    await choose(t, "Switch template"); await t.settle(); const el = sheetEl("templates"), items = [...el.shadowRoot.querySelectorAll(".it-name")].map(txt); el.shadowRoot.querySelectorAll(".item")[1].click(); await el.updateComplete;
     got.push(items.slice(0, 2), saying(el.shadowRoot, /Late.{0,14}/)[0]?.match(/Late.*/)[0]); el.remove(); await t.push();
     eq(t, "last evening's chapter, the next one, one that waits, and the sheet of templates: chapters shortened, templates whole", got, ["← Late from yesterday runs until 1:00 AM", "Late", ["1:00 AM Small hours"], ["6:13 PM | Dark | since 6:13 PM · until Late starts"], ["Unoccupied night", "Lights off tonight"], got[5]]);
     t.ok("... in the sheet too: From the next chapter, Late", /^Late · 10:30/.test(got[5] || ""), got[5]);
@@ -3510,56 +3474,57 @@ BY_SCENE["both-hide-popup"] = [   // the real pop-up, cadence-card's own, opened
   },
 ];
 /* the button that starts the next chapter early: what stands there, the question, and what goes out */
-const skips = (t) => [...t.$$(".skips > *").map(txt), ...(/started early/.test(hero(t).kick) ? ["(started early)"] : [])];   // (and the line above the chapter's name)
+const skips = async (t) => { const l = (await menuSays(t)).filter((x) => /^(Skip|Finish|Undo)/.test(x)).map((x) => x.replace(/^Skip chapter \| Next is (.*), .*/, "Skip to $1").replace(/ \| .*/, "")), u = txt(t.$(".panel .h-top .p-go"));
+  return [...l, ...(/^Undo/.test(u) ? [u] : []), ...(/started early/.test(hero(t).kick) ? ["(started early)"] : [])]; };   // (and the line above the chapter's name)
 const question = async (t) => { await t.settle(); const c = confirmEl()?.shadowRoot; return c && [txt(c.querySelector(".cf-title")), txt(c.querySelector(".cf-text")), ...[...c.querySelectorAll(".cf-go")].map(txt)]; };
 const answer = (name) => [...confirmEl().shadowRoot.querySelectorAll("button")].find((b) => txt(b) === name).click();
 const cadenceCall = (data) => [{ domain: "script", service: "cadence_command", data }];
 const startCall = (id, fade_minutes, more = {}) => cadenceCall({ command: "apply", chapter_id: id, variant_key: "", fade_minutes, music: "auto", ...more });
-const pressSkip = (t, name) => { t.advance(1000); t.$$(".skips button").find((b) => txt(b) === name).click(); };   // (an answer is known by its time)
-const skipFits = (t) => { const row = t.$(".skips").getBoundingClientRect(), p = t.$(".panel").getBoundingClientRect(), b = t.$$(".skips button").map((x) => x.getBoundingClientRect()); t.ok("each button is 40 px tall at least and inside the panel", b.length && b.every((x) => x.height >= 40 && x.left >= p.left && x.right <= p.right) && row.right <= p.right, b.map((x) => [x.height, x.left, x.right, p.right])); };
+const pressSkip = (t, name) => { t.advance(1000); return /^Undo/.test(name) ? t.$(".panel .p-go").click() : choose(t, /^Skip to/.test(name) ? "Skip chapter" : name); };   // (an answer is known by its time)
+const pillFits = (t) => { const p = t.$(".panel").getBoundingClientRect(), b = t.$$(".panel .h-top .pill button").map((x) => x.getBoundingClientRect()); t.ok("the button is 40 px tall at least and inside the panel", b.length && b.every((x) => x.height >= 40 && x.width >= 40 && x.left >= p.left && x.right <= p.right), b.map((x) => [x.height, x.left, x.right, p.right])); };
 BY_SCENE.skip = [
   async (t) => {
-    const got = [skips(t)];
-    pressSkip(t, "Skip to Daytime Meal"); got.push(await question(t)); answer("Cancel"); await t.until(() => !confirmEl(), 1000); got.push(t.calls.length);
+    const got = [await skips(t)];
+    await pressSkip(t, "Skip to Daytime Meal"); got.push(await question(t)); answer("Cancel"); await t.until(() => !confirmEl(), 1000); got.push(t.calls.length);
     eq(t, "Skip to the next chapter; it asks: over 5 min, now, or another one; Cancel sends nothing", got, [["Skip to Daytime Meal"],
       ["Skip to Daytime Meal?", "It is on the schedule for 11:45 AM. The lights and music change to it.", "Fade over 5 min", "Now", "Pick another chapter"], 0]);
-    skipFits(t);
+    pillFits(t);
   },
   async (t) => {
-    pressSkip(t, "Skip to Daytime Meal"); await question(t); answer("Pick another chapter"); await t.until(() => /which/.test(txt(confirmEl()?.shadowRoot)), 1000);
+    await pressSkip(t, "Skip to Daytime Meal"); await question(t); answer("Pick another chapter"); await t.until(() => /which/.test(txt(confirmEl()?.shadowRoot)), 1000);
     const got = [await question(t)]; answer("11:00 PM · Nightlight"); await t.until(() => /Nightlight\?/.test(txt(confirmEl()?.shadowRoot)), 1000); got.push(await question(t)); answer("Cancel"); await t.until(() => !confirmEl(), 1000);
     eq(t, "the later chapters by their times, so that two of one name are told apart; the picked one is asked about, one that waits and has no music in its own words", got, [
       ["Skip to which chapter?", "", "11:45 AM · Daytime Meal", "1:15 PM · Daytime", "5:00 PM · Daytime Meal", "6:30 PM · Evening", "11:00 PM · Nightlight"],
       ["Skip to Nightlight?", "It is on the schedule from 11:00 PM. The lights change to it.", "Fade over 5 min", "Now", "Pick another chapter"]]);
   },
   async (t) => {
-    pressSkip(t, "Skip to Daytime Meal"); await question(t); answer("Pick another chapter"); await t.until(() => /which/.test(txt(confirmEl()?.shadowRoot)), 1000); answer("5:00 PM · Daytime Meal"); await t.until(() => /Meal\?/.test(txt(confirmEl()?.shadowRoot)), 1000);
+    await pressSkip(t, "Skip to Daytime Meal"); await question(t); answer("Pick another chapter"); await t.until(() => /which/.test(txt(confirmEl()?.shadowRoot)), 1000); answer("5:00 PM · Daytime Meal"); await t.until(() => /Meal\?/.test(txt(confirmEl()?.shadowRoot)), 1000);
     const fade = await sent(t, () => answer("Fade over 5 min")); await idle(t); await t.settle();
-    const got = [fade, txt(t.$(".toast")), skips(t), hero(t).name];
-    const now = await sent(t, () => pressSkip(t, "Daytime Meal now")); await idle(t); await t.settle(); got.push(now, confirmEl(), txt(t.$(".toast")), skips(t));
-    const back = await sent(t, () => pressSkip(t, "Back to schedule")); await idle(t); await t.settle(); got.push(back, txt(t.$(".toast")), skips(t), hero(t).name);
-    eq(t, "the 5 PM one over 5 min; Now while it fades, unasked; Back to schedule: what goes out, what is said, and the buttons after each", got, [startCall("dinner", 5), "Daytime Meal started early, fading over 5 min", ["Daytime Meal now", "Back to schedule"], "Daytime Meal",
-      startCall("dinner", 0), null, "Daytime Meal is on", ["Skip to Evening", "Back to schedule", "(started early)"], cadenceCall({ command: "schedule" }), "Back to schedule", ["Skip to Daytime Meal"], "Daytime"]);
+    const got = [fade, txt(t.$(".toast")), await skips(t), hero(t).name];
+    const now = await sent(t, () => pressSkip(t, "Finish the fade now")); await idle(t); await t.settle(); got.push(now, confirmEl(), txt(t.$(".toast")), await skips(t));
+    const back = await sent(t, () => pressSkip(t, "Undo skip")); await idle(t); await t.settle(); got.push(back, txt(t.$(".toast")), await skips(t), hero(t).name);
+    eq(t, "the 5 PM one over 5 min; Now while it fades, unasked; Back to schedule: what goes out, what is said, and the buttons after each", got, [startCall("dinner", 5), "Daytime Meal started early, fading over 5 min", ["Finish the fade now", "Undo skip"], "Daytime Meal",
+      startCall("dinner", 0), null, "Daytime Meal is on", ["Skip to Evening", "Undo skip", "(started early)"], cadenceCall({ command: "schedule" }), "Back to schedule", ["Skip to Daytime Meal"], "Daytime"]);
   },
   async (t) => {
-    pressSkip(t, "Skip to Daytime Meal"); await question(t); const now = await sent(t, () => answer("Now")); await idle(t); await t.settle(); const got = [now, txt(t.$(".toast"))]; early = null; await t.push();
-    await t.withConfig({ skip_fade: 10 }); pressSkip(t, "Skip to Daytime Meal"); got.push((await question(t))[2]); got.push(await sent(t, () => answer("Fade over 10 min"))); await idle(t); early = null; await t.push();
-    await t.withConfig({ skip_fade: 0 }); pressSkip(t, "Skip to Daytime Meal"); got.push((await question(t)).slice(2)); answer("Cancel"); await t.until(() => !confirmEl(), 1000);
-    await t.withConfig({ skip: false }); got.push(skips(t)); await t.withConfig({ hide_text: "Daytime" }); got.push(skips(t)); pressSkip(t, "Skip to Meal"); got.push((await question(t))[0]); await sent(t, () => answer("Now")); await idle(t); await t.settle(); got.push(txt(t.$(".toast"))); early = null;
+    await pressSkip(t, "Skip to Daytime Meal"); await question(t); const now = await sent(t, () => answer("Now")); await idle(t); await t.settle(); const got = [now, txt(t.$(".toast"))]; early = null; await t.push();
+    await t.withConfig({ skip_fade: 10 }); await pressSkip(t, "Skip to Daytime Meal"); got.push((await question(t))[2]); got.push(await sent(t, () => answer("Fade over 10 min"))); await idle(t); early = null; await t.push();
+    await t.withConfig({ skip_fade: 0 }); await pressSkip(t, "Skip to Daytime Meal"); got.push((await question(t)).slice(2)); answer("Cancel"); await t.until(() => !confirmEl(), 1000);
+    await t.withConfig({ skip: false }); got.push(await skips(t)); await t.withConfig({ hide_text: "Daytime" }); got.push(await skips(t)); await pressSkip(t, "Skip to Meal"); got.push((await question(t))[0]); await sent(t, () => answer("Now")); await idle(t); await t.settle(); got.push(txt(t.$(".toast"))); early = null;
     await t.withConfig({}); await t.push();
     eq(t, "Now at once; the minutes as set, none: no fade offered; skip: false: no button; names without the words left out", got, [startCall("lunch", 0), "Daytime Meal is on", "Fade over 10 min", startCall("lunch", 10), ["Now", "Pick another chapter"], [], ["Skip to Meal"], "Skip to Meal?", "Meal is on"]);
   },
   async (t) => {
     // someone was faster on another screen, and this one does not know yet
-    pressSkip(t, "Skip to Daytime Meal"); await question(t); early = { id: "evening", at: "09:59", until: null }; await sent(t, () => answer("Now")); await idle(t); await t.settle(); const got = [txt(t.$(".toast"))]; early = null; await t.push();
+    await pressSkip(t, "Skip to Daytime Meal"); await question(t); early = { id: "evening", at: "09:59", until: null }; await sent(t, () => answer("Now")); await idle(t); await t.settle(); const got = [txt(t.$(".toast"))]; early = null; await t.push();
     eq(t, "refused: Cadence's own words", got, ["'Daytime Meal' is not one of today's chapters still to come"]);
   },
   async (t) => {
-    const got = {}; await t.withConfig({ readonly: true }); got.readonly = skips(t); await t.withConfig({});
-    await t.withAttrs({ paused: switchedOff(true) }); got.off = skips(t);
-    await t.withAttrs({ away: { configured: true, active: true, state: "away", periods: [], period: { start: today0, end: today0 } } }); got.away = skips(t);
-    await t.withAttrs({ hold: { active: true, since: inMin(-5), until: null, reason: "", timed: false } }); got.hold = skips(t); await t.push();
-    eq(t, "a read-only card has it; not while Cadence is off, nor during Away; on hold it is there", got, { readonly: ["Skip to Daytime Meal"], off: [], away: [], hold: ["Skip to Daytime Meal"] });
+    const got = {}; await t.withConfig({ readonly: true }); got.readonly = await skips(t); await t.withConfig({});
+    await t.withAttrs({ paused: switchedOff(true) }); got.off = await skips(t);
+    await t.withAttrs({ away: { configured: true, active: true, state: "away", periods: [], period: { start: today0, end: today0 } } }); got.away = await skips(t);
+    await t.withAttrs({ hold: { active: true, since: inMin(-5), until: null, reason: "", timed: false } }); got.hold = await skips(t); await t.push();
+    eq(t, "a read-only card has it; not while Cadence is paused, nor during Away; on hold it is there", got, { readonly: ["Skip to Daytime Meal"], off: [], away: [], hold: ["Skip to Daytime Meal"] });
     const bad = (over) => { try { document.createElement("station-cadence-view").setConfig({ ...CONFIG, ...over }); return "taken"; } catch (e) { return e.message; } };
     eq(t, "what cannot be is refused in words that name the key, for an entry of storylines too", [bad({ skip: "no" }), bad({ skip_fade: 121 }), bad({ skip_fade: "soon" }), bad({ storylines: [{ id: "exterior", skip: 1 }] }), bad({ skip: null, skip_fade: "7" })],
       ['"skip" is true or false, not "no"', '"skip_fade" is minutes, 0 to 120, not "121"', '"skip_fade" is minutes, 0 to 120, not "soon"', '"skip" of "exterior" is true or false, not "1"', "taken"]);
@@ -3572,37 +3537,102 @@ const then = async (t, name) => { answer(name); await t.until(() => /music when/
 const afresh = async (t) => { early = change = null; await t.push(); };
 BY_SCENE["skip-music"] = [
   async (t) => {
-    pressSkip(t, "Skip to Daytime Meal"); await question(t); const got = [await then(t, "Fade over 5 min"), t.calls.length];
+    await pressSkip(t, "Skip to Daytime Meal"); await question(t); const got = [await then(t, "Fade over 5 min"), t.calls.length];
     got.push(await sent(t, () => answer("When this song ends"))); await idle(t); await t.settle(); got.push(musicLine(t), txt(t.$(".toast")));
-    got.push(await sent(t, () => pressSkip(t, "Daytime Meal now")), confirmEl()); await idle(t); await t.settle();
+    got.push(await sent(t, () => pressSkip(t, "Finish the fade now")), confirmEl()); await idle(t); await t.settle();
     change = { state: "changing", chapter: "lunch" }; await t.push(); got.push(musicLine(t)); change = null; await t.push(); got.push(musicLine(t)); await afresh(t);
     eq(t, "over 5 min, then when this song ends: asked before anything goes out, one command, and a line until the music has changed. Daytime Meal now, meanwhile: not asked again", got, [MUSIC_Q, 0, startCall("lunch", 5, { music: "after_song" }),
       "Music changes after this song", "Daytime Meal started early, fading over 5 min", startCall("lunch", 0), null, "Music is changing", ""]);
   },
   async (t) => {
-    pressSkip(t, "Skip to Daytime Meal"); await question(t); const got = [await then(t, "Now")]; got.push(await sent(t, () => answer("Now"))); await idle(t); await afresh(t);
-    pressSkip(t, "Skip to Daytime Meal"); await question(t); await then(t, "Now"); const n = t.calls.length; answer("Cancel"); await t.until(() => !confirmEl(), 1000); await t.settle(); got.push(t.calls.length - n, skips(t));
+    await pressSkip(t, "Skip to Daytime Meal"); await question(t); const got = [await then(t, "Now")]; got.push(await sent(t, () => answer("Now"))); await idle(t); await afresh(t);
+    await pressSkip(t, "Skip to Daytime Meal"); await question(t); await then(t, "Now"); const n = t.calls.length; answer("Cancel"); await t.until(() => !confirmEl(), 1000); await t.settle(); got.push(t.calls.length - n, await skips(t));
     eq(t, "both at once; Cancel at the second question sends nothing at all", got, [MUSIC_Q, startCall("lunch", 0, { music: "now" }), 0, ["Skip to Daytime Meal"]]);
   },
   async (t) => {
-    pressSkip(t, "Skip to Daytime Meal"); await question(t); answer("Pick another chapter"); await t.until(() => /which/.test(txt(confirmEl()?.shadowRoot)), 1000); answer("11:00 PM · Nightlight"); await t.until(() => /Nightlight\?/.test(txt(confirmEl()?.shadowRoot)), 1000);
+    await pressSkip(t, "Skip to Daytime Meal"); await question(t); answer("Pick another chapter"); await t.until(() => /which/.test(txt(confirmEl()?.shadowRoot)), 1000); answer("11:00 PM · Nightlight"); await t.until(() => /Nightlight\?/.test(txt(confirmEl()?.shadowRoot)), 1000);
     const got = [await sent(t, () => answer("Now"))]; await idle(t); await afresh(t); plays = false; await t.push();
-    pressSkip(t, "Skip to Daytime Meal"); await question(t); got.push(await sent(t, () => answer("Now"))); await idle(t); plays = true; await afresh(t);
+    await pressSkip(t, "Skip to Daytime Meal"); await question(t); got.push(await sent(t, () => answer("Now"))); await idle(t); plays = true; await afresh(t);
     eq(t, "not asked for a chapter without music, nor when nothing says that the music would change: as before", got, [startCall("night2", 0), startCall("lunch", 0)]);
   },
 ];
 BY_SCENE["skip-fading"] = [
-  (t) => { eq(t, "while it fades: Evening now, and Back to schedule", skips(t), ["Evening now", "Back to schedule"]); skipFits(t); },
-  async (t) => eq(t, "Now goes out unasked", [await sent(t, () => pressSkip(t, "Evening now")), confirmEl()], [startCall("evening", 0), null]),
+  async (t) => { eq(t, "while it fades: Finish the fade now, and Undo skip", await skips(t), ["Finish the fade now", "Undo skip"]); pillFits(t); },
+  async (t) => eq(t, "Now goes out unasked", [await sent(t, () => pressSkip(t, "Finish the fade now")), confirmEl()], [startCall("evening", 0), null]),
 ];
 BY_SCENE["skip-early"] = [
-  (t) => { eq(t, "the lights are there: it was started early, the one after it, and the way back; its line has room for its end", [skips(t), /since 5:50 PM · ends/.test(txt(headNamed(t, "Evening")))], [["Skip to Nightlight", "Back to schedule", "(started early)"], true]); skipFits(t); },
-  async (t) => { t.advance(26 * 60000); await t.push(); eq(t, "its own time has come: no way back any more", skips(t), ["Skip to Nightlight"]); },
+  async (t) => { eq(t, "the lights are there: it was started early, the one after it, and the way back; its line has room for its end", [await skips(t), /since 5:50 PM · ends/.test(txt(headNamed(t, "Evening")))], [["Skip to Nightlight", "Undo skip", "(started early)"], true]); pillFits(t); },
+  async (t) => { t.advance(26 * 60000); await t.push(); eq(t, "its own time has come: no way back any more", await skips(t), ["Skip to Nightlight"]); },
 ];
 BY_SCENE["skip-last"] = [
-  (t) => eq(t, "the day's last chapter: no button", skips(t), []),
-  async (t) => { t.advance(-20 * 60000); early = { id: "night2", at: "22:40", until: null }; await t.push(); eq(t, "one that waited, started early, has the way back until it is over", skips(t), ["Back to schedule", "(started early)"]); },
+  async (t) => eq(t, "the day's last chapter: no skipping", await skips(t), []),
+  async (t) => { t.advance(-20 * 60000); early = { id: "night2", at: "22:40", until: null }; await t.push(); eq(t, "one that waited, started early, has the way back until it is over", await skips(t), ["Undo skip", "(started early)"]); },
 ];
+/* the action button and its menu */
+const LATER = ["(Hold chapter | Coming later)", "(More | Coming later)"];
+const AWAY_ON = { configured: true, active: true, state: "away", periods: [], period: { start: today0, end: today0 } };
+BY_SCENE.skip.push(
+  async (t) => {
+    const got = [pillOf(t), t.$(".pill ha-icon").icon, t.$(".pill .p-more").getAttribute("aria-haspopup"), await menuSays(t)];
+    eq(t, "one button, and behind it everything there is to do; what cannot be done yet stands in grey", got, ["Actions", "mdi:gesture-tap", "dialog",
+      ["Skip chapter | Next is Daytime Meal, 11:45 AM", LATER[0], "Pause | Stop changing lights and music", "Switch template | Today is Occupied Day", ...(t.attrs.away?.configured ? ["Away | Set when nobody is here"] : []), LATER[1]]]);
+    eq(t, "no other button at the top, and the template is words alone", [t.$$(".hero button:not(.h-icon), .tl-head button").map(txt), txt(t.$(".tl-tpl"))], [["Actions"], "Occupied Day"]);
+  },
+  async (t) => {   // each state, most urgent first
+    const got = {}, hold = { active: true, since: inMin(-5), until: null, reason: "", timed: false }, see = async () => [pillOf(t), t.$(".pill").classList.contains("amber"), (await menuSays(t)).slice(0, 3)];
+    await t.withAttrs({ hold }); got.hold = await see();
+    early = { id: "evening", at: "09:59", until: null }; await t.push(); got.early = await see();
+    await t.withAttrs({ hold }); got.both = await see();
+    await t.withAttrs({ away: AWAY_ON }); got.away = await see();
+    early = null; await t.push(); await t.withAttrs({ paused: switchedOff(true, "06:46") }); got.off = [pillOf(t, ".strip"), await menuSays(t, ".strip"), !!t.$(".strip .s-go")]; await t.push();
+    eq(t, "the button is the undo while there is one: Resume before Undo skip, which then leads the menu; no skipping during Away or while paused, and the lines say why", got, {
+      hold: ["Resume +", true, ["Skip chapter | Next is Daytime Meal, 11:45 AM", LATER[0], "Pause | Stop changing lights and music"]],
+      early: ["Undo skip +", false, ["Skip chapter | Next is Nightlight, 11:00 PM", LATER[0], "Pause | Stop changing lights and music"]],
+      both: ["Resume +", true, ["Undo skip | Back to the schedule", "Skip chapter | Next is Nightlight, 11:00 PM", LATER[0]]],
+      away: ["Actions", false, ["(Skip chapter | Not while Away is on)", LATER[0], "Pause | Stop changing lights and music"]],
+      off: ["Resume +", ["(Skip chapter | Not while paused)", LATER[0], "(Pause | Paused until 6:46 AM)", "Switch template | Today is Occupied Day", ...(t.attrs.away?.configured ? ["Away | Set when nobody is here"] : []), LATER[1]], false] });
+  },
+  async (t) => {   // pause and resume
+    t.advance(1000); await choose(t, "Pause"); const gone = !menuEl(), q = await question(t);
+    const off = await sent(t, () => answer("For the rest of today")); await idle(t); await t.settle(); const said = txt(t.$(".toast")); t.advance(1000);
+    const on = await sent(t, () => t.$(".strip .p-go").click()); await idle(t); await t.settle();
+    eq(t, "Pause asks for how long, and Resume takes it back unasked", [gone, q, off, said.replace(/until .*/, "until ..."), on, S.off, confirmEl()], [true, ["Pause Cadence?", "Cadence stops changing lights and music. Everything stays as it is now; the light zones open up for hand control.", "Until I resume it", "For the rest of today"],
+      cadenceCall({ command: "switch", mode: "off_today" }), "Cadence is paused until ...", cadenceCall({ command: "switch", mode: "on" }), null, null]);
+  },
+  async (t) => {   // the menu follows what happens while it is open, and sends nothing that no longer holds
+    await openMenu(t); const was = lineSays()[0], skip = lineBtns()[0];
+    early = { id: "evening", at: "09:59", until: null }; await t.push(); menuEl().requestUpdate(); await menuEl().updateComplete; const now = lineSays()[0];
+    await t.withAttrs({ away: AWAY_ON }); const n = t.calls.length; skip.disabled = false; skip.click(); await t.settle();   // (pressed before the menu is drawn anew)
+    const stale = [t.calls.length - n, !!confirmEl()]; menuEl()?.remove(); early = null; await t.push();
+    await openMenu(t); await t.withAttrs({ paused: switchedOff(true) }); await menuEl()?.updateComplete; menuEl()?.requestUpdate(); await new Promise((f) => setTimeout(f, 50)); const shut = !menuEl(); menuEl()?.remove(); await t.push();
+    eq(t, "an open menu follows the chapter; a line that no longer holds does nothing; it goes with the button it hangs on", [was, now, stale, shut], ["Skip chapter | Next is Daytime Meal, 11:45 AM", "Skip chapter | Next is Nightlight, 11:00 PM", [0, false], true]);
+  },
+  async (t) => {   // the ways out, and the keyboard
+    const got = [], back = () => t.panel.activeElement?.className.trim();
+    await openMenu(t); got.push(menuEl().shadowRoot.activeElement === lineBtns()[0]); window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await t.until(() => !menuEl(), 1000); got.push(!menuEl(), back());
+    await openMenu(t); menuEl().shadowRoot.querySelector(".scrim").click(); await t.until(() => !menuEl(), 1000); got.push(!menuEl(), t.calls.length);
+    await openMenu(t); t.card.remove(); got.push(!menuEl()); document.getElementById("ha").appendChild(t.card); await t.settle();
+    eq(t, "the keyboard is on the first line, Escape and a press beside it close it and bring the keyboard back; it goes with the card", got.filter((x) => typeof x !== "number"), [true, true, "p-more", true, true]);
+  },
+  async (t) => {   // where it stands
+    const el = await openMenu(t); el.shadowRoot.getAnimations().forEach((a) => a.finish()); const box = el.shadowRoot.querySelector(".box").getBoundingClientRect(), p = t.$(".pill").getBoundingClientRect(), wide = innerWidth >= 768;
+    t.ok(wide ? "a drop-down under the button, its right edge on the button's" : "a sheet at the foot of the screen, as wide as it is", wide ? Math.abs(box.right - p.right) <= 1 && box.top >= p.bottom && box.bottom <= innerHeight && box.width < 400
+      : box.left === 0 && box.right === innerWidth && Math.abs(box.bottom - innerHeight) <= 1, [box, p]);
+    t.ok("each line is 48 px high at least, with its words whole", lineBtns().every((b) => b.getBoundingClientRect().height >= 48 && [...b.querySelectorAll(".ln-n, .ln-s")].every((e) => e.scrollWidth <= e.clientWidth + 1)), lineBtns().map((b) => b.getBoundingClientRect().height));
+    menuEl().remove();
+    const bg = (e) => over(look(e).backgroundColor, look(t.$(".panel")).backgroundColor), b = t.$(".pill");
+    t.ok("the button: 40 px high, its words 4.5:1 or more on it, a deeper tone behind the icon", p.height >= 40 && contrast(look(b.querySelector(".p-more")).color, bg(b)) >= 4.5 && look(b.querySelector(".p-ic")).backgroundColor !== look(b).backgroundColor,
+      [p.height, contrast(look(b.querySelector(".p-more")).color, bg(b)).toFixed(2)]);
+  },
+  async (t) => {   // what a card may not do is not there
+    const got = {}, { templates, away, ...less } = t.attrs;
+    await t.withAttrs({ templates: undefined, away: undefined }); got.older = (await menuSays(t)).map((l) => l.split(" | ")[0]);
+    await t.withConfig({ skip: false }); got.skip = (await menuSays(t))[0]; await t.withConfig({ readonly: true }); got.readonly = (await menuSays(t)).length; await t.withConfig({}); got.full = (await menuSays(t)).length; await t.push();
+    eq(t, "an older Cadence has no template or Away line; `skip: false` no skip; a readonly card has the whole menu", [got.older, got.skip, got.readonly === got.full], [["Skip chapter", "(Hold chapter", "Pause", "(More"], LATER[0], true]);
+    const bad = (v) => { try { document.createElement("station-cadence-view").setConfig({ ...CONFIG, switch_storylines: v }); return "taken"; } catch (e) { return e.message; } };
+    eq(t, "switch_storylines is true or false", [bad("yes"), bad(true), bad(null)], ['"switch_storylines" is true or false, not "yes"', "taken", "taken"]);
+  },
+);
 if (CHECK) {
   const results = [];
   const out = document.getElementById("checks");
