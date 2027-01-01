@@ -16,7 +16,7 @@ first: see [More than one storyline](#more-than-one-storyline).
 
 ### Versions
 
-These are `cadence-card` 1.9.0, `station-cadence-view` 1.20.0 and `station-cadence-tablet` 1.6.0. They need Cadence 0.33.0: on an
+These are `cadence-card` 1.9.0, `station-cadence-view` 1.20.1 and `station-cadence-tablet` 1.6.0. They need Cadence 0.33.0: on an
 older one a chapter [started early](#starting-a-chapter-early) goes away again within seconds. Update Cadence first.
 
 ## Install
@@ -55,7 +55,7 @@ To show a second storyline, go in this order:
    tablets and the phone apps too: a page that is already open goes on with the file it has. A screen is done when
    *This screen* in the pop-up says `Cadence card 1.9.0` (the gear on phones; `#cadence-screen` at the end of the
    address opens it as well). A browser's console names all three: `CADENCE-CARD 1.9.0`,
-   `STATION-CADENCE-VIEW 1.20.0` and `station-cadence-tablet 1.6.0`.
+   `STATION-CADENCE-VIEW 1.20.1` and `station-cadence-tablet 1.6.0`.
 3. Only when every screen shows the new version, name the storyline on a dashboard. An older card file ignores
    `storyline: exterior`: it shows the first storyline there, and its buttons command the first storyline.
 

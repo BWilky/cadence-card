@@ -105,6 +105,7 @@
  *   when the music waits for a song to end, or is changing.
  * 1.20.0: one action button and its menu in place of the buttons, also on a wall tablet (a drop-down there). Switched off reads "paused", a hold
  *   "changed by hand". In the theme's blue, no longer green. The switch between storylines is a menu line, by `switch_storylines`.
+ * 1.20.1: the template and Away sheets stand in the middle of a wide screen, as the questions do.
  */
 (async () => {
   if (window.__stationCadenceView) return;
@@ -120,7 +121,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.20.0";
+  const VERSION = "1.20.1";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -1406,6 +1407,15 @@
         .spin { width: 18px; height: 18px; flex-shrink: 0; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
           animation: rot .8s linear infinite; opacity: .8; }
         @keyframes rot { to { transform: rotate(360deg); } }
+        /* a wide screen: in the middle, the second step in place of the first */
+        @media (min-width: 768px) {
+          .sheet { inset: 0; margin: auto; width: min(520px, 90vw); height: fit-content; max-height: calc(100dvh - 48px); overflow-y: auto; padding: 14px 14px 16px; box-sizing: border-box;
+            border-radius: 22px; box-shadow: 0 12px 44px rgba(0,0,0,.34); animation: fade-in .18s ease; transition: opacity .2s; transform: none !important; }
+          .sheet.out { opacity: 0; transform: none !important; }
+          .s1.under { visibility: hidden; }
+          .scrim2 { background: none; }
+          .grab { display: none; }
+        }
         @media (prefers-reduced-motion: reduce) { .sheet, .scrim, .scrim2 { animation: none; transition: none; } }
       `];
     }

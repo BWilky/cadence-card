@@ -3627,6 +3627,16 @@ BY_SCENE.skip.push(
     let drawn = 0; const el = menuEl(); el.requestUpdate = ((f) => (...a) => { drawn++; return f.apply(el, a); })(el.requestUpdate); document.querySelector("main").dispatchEvent(new Event("scroll")); got.push(drawn > 0); menuEl().remove();
     eq(t, "Tab goes round inside the menu, and a page that scrolls takes it along", got, [true, true, "true", true]);
   },
+  async (t) => {   // the template sheet and its second step: from the bottom on a phone, in the middle of a wide screen, one at a time
+    await choose(t, "Switch template"); await t.settle();
+    const el = sheetEl(), q = (s) => el.shadowRoot.querySelector(s), wide = innerWidth >= 768, near = (a, b) => Math.abs(a - b) <= 1;
+    const seen = (s) => { el.shadowRoot.getAnimations().forEach((a) => a.finish()); const b = q(s).getBoundingClientRect();
+      return [near(b.left, innerWidth - b.right), wide ? near(b.top, innerHeight - b.bottom) : near(b.bottom, innerHeight), b.top >= 0, getComputedStyle(q(s)).visibility]; };
+    const got = [seen(".s1")]; q(".item:not(.cur)").click(); await el.updateComplete; got.push(seen(".s2"), getComputedStyle(q(".s1")).visibility);
+    q(".cancel").click(); await el.updateComplete; got.push(seen(".s1")); el.remove();
+    const there = [true, true, true, "visible"];
+    eq(t, `the template sheet and the step after it stand ${wide ? "in the middle, one at a time" : "at the bottom, the first behind the second"}`, got, [there, there, wide ? "hidden" : "visible", there]);
+  },
   async (t) => {   // where it stands
     const el = await openMenu(t); el.shadowRoot.getAnimations().forEach((a) => a.finish()); const box = el.shadowRoot.querySelector(".box").getBoundingClientRect(), p = t.$(".pill").getBoundingClientRect(), wide = innerWidth >= 768;
     t.ok(wide ? "a drop-down under the button, its right edge on the button's" : "a sheet at the foot of the screen, as wide as it is", wide ? Math.abs(box.right - p.right) <= 1 && box.top >= p.bottom && box.bottom <= innerHeight && box.width < 400
