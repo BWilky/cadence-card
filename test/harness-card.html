@@ -211,7 +211,7 @@ const world = {
   rt: null, // {state, since, sensor_active, sensor_down, back_at, fade_ends_at, cause}
   off: off && { since: inMin(-20), until: off === "today" ? iso("06:46", addDays(TODAY, 1)) : null },   // the switch: null while it is on
   hold: hold ? { active: true, since: inMin(-12), until: null, reason: "keypad scene changed" } : { active: false },
-  last_command: { command: "switch", ok: true, message: "Cadence is on", at: inMin(-200), user_id: "u1" },
+  last_command: { command: "switch", ok: true, message: "Cadence is running", at: inMin(-200), user_id: "u1" },
 };
 let seq = 0;
 const pid = () => `p${(++seq).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -497,7 +497,7 @@ if (CHECK) {
     await settle();
   };
   const read = () => ({ chip: txt(sheet()?.shadowRoot.querySelector(".chip.st")), hero: txt(sheet()?.shadowRoot.querySelector(".hero-title")), tile: txt(card.shadowRoot.querySelector(".t-state")),
-    line: txt([...(sheet()?.shadowRoot.querySelectorAll(".muted.small") || [])].find((e) => /Cadence is paused/.test(txt(e)))) });
+    line: txt([...(sheet()?.shadowRoot.querySelectorAll(".muted.small") || [])].find((e) => /after a change by hand/.test(txt(e)))) });
   try {
     await wait(600);
     ok("the sheet is open", !!sheet(), "no cadence-sheet");
@@ -505,26 +505,26 @@ if (CHECK) {
     // Evening runs (since 4:14 PM, Cloudy); Close is next, at 9:30 PM: 3 h 32 min from now
     const NX = scene === "away" ? "5 h 2 min" : "3 h 32 min";   // to the next chapter: Close at 9:30 PM, or Away late at 11 PM on the away template
     const CASES = [
-      ["an end in 32 min", { until: inMin(32) }, "Paused · 32 min left", "Carries on in 32 min"],
-      ["an end in 65 min", { until: inMin(65) }, "Paused · 1 h 5 min left", "Carries on in 1 h 5 min"],
-      ["an end in 120 min", { until: inMin(120) }, "Paused · 2 h left", "Carries on in 2 h"],
-      ["an end in 59 min 59 s", { until: inMin(59 + 59 / 60) }, "Paused · 59 min left", "Carries on in 59 min"],
-      ["an end in 30 s", { until: inMin(0.5) }, "Paused · under a minute left", "Carries on in under a minute"],
-      ["an end exactly now (0 ms left)", { until: inMin(0) }, "Paused · under a minute left", "Carries on any moment"],
-      ["an end already past", { until: inMin(-5) }, "Paused · under a minute left", "Carries on any moment"],
-      ["no end: counted to the next chapter", { until: null }, `Paused · ${NX} left`, `Carries on in ${NX}`],
-      ["a timed hold with no end: nothing to count to", { until: null, timed: true }, "Paused", null],
-      ["a timed hold ending after the next chapter: counted to the chapter", { until: inMin(400), timed: true }, `Paused · ${NX} left`, `Carries on in ${NX}`],
-      ["a timed hold ending before the next chapter", { until: inMin(20), timed: true }, "Paused · 20 min left", "Carries on in 20 min"],
+      ["an end in 32 min", { until: inMin(32) }, "By hand · 32 min left", "Carries on in 32 min"],
+      ["an end in 65 min", { until: inMin(65) }, "By hand · 1 h 5 min left", "Carries on in 1 h 5 min"],
+      ["an end in 120 min", { until: inMin(120) }, "By hand · 2 h left", "Carries on in 2 h"],
+      ["an end in 59 min 59 s", { until: inMin(59 + 59 / 60) }, "By hand · 59 min left", "Carries on in 59 min"],
+      ["an end in 30 s", { until: inMin(0.5) }, "By hand · under a minute left", "Carries on in under a minute"],
+      ["an end exactly now (0 ms left)", { until: inMin(0) }, "By hand · under a minute left", "Carries on any moment"],
+      ["an end already past", { until: inMin(-5) }, "By hand · under a minute left", "Carries on any moment"],
+      ["no end: counted to the next chapter", { until: null }, `By hand · ${NX} left`, `Carries on in ${NX}`],
+      ["a timed hold with no end: nothing to count to", { until: null, timed: true }, "Changed by hand", null],
+      ["a timed hold ending after the next chapter: counted to the chapter", { until: inMin(400), timed: true }, `By hand · ${NX} left`, `Carries on in ${NX}`],
+      ["a timed hold ending before the next chapter", { until: inMin(20), timed: true }, "By hand · 20 min left", "Carries on in 20 min"],
     ];
     if (STORY || ENDS) { /* done */ } else if (scene === "idle") {
       await show(null);
       let r = read();
-      ok("no hold: the chip says Running, the hero Running the building, no Paused anywhere", r.chip === "Running" && r.hero === "Running the building" && !/paused/i.test(r.tile), r);
+      ok("no hold: the chip says Running, the hero Running the building, no By hand anywhere", r.chip === "Running" && r.hero === "Running the building" && !/by hand/i.test(r.tile), r);
       for (const [name, h, want] of CASES) {
         await show(h);
         r = read();
-        ok(`${name}: chip Paused, hero and tile "${want}"`, r.chip === "Paused" && r.hero === want && r.tile === `${want} · Cloudy`, r);
+        ok(`${name}: chip By hand, hero and tile "${want}"`, r.chip === "By hand" && r.hero === want && r.tile === `${want} · Cloudy`, r);
       }
       await show({ until: inMin(32) });
       // the switch: until someone switches it back on, or for the rest of today; off goes before a hold
@@ -533,27 +533,27 @@ if (CHECK) {
       world.off = null; world.word = "off"; await show(null); r = read(); offs.push([r.chip, r.hero, tile(), ...more()]);   // (with nothing said of until when)
       world.word = "driving"; await show(null); r = read(); offs.push([r.chip, r.hero, tile().split(" · ")[0], ...more()]); world.word = null;
       ok("switched off: it says so, and until when if that is known, with Switch on; a word that is not known is running", JSON.stringify(offs) === JSON.stringify([
-        ["Off", "Cadence is off", "Cadence: Off · Evening", "Nothing changes by itself", "Switch on", "Off"], ["Off", "Cadence is off until 6:46 AM", "Cadence: Off until 6:46 AM · Evening", "Nothing changes by itself until then", "Switch on", "Off"],
-        ["Off", "Cadence is off", "Cadence: Off · Evening", "Nothing changes by itself", "Switch on", "Off"], ["Running", "Running the building", "Evening: Running", "", "", "On"]]), offs);
+        ["Paused", "Cadence is paused", "Cadence: Paused · Evening", "Nothing changes by itself", "Resume", "Paused"], ["Paused", "Cadence is paused until 6:46 AM", "Cadence: Paused until 6:46 AM · Evening", "Nothing changes by itself until then", "Resume", "Paused"],
+        ["Paused", "Cadence is paused", "Cadence: Paused · Evening", "Nothing changes by itself", "Resume", "Paused"], ["Running", "Running the building", "Evening: Running", "", "", "Running"]]), offs);
       // the switch says what Cadence answered, and nothing before: taken, refused, never answered
       const all = (sel) => [...sheet().shadowRoot.querySelectorAll(sel)], half = (words) => all(".seg.big button").find((b) => txt(b) === words), seen = () => [txt($1(".toast")), all(".seg.big .on").map(txt).join(), txt($1(".hero-title")), all(".seg.big button").map((b) => b.disabled).join()];
       const upto = async (f, ms = 3000) => { for (let i = 0; i < ms / 20 && !f(); i++) await wait(20); await settle(); }, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-      const off = async (way) => { half("Off").click(); await settle(); const q = [txt($1(".cf-title")), txt($1(".cf-text"))]; all(".cf-go")[way].click(); await wait(60); return q; }, answered = () => upto(() => !sheet()._busy);
+      const off = async (way) => { half("Paused").click(); await settle(); const q = [txt($1(".cf-title")), txt($1(".cf-text"))]; all(".cf-go")[way].click(); await wait(60); return q; }, answered = () => upto(() => !sheet()._busy);
       await show(null);
       await off(1); const meanwhile = seen(); await answered(); const taken = seen();
       ok("off for the rest of today: until Cadence answers the switch stays as it is and cannot be pressed; then the card says it in its own words, by the sensor", same([meanwhile, taken],
-        [["", "On", "Running the building", "true,true"], ["Cadence is off until 6:46 AM", "Off", "Cadence is off until 6:46 AM", "false,false"]]), [meanwhile, taken]);
+        [["", "Running", "Running the building", "true,true"], ["Cadence is paused until 6:46 AM", "Paused", "Cadence is paused until 6:46 AM", "false,false"]]), [meanwhile, taken]);
       const again = await off(0); await answered(); const kept = [again, seen(), calls.slice(-1)[0].data]; const back = await off(1); await answered();
-      ok("Off while it is off asks again, and makes one way the other", same([kept, back, seen()[0], calls.slice(-1)[0].data], [[["Keep Cadence off?", "It is off until 6:46 AM. Nothing changes now."], ["Cadence is off", "Off", "Cadence is off", "false,false"], { command: "switch", mode: "off" }],
-        ["Keep Cadence off?", "It is off until someone switches it on. Nothing changes now."], "Cadence is off until 6:46 AM", { command: "switch", mode: "off_today" }]), [kept, back, seen(), calls.slice(-1)]);
-      half("On").click(); await answered(); const on = seen(); sheet()._toastMsg = null;
+      ok("Off while it is off asks again, and makes one way the other", same([kept, back, seen()[0], calls.slice(-1)[0].data], [[["Keep Cadence paused?", "It is paused until 6:46 AM. Nothing changes now."], ["Cadence is paused", "Paused", "Cadence is paused", "false,false"], { command: "switch", mode: "off" }],
+        ["Keep Cadence paused?", "It is paused until someone resumes it. Nothing changes now."], "Cadence is paused until 6:46 AM", { command: "switch", mode: "off_today" }]), [kept, back, seen(), calls.slice(-1)]);
+      half("Running").click(); await answered(); const on = seen(); sheet()._toastMsg = null;
       X.refuse = true; await off(1); await answered(); const refused = seen(); X.refuse = false; sheet()._toastMsg = null;
       X.mute = true; await off(1); await wait(700); const waits = seen(); clock.at += 7000; await answered(); const silent = seen(); X.mute = false; sheet()._toastMsg = null; clock.at -= 7000;
       const was = fields; fields = was.filter((f) => f !== "mode"); push(); sheet().hass = ha.hass; await off(0); await answered(); const dropped = seen(); fields = was; push(); sheet()._toastMsg = null;
-      ok("on again; a switch that Cadence refuses, one that it never answers, one whose mode the script drops: said, and the switch stays On", same([on, refused, waits, silent, dropped], [["Cadence is on", "On", "Running the building", "false,false"],
-        [REFUSED, "On", "Running the building", "false,false"], ["", "On", "Running the building", "true,true"], ["Cadence did not answer", "On", "Running the building", "false,false"], ["mode must be on, off or off_today, not ''", "On", "Running the building", "false,false"]]), [on, refused, waits, silent, dropped]);
+      ok("on again; a switch that Cadence refuses, one that it never answers, one whose mode the script drops: said, and the switch stays On", same([on, refused, waits, silent, dropped], [["Cadence is running", "Running", "Running the building", "false,false"],
+        [REFUSED, "Running", "Running the building", "false,false"], ["", "Running", "Running the building", "true,true"], ["Cadence did not answer", "Running", "Running the building", "false,false"], ["mode must be on, off or off_today, not ''", "Running", "Running the building", "false,false"]]), [on, refused, waits, silent, dropped]);
       X.hang = true; await off(0); await wait(400); const stuck = seen(); clock.at += 7000; await answered(); const free = seen(); X.hang = false; sheet()._toastMsg = null; clock.at -= 7000;
-      ok("a press that is never sent through is given up after 6 s as well: said, and the switch can be pressed again", same([stuck, free], [["", "On", "Running the building", "true,true"], ["Cadence did not answer", "On", "Running the building", "false,false"]]), [stuck, free]);
+      ok("a press that is never sent through is given up after 6 s as well: said, and the switch can be pressed again", same([stuck, free], [["", "Running", "Running the building", "true,true"], ["Cadence did not answer", "Running", "Running the building", "false,false"]]), [stuck, free]);
       // a chapter started by hand: said by its name once the day's events have it, else in Cadence's word
       const start = async (look) => { window.openCadenceSheet({ tab: "today" }); await settle(); all(".list button.row").find((b) => txt(b.querySelector(".r-name")) === "Close").click(); await settle(); const b = look ? all(".vbtn").find((x) => txt(x) === look) : $1(".act"); b.click(); await settle();
         const q = txt($1(".cf-text")); $1(".cf-go").click(); await wait(60); await answered(); const t = txt($1(".toast")); sheet()._toastMsg = null; await wait(260); return [q, t]; };
@@ -561,10 +561,10 @@ if (CHECK) {
       world.off = { since: inMin(-20), until: iso("06:46", addDays(TODAY, 1)) }; await show(null); begun.push(await start("")); world.off = null; await show(null); window.openCadenceSheet({ tab: "now" }); await settle();
       const AT_ONCE = "It is on the schedule for 9:30 PM. ", ON = `${AT_ONCE}Cadence carries on from there at the next chapter.`;
       ok("Start says what was started, by its name; Cadence's word when the events do not have it; switched off it promises nothing for the next chapter", same(begun, [[ON, "Started Close, fading over 5 min"], ...(look ? [[ON, `Started Close · ${look}, fading over 5 min`]] : []), [ON, "Applied"],
-        [`${AT_ONCE}Cadence is off until 6:46 AM: it carries on from there once it is back on.`, "Started Close, fading over 5 min"]]), begun);
+        [`${AT_ONCE}Cadence is paused until 6:46 AM: it carries on from there once it resumes.`, "Started Close, fading over 5 min"]]), begun);
       // Away promises no change of the lights before Cadence is back on
       { window.openCadenceSheet({ tab: "away" }); await settle(); all(".opt").find((b) => txt(b) === "1 day").click(); await settle(); const says = [txt($1(".aw-sum span"))]; world.off = { since: inMin(-20), until: null }; await show(null); says.push(txt($1(".aw-sum span"))); world.off = null; sheet()._sub = null; await show(null); window.openCadenceSheet({ tab: "now" }); await settle();
-        ok("Away from now: once the building is quiet, and while switched off once Cadence is back on too", same(says, ["1 day · Lights change once the building has been quiet for 60 min.", "1 day · Lights change once Cadence is back on and the building has been quiet for 60 min."]), says); }
+        ok("Away from now: once the building is quiet, and while switched off once Cadence is back on too", same(says, ["1 day · Lights change once the building has been quiet for 60 min.", "1 day · Lights change once Cadence has resumed and the building has been quiet for 60 min."]), says); }
       // nothing is next, nor counted down to, while it will not come
       const nexts = async (o) => { world.off = o; await show(null); return [txt($1(".ch-next .nx-n")), !!$1(".prog"), all(".list .r-name").map(txt).join()]; }, wide = matchMedia("(min-width: 768px)").matches;
       const went = [await nexts(null), await nexts({ since: inMin(-20), until: null }), await nexts({ since: inMin(-20), until: iso("06:46", addDays(TODAY, 1)) }), await nexts({ since: inMin(-20), until: iso("21:00") })];   // (never so in the evening: to see that it goes by the time)
@@ -597,16 +597,16 @@ if (CHECK) {
       world.over = null;
     } else if (scene === "away") {
       await show(null);
-      ok("away, no hold: no paused line", !read().line && !/paused/i.test(read().tile), read());
+      ok("away, no hold: no paused line", !read().line && !/by hand/i.test(read().tile), read());
       world.off = { since: inMin(-20), until: iso("06:46", addDays(TODAY, 1)) }; await show(null);
-      ok("away, switched off: the Away tile and the line under Away say until when", /^Off until 6:46 AM · Away until /.test(read().tile) && txt(sheet().shadowRoot.querySelector(".away .muted")) === "Cadence is off until 6:46 AM, so it is not changing the lights. Away keeps its place until it is back on.", [read().tile, txt(sheet().shadowRoot.querySelector(".away .muted"))]);
+      ok("away, switched off: the Away tile and the line under Away say until when", /^Paused until 6:46 AM · Away until /.test(read().tile) && txt(sheet().shadowRoot.querySelector(".away .muted")) === "Cadence is paused until 6:46 AM, so it is not changing the lights. Away keeps its place until it resumes.", [read().tile, txt(sheet().shadowRoot.querySelector(".away .muted"))]);
       world.off = null;
       for (const [name, h, want, line] of CASES) {
         await show(h);
         const r = read();
         ok(`${name}: the Away tile says "${want} · Away until …", the Settings line says ${line ? `"Carries on …"` : "Resumes …"}`,
-          r.chip === "Paused" && r.hero === want && r.tile.startsWith(`${want} · Away until `)
-          && (line ? r.line === `Cadence is paused after a change by hand. ${line}.` : /^Cadence is paused after a change by hand\. Resumes /.test(r.line)), r);
+          r.chip === "By hand" && r.hero === want && r.tile.startsWith(`${want} · Away until `)
+          && (line ? r.line === `Cadence leaves things as they are after a change by hand. ${line}.` : /^Cadence leaves things as they are after a change by hand\. Resumes /.test(r.line)), r);
       }
     } else {
       ok("run this with scene=idle or scene=away and hold=1", false, scene);
@@ -635,7 +635,7 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
   const sent = async (act, ms = 500) => { const n = calls.length; await act(); await until(() => calls.length > n, ms); return calls.slice(n).map((c) => (c.ws ? c.ws : c.data)); };
   const btn = (words, sel = "button") => $$(sel).find((b) => txt(b) === words || txt(b).startsWith(words));
   const yes = async (way = 0) => { await settle(); const said = [txt($(".cf-title")), txt($(".cf-text"))]; $$(".cf-go")[way]?.click(); await settle(); return said; };   // (way: which of several)
-  const WAYS = ["Until I switch it back on", "For the rest of today"];
+  const WAYS = ["Until I resume it", "For the rest of today"];
   const no = async () => { await settle(); const said = txt($(".cf-title")); $(".cf-cancel")?.click(); await settle(); return said; };
   const idle = () => until(() => !sheet()?._busy && !sheet()?._awayBusy, 3000);
   const tileOf = (c = card) => [txt(c.shadowRoot.querySelector(".t-name")), txt(c.shadowRoot.querySelector(".t-state"))];
@@ -681,11 +681,11 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
     eq("the day on the tile: Morning, the default, Dusk to midnight", rib(card.shadowRoot, 1440).map((x) => x.split("|").slice(0, 3).join("|")), ["Daytime: all off|from yesterday|0-420", "Morning|7:00 AM|420-570", "Daytime: all off|9:30 AM|570-1020", "Dusk|5:00 PM|1020-1440"]);
     await open({ tab: "now" });
     const got = [];
-    btn("Off", ".seg.big button").click(); await settle(); const said = [txt($(".cf-title")), txt($(".cf-text")), ...$$(".cf-go").map(txt)];
-    await no(); await wait(400); got.push(calls.length); btn("Off", ".seg.big button").click(); got.push(...await sent(() => yes(1))); await idle(); await upd();
-    got.push(txt($(".hero-title"))); got.push(...await sent(() => btn("Switch on").click())); await idle(); await upd(); got.push(txt($(".hero-title")));
-    eq("the first storyline's switch: off asks for how long, Cancel sends nothing, and Switch on is sent at once", [said, got, title()], [["Switch Cadence off?", "Cadence stops changing lights and music. Everything stays as it is now.", ...WAYS],
-      [0, { command: "switch", mode: "off_today" }, "Cadence is off until 6:46 AM", { command: "switch", mode: "on" }, "Running the building"], "Cadence"]);
+    btn("Paused", ".seg.big button").click(); await settle(); const said = [txt($(".cf-title")), txt($(".cf-text")), ...$$(".cf-go").map(txt)];
+    await no(); await wait(400); got.push(calls.length); btn("Paused", ".seg.big button").click(); got.push(...await sent(() => yes(1))); await idle(); await upd();
+    got.push(txt($(".hero-title"))); got.push(...await sent(() => btn("Resume").click())); await idle(); await upd(); got.push(txt($(".hero-title")));
+    eq("the first storyline's switch: off asks for how long, Cancel sends nothing, and Switch on is sent at once", [said, got, title()], [["Pause Cadence?", "Cadence stops changing lights and music. Everything stays as it is now.", ...WAYS],
+      [0, { command: "switch", mode: "off_today" }, "Cadence is paused until 6:46 AM", { command: "switch", mode: "on" }, "Running the building"], "Cadence"]);
     return;
   }
 
@@ -784,8 +784,8 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
   for (const [k, t, x] of [["day", "13:00"], ["dusk", "17:50"], ["late", "23:10"], ["midnight", "00:20"], ["small", "02:00"], ["hold", "20:00", { hold: true }], ["dry", "17:50", { dry: true }], ["off", "17:50", { off: xOff(false) }], ["offtoday", "17:50", { off: xOff(true) }], ["missing", "13:00", { gone: "missing" }], ["unavailable", "13:00", { gone: "unavailable" }]]) { await at(t, x); words[k] = tileOf(); }
   eq("the tile's words: the day, dusk, late, after midnight, last night's chapter, on hold, a dry run, switched off, off for the rest of today, not there", words, {
     day: ["Exterior", "Running · Daytime: all off · next Dusk 5:33 PM"], dusk: ["Exterior", "Running · Dusk · On · next Dark 6:13 PM"], late: ["Exterior", "Running · Late · On · next Small hours 1:00 AM"],
-    midnight: ["Exterior", "Running · Late · On · next Small hours 1:00 AM"], small: ["Exterior", "Running · Small hours · On · next Daytime: all off 7:42 AM"], hold: ["Exterior", "Paused · 2 h 30 min left · Dark · On"],
-    dry: ["Exterior", "Running · dry run · Dusk · On · next Dark 6:13 PM"], off: ["Exterior", "Cadence off · Dusk"], offtoday: ["Exterior", "Cadence off until 7:42 AM · Dusk"], missing: ["Exterior", "Not running"], unavailable: ["Exterior", "Not running"] });
+    midnight: ["Exterior", "Running · Late · On · next Small hours 1:00 AM"], small: ["Exterior", "Running · Small hours · On · next Daytime: all off 7:42 AM"], hold: ["Exterior", "By hand · 2 h 30 min left · Dark · On"],
+    dry: ["Exterior", "Running · dry run · Dusk · On · next Dark 6:13 PM"], off: ["Exterior", "Cadence paused · Dusk"], offtoday: ["Exterior", "Cadence paused until 7:42 AM · Dusk"], missing: ["Exterior", "Not running"], unavailable: ["Exterior", "Not running"] });
   await at("17:50", { dry: true });
   ok("a dry run has its badge on the tile too", !!card.shadowRoot.querySelector(".badge"));
   await at("13:00");
@@ -806,12 +806,12 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
     eq("beside it, tiles of the first storyline, with a name, by its entity alone, and one with nothing there", [tileOf(first), tileOf(named), tileOf(byEntity), tileOf(renamed)],
       [["Evening", "Running · Cloudy · next Close 9:30 PM"].map((x, i) => (i ? tileOf(first)[1] : tileOf(first)[0])), ["Outside", "Running · Daytime: all off · next Dusk 5:33 PM"], ["Exterior", "Running · Daytime: all off · next Dusk 5:33 PM"], ["North 2", "Not running"]]);
     world.off = { since: inMin(-20), until: null }; await upd(); [first, place].forEach((c) => { c.hass = ha.hass; }); await settle();
-    eq("switched off, the first one's tile says Off under Cadence, and under a name of its own who is off", [tileOf(first), tileOf(place)], [["Cadence", "Off · Day"], ["Hall", "Cadence off · Day"]]); world.off = null; place.remove(); await upd(); first.hass = ha.hass; await settle();
+    eq("switched off, the first one's tile says Off under Cadence, and under a name of its own who is off", [tileOf(first), tileOf(place)], [["Cadence", "Paused · Day"], ["Hall", "Cadence paused · Day"]]); world.off = null; place.remove(); await upd(); first.hass = ha.hass; await settle();
     ok("the first storyline's tile still reads its own", tileOf(first)[0] === ha.hass.states[FIRST].attributes.chapter.name && !/Exterior|Daytime/.test(tileOf(first).join()), tileOf(first));
     // a tap opens the pop-up on the tile's own storyline, with its controls
     const opened = {};
     for (const [k, c] of [["first", first], ["own", card], ["named", named], ["entity", byEntity]]) { close(); c.shadowRoot.querySelector("ha-card").click(); await settle(); opened[k] = [title(), $$(".seg.big button").map(txt)]; }
-    const both = ["On", "Off"];
+    const both = ["Running", "Paused"];
     eq("a tap opens it on its own storyline; basic unless the tile says otherwise", opened, { first: ["Cadence", both], own: ["Cadence · Exterior", may.basic ? both : []], named: ["Cadence · Outside", both], entity: ["Cadence · Exterior", both] });
     [first, named, byEntity, renamed].forEach((c) => c.remove()); close();
   }
@@ -859,11 +859,11 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
   eq("5:50 PM: Dusk, started by light: nothing says sooner any more", [txt($(".ch-name")), txt($(".ch-since")), bar()], ["Dusk", "since 5:21 PM", 56]);
   { const said = $$(".sheet, .dialog").map((e) => e.innerText).join(" "), id = /\bmain\b|\bexterior\b|storyline|entity|sensor\.|default:/; ok("no id, entity or \"main\" is ever shown", said.length > 100 && !id.test(said), said.match(id)); }
   await at("20:00", { hold: true, dry: true });
-  eq("on hold: the words, and Resume unless the pop-up only shows; a dry run says so", [txt($(".hero-title")), !!btn("Resume"), txt($(".chip.warn")).replace(" · logging only", "")], ["Paused · 2 h 30 min left", may.basic, "Dry run"]);
+  eq("on hold: the words, and Resume unless the pop-up only shows; a dry run says so", [txt($(".hero-title")), !!btn("Resume"), txt($(".chip.warn")).replace(" · logging only", "")], ["By hand · 2 h 30 min left", may.basic, "Dry run"]);
   await at("20:00");
-  eq("the switch: on and off with full and basic controls, none nothing", $$(".seg.big button").map((b) => txt(b) + (b.classList.contains("on") ? "*" : "")), may.basic ? ["On*", "Off"] : []);
+  eq("the switch: on and off with full and basic controls, none nothing", $$(".seg.big button").map((b) => txt(b) + (b.classList.contains("on") ? "*" : "")), may.basic ? ["Running*", "Paused"] : []);
   await at("20:00", { off: xOff(true) });
-  eq("switched off: until when, and Switch on unless the pop-up only shows", [txt($(".hero-title")), txt($(".hero-sub")), !!btn("Switch on")], ["Cadence is off until 7:42 AM", "Nothing changes by itself until then", may.basic]);
+  eq("switched off: until when, and Switch on unless the pop-up only shows", [txt($(".hero-title")), txt($(".hero-sub")), !!btn("Resume")], ["Cadence is paused until 7:42 AM", "Nothing changes by itself until then", may.basic]);
   await at("20:00");
   await tab("Today");
   eq("chapters are started from here with full controls only", [$$(".list button").length > 0, $$(".list .row").length, $$(".list .r-go").length > 0], [may.all, 6, may.all]);
@@ -883,12 +883,12 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
     const resume = await sent(() => btn("Resume").click()); await idle(); await settle();
     eq("Resume names Exterior, and Cadence's own answer is shown", [resume, txt($(".toast")), X.hold], [[{ command: "resume", storyline: "exterior" }], "Hold released", false]);
     const how = () => [txt($(".toast")), txt($(".hero-title")), $$(".seg.big .on").map(txt).join(), txt($$(".sec-head").find((h) => /^Cadence/.test(txt(h)))?.querySelector(".sec-sub"))];
-    const off = async (way) => { btn("Off", ".seg.big button").click(); let said; const got = await sent(async () => { said = await yes(way); }); await idle(); await settle(); return [said, got, how()]; };
+    const off = async (way) => { btn("Paused", ".seg.big button").click(); let said; const got = await sent(async () => { said = await yes(way); }); await idle(); await settle(); return [said, got, how()]; };
     const on = async (b) => { const got = await sent(() => b().click()); const asked = !!$(".cf"); await idle(); await settle(); return [got, asked, how()]; };
-    const TEXT = ["Switch Cadence off for Exterior?", "Cadence stops changing Exterior. Everything stays as it is now."], cmd = (mode) => [{ command: "switch", mode, storyline: "exterior" }], ON = [cmd("on"), false, ["Cadence is on", "Running Exterior", "On", ""]];
-    eq("off until someone switches it on, and Switch on: by name, for Exterior, said in the card's own words when Cadence has taken it", [await off(0), await on(() => btn("Switch on"))], [[TEXT, cmd("off"), ["Cadence is off", "Cadence is off", "Off", "Off"]], ON]);
-    eq("off for the rest of today, and on again by the switch's other half", [await off(1), await on(() => btn("On", ".seg.big button"))], [[TEXT, cmd("off_today"), ["Cadence is off until 7:42 AM", "Cadence is off until 7:42 AM", "Off", "Off until 7:42 AM"]], ON]);
-    { const n = calls.length; btn("On", ".seg.big button").click(); await settle(); ok("On, when it is on, does nothing", calls.length === n && !$(".cf")); }
+    const TEXT = ["Pause Cadence for Exterior?", "Cadence stops changing Exterior. Everything stays as it is now."], cmd = (mode) => [{ command: "switch", mode, storyline: "exterior" }], ON = [cmd("on"), false, ["Cadence is running", "Running Exterior", "Running", ""]];
+    eq("off until someone switches it on, and Switch on: by name, for Exterior, said in the card's own words when Cadence has taken it", [await off(0), await on(() => btn("Resume"))], [[TEXT, cmd("off"), ["Cadence is paused", "Cadence is paused", "Paused", "Paused"]], ON]);
+    eq("off for the rest of today, and on again by the switch's other half", [await off(1), await on(() => btn("Running", ".seg.big button"))], [[TEXT, cmd("off_today"), ["Cadence is paused until 7:42 AM", "Cadence is paused until 7:42 AM", "Paused", "Paused until 7:42 AM"]], ON]);
+    { const n = calls.length; btn("Running", ".seg.big button").click(); await settle(); ok("On, when it is on, does nothing", calls.length === n && !$(".cf")); }
     // rule 5: whose answer it is
     await at("20:00", { hold: true, mute: true }); await sent(() => btn("Resume").click()); await wait(80);
     const waits = [sheet()._busy, btn("Resume").disabled];
@@ -900,11 +900,11 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
     await at("20:00", { hold: true }); const was = fields; fields = SCRIPT_FIELDS_PLAIN; await upd();
     const none = await sent(() => btn("Resume").click(), 300); await settle();
     const refusal = [txt($(".toast")), $(".toast").classList.contains("long"), X.hold];
-    btn("Off", ".seg.big button").click(); const noOff = await sent(yes, 300); await settle(); const again = [txt($(".toast")), $$(".seg.big .on").map(txt)];
+    btn("Paused", ".seg.big button").click(); const noOff = await sent(yes, 300); await settle(); const again = [txt($(".toast")), $$(".seg.big .on").map(txt)];
     fields = was; hasScript = false; await upd();
     const event = await sent(() => btn("Resume").click()); await idle();
     hasScript = true; await upd();
-    eq("a script without the field: nothing is sent, and it says so", [none, refusal, noOff, again], [[], [NO_FIELD, true, true], [], [NO_FIELD, ["On"]]]);
+    eq("a script without the field: nothing is sent, and it says so", [none, refusal, noOff, again], [[], [NO_FIELD, true, true], [], [NO_FIELD, ["Running"]]]);
     eq("no script at all: the event itself, with the storyline in it", event, [{ type: "fire_event", event_type: "cadence_command", event_data: { command: "resume", storyline: "exterior" } }]);
   }
   if (may.all) {
@@ -1056,8 +1056,8 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
   close(); await at("20:00"); world.off = null; world.hold = { active: true, since: inMin(-5), until: null, reason: "x", timed: false }; localStorage.setItem(TAB, "now"); await upd(); await open({ tab: "now" });
   const raw = []; const rec = async (act) => { const n = calls.length; await act(); await until(() => calls.length > n, 600); raw.push(...calls.slice(n).map((c) => JSON.stringify(c.ws || c.data))); await idle(); await upd(); };
   await rec(() => btn("Resume").click());
-  await rec(async () => { btn("Off", ".seg.big button").click(); await yes(); });
-  await rec(() => btn("On", ".seg.big button").click());
+  await rec(async () => { btn("Paused", ".seg.big button").click(); await yes(); });
+  await rec(() => btn("Running", ".seg.big button").click());
   await rec(async () => { await tab("Today"); btn("9:30 PM").click(); await settle(); btn("Start Close").click(); await yes(); });
   const named = fields; await wait(300); fields = SCRIPT_FIELDS_PLAIN; await tab("Now"); world.hold = { active: true, since: inMin(-5), until: null, reason: "x", timed: false }; await upd();
   await rec(() => btn("Resume").click());   // its script is not asked for the field
@@ -1085,7 +1085,7 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
   {
     close(); world.hold = { active: false }; await upd(); await wait(1200); const why = [];
     for (const o of [{ since: iso("20:00"), until: null }, null]) { world.off = o; await upd(); await until(() => sheet(), 2500); await settle(); why.push(txt($(".why"))); close(); }
-    eq("and so does its switch, off and on", why, ["Cadence was switched off", "Cadence is back on"]);
+    eq("and so does its switch, off and on", why, ["Cadence was paused", "Cadence has resumed"]);
   }
   localStorage.removeItem("cadence-card:popup"); localStorage.removeItem(TAB); world.hold = { active: false }; close();
 
@@ -1110,13 +1110,13 @@ async function storyChecks({ ok, wait, txt, sheet, settle }) {
     const first = [title(), txt($(".ch-name")), txt($(".ch-next .nx-n"))]; await tab("Today"); first.push(list().map((x) => x.split(" | ").slice(0, 2).join(" ")));
     await tab("Now"); let n = calls.length; app.length = 0; btn("Resume").click(); await until(() => app.length); const its = [app[0], calls.length - n];
     await idle(); await settle(); its.push(txt($(".toast")));
-    const see = async (act) => { said.length = 0; sheet()._toastMsg = null; await act(); await until(() => said.length); await until(() => !sheet()._busy, 6000); await settle(); return [...said, txt($(".toast")), txt($(".hero-title"))]; }, press = (way) => async () => { btn("Off", ".seg.big button").click(); await yes(way); };
+    const see = async (act) => { said.length = 0; sheet()._toastMsg = null; await act(); await until(() => said.length); await until(() => !sheet()._busy, 6000); await settle(); return [...said, txt($(".toast")), txt($(".hero-title"))]; }, press = (way) => async () => { btn("Paused", ".seg.big button").click(); await yes(way); };
     delete status.hold.active; app.length = 0;
-    const went = [await see(press(1)), await see(press(0)), await see(() => btn("Switch on").click())]; X.refuse = true; went.push(await see(press(0))); X.refuse = false;
-    X.hang = true; btn("Off", ".seg.big button").click(); await yes(0); await wait(400); const stuck = sheet()._busy; clock.at += 7000; await until(() => !sheet()._busy, 2000); await settle(); went.push([stuck, sheet()._busy, txt($(".toast"))]); X.hang = false; clock.at -= 7000;
+    const went = [await see(press(1)), await see(press(0)), await see(() => btn("Resume").click())]; X.refuse = true; went.push(await see(press(0))); X.refuse = false;
+    X.hang = true; btn("Paused", ".seg.big button").click(); await yes(0); await wait(400); const stuck = sheet()._busy; clock.at += 7000; await until(() => !sheet()._busy, 2000); await settle(); went.push([stuck, sheet()._busy, txt($(".toast"))]); X.hang = false; clock.at -= 7000;
     eq("... and so do the switch's: said once the status tells of it, a refusal as it is; nothing but the status is read", [...went, app.filter((x) => /^GET/.test(x) && !/api.status$/.test(x))], [
-      ['POST api/engine/switch {"mode":"off_today"}', "Cadence is off until 6:46 AM", "Cadence is off until 6:46 AM"], ['POST api/engine/switch {"mode":"off"}', "Cadence is off", "Cadence is off"],
-      ['POST api/engine/switch {"mode":"on"}', "Cadence is on", "Running the building"], ['POST api/engine/switch {"mode":"off"}', REFUSED, "Running the building"], [true, false, "Cadence did not answer"], []]);
+      ['POST api/engine/switch {"mode":"off_today"}', "Cadence is paused until 6:46 AM", "Cadence is paused until 6:46 AM"], ['POST api/engine/switch {"mode":"off"}', "Cadence is paused", "Cadence is paused"],
+      ['POST api/engine/switch {"mode":"on"}', "Cadence is running", "Running the building"], ['POST api/engine/switch {"mode":"off"}', REFUSED, "Running the building"], [true, false, "Cadence did not answer"], []]);
     app.length = 0; await ext(); await wait(450); const names = txt($(".ch-name")); const got = await sent(() => btn("Resume").click()); await idle(); const posts = app.filter((x) => /^POST/.test(x));
     X.gone = "missing"; await upd(); const lost = txt($(".es-t"));
     eq("read from the app itself, the first storyline's day has its ends and its default, and its command goes there", [first, its], [["Cadence", "Dusk", "Daytime: all off", ["7:00 AM Morning", "*9:30 AM Daytime: all off", "5:00 PM Dusk", "*10:00 PM Daytime: all off"]], ["POST api/engine/hold/release", 0, "Done"]]);

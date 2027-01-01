@@ -26,7 +26,7 @@
  * config sets the defaults for screens that show it):
  *   ask      Home Assistant asks: event cadence_command {command: show, tab, screens}
  *            or a press/change of `trigger_entity` (e.g. input_button.cadence_show)
- *   switch   Cadence is switched off, or is back on
+ *   switch   Cadence is paused, or has resumed
  *   hold     someone changes the lights by hand and Cadence holds
  *   chapter  a new chapter starts
  *   Defaults: ask only, on tablets and phones; the rest is off until a screen
@@ -50,8 +50,8 @@
  *
  * Another storyline (Cadence 0.27.0+ can run several days beside each other): `storyline: exterior` on the tile, or
  * in openCadenceSheet, reads sensor.cadence_exterior_status and sends its commands there; so does an `entity:` of that
- * name alone. `controls` says what may be done to it: full (all there is for the first one), basic (Resume, and Cadence off
- * and on; the default) or none. script.cadence_command must pass `storyline` on: without that
+ * name alone. `controls` says what may be done to it: full (all there is for the first one), basic (Resume and
+ * Pause; the default) or none. script.cadence_command must pass `storyline` on: without that
  * field nothing is sent. The pop-ups by themselves, "This screen", a card's `popup:`, the page a screen remembers and the
  * ingress API are the first storyline's; the Away page is offered for another one only with full controls, where it is set up
  * there. openCadenceSheet takes `entity` too, for a storyline whose status entity has another name.
@@ -73,8 +73,6 @@
  * 1.2.0 (14 Dec 2026): on a day that runs only when occupied, the tile and the Now page say where
  *   the building stands (in use, quiet and when the lights fade off, fading off, empty). A chapter
  *   that waits on a condition shows when it starts at the latest (Cadence 0.9.1+).
- * 1.3.0 (22 Dec 2026): a hold reads "paused", not "holding": the chip, the hero ("Paused · 32 min left") and
- *   the line on the Now page, the same words as station-cadence-view 1.13.0 and the tablet toggle.
  * 1.4.0 (24 Dec 2026): `storyline` and `controls`: the tile and its pop-up can show and command another storyline. For every
  *   storyline: a chapter's own end, the default beneath the day, chapters that start after midnight (the ribbon runs on to the
  *   end of the night), and a start that light can bring forward. After midnight only what runs is Now: tonight's last chapter,
@@ -89,6 +87,8 @@
  *   `skip: false` leaves the start out, `skip_fade` is the minutes: on the tile, in openCadenceSheet, and from the view that opens the pop-up.
  * 1.8.0: starting a chapter that has other music than what plays asks when it changes: when this song ends, or now (Cadence 0.34.0+). The running
  *   chapter says when its music waits for a song to end, or is changing.
+ * 1.9.0: in the theme's blue, no longer green. Cadence switched off reads "paused", and its switch Running / Paused; a hold reads "by hand".
+ *   The same words as station-cadence-view 1.20.0 and the tablet toggle.
  */
 (async () => {
   if (window.__cadenceCard) return;
@@ -104,7 +104,7 @@
   const html = Base.prototype.html;
   const css = Base.prototype.css;
 
-  const VERSION = "1.8.0";
+  const VERSION = "1.9.0";
   const DEF = {
     entity: "sensor.cadence_status",
     script: "script.cadence_command",
@@ -379,7 +379,7 @@
     const beneath = a.beneath?.name ? { id: `default:${a.beneath.id}`, name: a.beneath.name, color: a.beneath.color || null } : null;
     return {
       state: stateOf({ state, paused: a.paused }), version: a.version, date: a.date, dry_run: !!a.dry_run, ha_connected: a.ha_connected !== false,
-      paused: a.paused || null, // only while Cadence is switched off: {since, until}; until null: until someone switches it on
+      paused: a.paused || null, // only while Cadence is paused (switched off): {since, until}; until null: until someone resumes it
       template: a.template, template_kind: a.template_kind, template_reason: a.template_reason,
       chapter: a.chapter || null, variant: a.variant || null, scenes: a.scenes || [], next: a.next || null,
       // the last chapter started by hand today, as the day's events have it: {name, variant}
@@ -645,7 +645,7 @@
 
   /* ---------- words ---------- */
   const TITLES = { running: "Running the building", idle: "Nothing scheduled now" };
-  const SHORT = { running: "Running", hold: "Paused", off: "Off", idle: "Idle" };
+  const SHORT = { running: "Running", hold: "By hand", off: "Paused", idle: "Idle" };
   const STATE_ICON = { running: "mdi:robot-outline", hold: "mdi:hand-back-left-outline", off: "mdi:robot-off-outline", idle: "mdi:robot-confused-outline" };
   const SKY = {
     sunny: ["mdi:weather-sunny", "Sunny"], cloudy: ["mdi:weather-cloudy", "Cloudy"], dark: ["mdi:weather-night", "Dark"],
@@ -669,22 +669,22 @@
     if (p.active) return brief ? "someone is here" : "In use · someone is here";
     return p.off_at ? `${brief ? "quiet" : "Quiet"} · lights fade off at ${fmtT(hass, p.off_at)}` : brief ? "in use" : "In use";
   }
-  /* how it is switched off: "off", or "off until 6:46 AM" when it comes back on by itself */
-  const offText = (hass, m) => `off${m.paused?.until ? ` until ${fmtT(hass, m.paused.until)}` : ""}`;
-  const switchText = (hass, m) => `Cadence is ${m.state === "off" ? offText(hass, m) : "on"}`;
+  /* how it is paused: "paused", or "paused until 6:46 AM" when it resumes by itself */
+  const offText = (hass, m) => `paused${m.paused?.until ? ` until ${fmtT(hass, m.paused.until)}` : ""}`;
+  const switchText = (hass, m) => `Cadence is ${m.state === "off" ? offText(hass, m) : "running"}`;
   const SILENT = "Cadence did not answer";
   /* What is said of a command once it is answered. The card's own sentence (`own`: {stands(m), says(m)}) when Cadence has taken it and the state
      stands as it asked; else Cadence's own words. Written alike in station-cadence-view.js and station-cadence-tablet.js */
   const saying = (res, m, own) => (res.ok && own?.stands(m) ? own.says(m) : res.message) || (res.ok ? "Done" : "Cadence refused that");
   const switching = (hass, mode) => ({ stands: (m) => isSwitched(m, mode), says: (m) => switchText(hass, m) });
-  /* the same in short, under a title. The name of a storyline or a place does not say who is off, so the text does: "Cadence off until
-     6:46 AM"; under "Cadence" it is "Off until 6:46 AM" */
+  /* the same in short, under a title. The name of a storyline or a place does not say who is paused, so the text does: "Cadence paused
+     until 6:46 AM"; under "Cadence" it is "Paused until 6:46 AM" */
   const offUnder = (title, hass, m) => (title === "Cadence" ? cap(offText(hass, m)) : `Cadence ${offText(hass, m)}`);
   function holdText(hass, m) {
     if (m.hold?.until) return `Resumes at ${fmtT(hass, m.hold.until)}`;
     return m.next ? `Resumes when ${m.next.name} starts${m.next.at && !m.next.pending ? ` · ${fmtT(hass, m.next.at)}` : ""}` : "Resumes at the next chapter";
   }
-  /* "Paused · 32 min left", "Paused" with nothing to count to: the same words as station-cadence-view and the tablet toggle */
+  /* "By hand · 32 min left", "Changed by hand" with nothing to count to: the same words as station-cadence-view and the tablet toggle */
   function holdLeft(m, now = Date.now()) {
     // the same maths as station-cadence-view.js (holdEnd) and station-cadence-tablet.js: keep the three identical
     const h = m.hold || {}, nx = m.next;
@@ -696,9 +696,9 @@
     const min = Math.floor(left / 60000), h = Math.floor(min / 60), r = min % 60;
     return left < 60000 ? "under a minute" : min < 60 ? `${min} min` : r ? `${h} h ${r} min` : `${h} h`;
   };
-  function holdPaused(m, now = Date.now()) {
+  function holdShort(m, now = Date.now()) {
     const left = holdLeft(m, now);
-    return left == null ? "Paused" : `Paused · ${holdSpan(left)} left`;
+    return left == null ? "Changed by hand" : `By hand · ${holdSpan(left)} left`;
   }
   function nextText(hass, m) {
     const n = m.next;
@@ -747,7 +747,7 @@
     const p = a.periods[0];
     if (!p) return "Nothing scheduled";
     // a period that has begun but is not running
-    if (p.current) return `Away until ${fmtDay(hass, p.end)} · ${m.state === "off" ? "waits while Cadence is off" : "not running yet"}`;
+    if (p.current) return `Away until ${fmtDay(hass, p.end)} · ${m.state === "off" ? "waits while Cadence is paused" : "not running yet"}`;
     return awaySpan(hass, p);
   }
   const lastCommand = (hass, eid) => hass?.states?.[eid]?.attributes?.last_command || null;
@@ -782,7 +782,8 @@
   /* ---------- shared styles ---------- */
   const shared = css`
     :host {
-      --cad-on: var(--success-color, #43a047);
+      --cad-on: var(--primary-color, #03a9f4);
+      --cad-on-deep: color-mix(in srgb, var(--cad-on) 70%, #000);   /* under white words */
       --cad-hold: var(--orange-color, #ff9800);
       --cad-off: var(--disabled-color, #8a8a8a);
       --cad-idle: #7d8ea3;
@@ -1125,17 +1126,17 @@
       }
       return { ok: false, message: SILENT };
     }
-    /* the switch: on at once, as Resume. Off asks for how long, also while it is off: one way can be made the other */
+    /* the switch: Resume at once. Pause asks for how long, also while it is paused: one way can be made the other */
     _setOn(on, m) {
       const isOff = m.state === "off", who = this._who;
       if ((on && !isOff) || !this._may("basic")) return;
       const send = (mode) => this._send({ command: "switch", mode }, switching(this.hass, mode));
       if (on) { haptic("medium"); send("on"); return; }
       this._ask({
-        icon: "mdi:robot-off-outline", tone: "danger", title: `${isOff ? "Keep" : "Switch"} Cadence off${who ? ` for ${who}` : ""}?`,
-        text: isOff ? `It is off until ${m.paused?.until ? fmtT(this.hass, m.paused.until) : "someone switches it on"}. Nothing changes now.`
+        icon: "mdi:pause", tone: "danger", title: `${isOff ? "Keep Cadence paused" : "Pause Cadence"}${who ? ` for ${who}` : ""}?`,
+        text: isOff ? `It is paused until ${m.paused?.until ? fmtT(this.hass, m.paused.until) : "someone resumes it"}. Nothing changes now.`
           : `Cadence stops changing ${who || "lights and music"}. Everything stays as it is now.`,
-        ways: [{ go: "Until I switch it back on", run: () => send("off") }, { go: "For the rest of today", run: () => send("off_today") }],
+        ways: [{ go: "Until I resume it", run: () => send("off") }, { go: "For the rest of today", run: () => send("off_today") }],
       });
     }
     _resume() {
@@ -1159,7 +1160,7 @@
       this._ask({
         icon: "mdi:play-circle-outline", tone: "on",
         title: () => `Start ${named()}${who ? ` for ${who}` : ""}${cur ? " now" : ""}?`,
-        text: `${cur ? `Its scenes${again ? " and music" : ""} start right away.` : `It is on the schedule ${r.start ? "for" : "from"} ${fmtT(this.hass, r.start || r.nominal)}.`} ${m?.state === "off" ? `${switchText(this.hass, m)}: it carries on from there once it is back on.` : "Cadence carries on from there at the next chapter."}`,
+        text: `${cur ? `Its scenes${again ? " and music" : ""} start right away.` : `It is on the schedule ${r.start ? "for" : "from"} ${fmtT(this.hass, r.start || r.nominal)}.`} ${m?.state === "off" ? `${switchText(this.hass, m)}: it carries on from there once it resumes.` : "Cadence carries on from there at the next chapter."}`,
         ways: cur ? [{ go: "Start", run: () => send() }] : [...(this._story.skip ? [{ go: `Fade over ${this._story.skip} min`, run: () => start(this._story.skip) }] : []), { go: "Now", run: () => start(0) }],
       });
     }
@@ -1334,7 +1335,7 @@
       const sub = off ? `Nothing changes by itself${m.paused?.until ? " until then" : ""}` : presLine(this.hass, m);
       const ch = m.chapter;
       const chColor = (ch && (m.timeline.find((r) => r.id === ch.id)?.color || ch.color)) || "var(--cad-idle)";
-      const nxt = m.next && offBy(to, m.next.pending ? null : minIn(m, m.next.at)) ? null : m.next; // (none that comes while it is off)
+      const nxt = m.next && offBy(to, m.next.pending ? null : minIn(m, m.next.at)) ? null : m.next; // (none that comes while it is paused)
       const nxtR = nxt && rowOf(m, nxt.id);
       const nxtColor = nxtR?.color || (isDefault(nxt?.id) && m.beneath?.color) || "var(--cad-idle)";
       // the chapter runs to its own end, else to the next one; no bar for the default, nor while nobody can say when it ends
@@ -1353,11 +1354,11 @@
         <section class="hero" style="--sc:${STATE_COLOR[st]}">
           <div class="hero-ic"><ha-icon .icon=${STATE_ICON[st]}></ha-icon></div>
           <div class="hero-t">
-            <div class="hero-title">${off ? switchText(this.hass, m) : st === "hold" ? holdPaused(m) : st === "running" && who ? `Running ${who}` : TITLES[st]}</div>
+            <div class="hero-title">${off ? switchText(this.hass, m) : st === "hold" ? holdShort(m) : st === "running" && who ? `Running ${who}` : TITLES[st]}</div>
             ${sub ? html`<div class="hero-sub">${sub}</div>` : ""}
             ${m.dry_run && !this._dialog ? html`<span class="chip warn hero-dry" title="Cadence logs what it would do and leaves the lights alone"><ha-icon icon="mdi:test-tube"></ha-icon>Dry run · logging only</span>` : ""}
           </div>
-          ${off && this._may("basic") ? html`<button class="pill on" ?disabled=${this._busy} @click=${() => this._setOn(true, m)}>Switch on</button>` : ""}
+          ${off && this._may("basic") ? html`<button class="pill on" ?disabled=${this._busy} @click=${() => this._setOn(true, m)}>Resume</button>` : ""}
         </section>
         ${this._isAway(m) ? html`${this._awayNote()}${this._awayStatus(m, this._has("away", m))}` : ""}
         ${st === "hold" ? html`
@@ -1399,7 +1400,7 @@
         ${this._may("basic") ? html`<section class="section">
           <div class="sec-head"><span>Cadence</span>${off ? html`<span class="sec-sub">${cap(off)}</span>` : ""}</div>
           <div class="seg big" role="radiogroup" aria-label=${who ? `Cadence for ${who}` : "Cadence"}>
-            ${[[true, "on", "mdi:robot-outline", "On"], [false, "off", "mdi:robot-off-outline", "Off"]].map(([on, k, icon, l]) => html`
+            ${[[true, "on", "mdi:robot-outline", "Running"], [false, "off", "mdi:pause", "Paused"]].map(([on, k, icon, l]) => html`
               <button role="radio" aria-checked=${on === !off ? "true" : "false"} class="${on === !off ? "on" : ""} k-${k}" ?disabled=${this._busy} @click=${() => this._setOn(on, m)}>
                 <ha-icon .icon=${icon}></ha-icon>${l}</button>`)}
           </div>
@@ -1490,7 +1491,7 @@
         </div>`;
     }
 
-    /* Next few chapters, for the roomy tablet Now page: none that comes while Cadence is off */
+    /* Next few chapters, for the roomy tablet Now page: none that comes while Cadence is paused */
     _upcoming(m) {
       const { rows } = dayOf(this.hass, m), off = offTo(m);
       const i = rows.findIndex((x) => x.cur);
@@ -1532,7 +1533,7 @@
           ${r.held_by ? html`<span class="chip">Held by ${r.held_by}</span>` : ""}
         </div>
         ${cur || later ? "" : html`<div class="muted small">Only a chapter of today that is still to come can be started.</div>`}
-        ${can && m?.state === "off" ? html`<div class="muted small">${switchText(this.hass, m)}. Starting a chapter fires its scenes once; Cadence won't follow up until it is back on.</div>` : ""}
+        ${can && m?.state === "off" ? html`<div class="muted small">${switchText(this.hass, m)}. Starting a chapter fires its scenes once; Cadence won't follow up until it resumes.</div>` : ""}
         ${m?.dry_run ? html`<div class="muted small">Dry run: Cadence logs what it would do and leaves the building alone.</div>` : ""}
         ${can ? html`<button class="act" ?disabled=${this._busy} @click=${() => this._apply(r, null, cur)}><ha-icon icon="mdi:play"></ha-icon>Start ${r.name}${cur ? " now" : ""}</button>` : ""}
         ${can && (r.looks ?? r.variants.length) > 1 && r.variants.length ? html`
@@ -1593,8 +1594,8 @@
       return html`
         <section class="away">
           ${link ? html`<button class="aw-head" @click=${() => this._openAway()} aria-label="Away: schedule and queue">${head}</button>` : html`<div class="aw-head">${head}</div>`}
-          ${m.state === "off" ? html`<div class="muted small">${switchText(this.hass, m)}, so it is not changing the lights. Away keeps its place until it is back on.</div>`
-            : m.hold?.active ? html`<div class="muted small">Cadence is paused after a change by hand. ${holdLeft(m) == null ? holdText(this.hass, m) : holdLeft(m) <= 0 ? "Carries on any moment" : `Carries on in ${holdSpan(holdLeft(m))}`}.</div>` : ""}
+          ${m.state === "off" ? html`<div class="muted small">${switchText(this.hass, m)}, so it is not changing the lights. Away keeps its place until it resumes.</div>`
+            : m.hold?.active ? html`<div class="muted small">Cadence leaves things as they are after a change by hand. ${holdLeft(m) == null ? holdText(this.hass, m) : holdLeft(m) <= 0 ? "Carries on any moment" : `Carries on in ${holdSpan(holdLeft(m))}`}.</div>` : ""}
           ${this._may("all") ? html`<div class="aw-btns">
             ${a.state === "visit" ? html`<button class="pill" ?disabled=${busy} @click=${() => this._awayNow()}><ha-icon icon="mdi:exit-run"></ha-icon>Away lights now</button>` : ""}
             <button class="pill" ?disabled=${busy} @click=${() => this._awayEnd(m)}>End away</button>
@@ -1626,7 +1627,7 @@
         : runsTo && end <= runsTo ? `Away already runs until ${fmtDay(this.hass, runsTo)}. Pick a later end.` : "";
       const set = (patch) => { haptic("selection"); this._aw = { ...f, ...patch }; };
       const quiet = fromNow
-        ? (a.active ? "" : `Lights change once ${m.state === "off" ? "Cadence is back on and " : ""}the building has been quiet for ${a.timeout_minutes != null ? `${a.timeout_minutes} min` : "a while"}.`)
+        ? (a.active ? "" : `Lights change once ${m.state === "off" ? "Cadence has resumed and " : ""}the building has been quiet for ${a.timeout_minutes != null ? `${a.timeout_minutes} min` : "a while"}.`)
         : "If people are in the building when it starts, lights change once it has gone quiet.";
       return html`
         <section class="section">
@@ -1703,7 +1704,7 @@
       const kind = isTablet() ? "tablet" : "phone";
       const rows = [
         ["ask", "mdi:bell-ring-outline", "When Home Assistant asks", "An automation sends Cadence's show command, or presses the trigger button."],
-        ["switch", "mdi:robot-outline", "When Cadence is switched off or on", "Someone uses its switch, or it comes back on by itself."],
+        ["switch", "mdi:robot-outline", "When Cadence is paused or resumed", "Someone pauses or resumes it, or it resumes by itself."],
         ["hold", "mdi:hand-back-left-outline", "When someone changes things by hand", "A keypad scene changes and Cadence holds until the next chapter."],
         ["chapter", "mdi:book-open-page-variant-outline", "When a new chapter starts", "Every chapter change through the day."],
       ];
@@ -1820,7 +1821,7 @@
         .pill { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: none; border-radius: 999px; padding: 9px 16px;
           background: var(--soft2); cursor: pointer; font-size: 13px; font-weight: 600; flex-shrink: 0; }
         .pill.strong { background: var(--cad-hold); color: #000; }
-        .pill.on { background: var(--cad-on); color: #fff !important; }
+        .pill.on { background: var(--cad-on-deep); color: #fff !important; }
         .pill:active { transform: scale(.97); }
 
         /* current chapter */
@@ -1980,7 +1981,7 @@
         .cf-cancel { background: var(--soft2); }
         .cf-go { background: var(--accent); color: #fff !important; }
         .cf-go.danger { background: var(--danger); }
-        .cf-go.on { background: var(--cad-on); }
+        .cf-go.on { background: var(--cad-on-deep); }
 
         /* tablet / desktop dialog */
         .dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(1060px, 94vw); height: min(86vh, 860px);
@@ -2106,7 +2107,7 @@
       reasons.length = 0;
       let tab = null;
       if (m) {
-        if (p.switch && prev.state && (m.state === "off") !== (prev.state === "off")) reasons.push(m.state === "off" ? "Cadence was switched off" : "Cadence is back on");
+        if (p.switch && prev.state && (m.state === "off") !== (prev.state === "off")) reasons.push(m.state === "off" ? "Cadence was paused" : "Cadence has resumed");
         if (p.hold && m.hold?.active && !prev.hold?.active) reasons.push("Someone changed things by hand");
         if (p.chapter && m.chapter?.id && prev.chapter && (m.chapter.id !== prev.chapter.id || m.chapter.start !== prev.chapter.start)) {
           const { name } = m.chapter;
@@ -2172,7 +2173,7 @@
           { name: "entity", selector: { entity: { domain: "sensor" } } },
           { name: "storyline", selector: { text: {} } },
           { name: "hide_text", selector: { text: { multiple: true } } },
-          { name: "controls", selector: { select: { mode: "dropdown", options: [{ value: "basic", label: "Resume, and Cadence off or on" }, { value: "full", label: "Everything" }, { value: "none", label: "Nothing, it only shows" }] } } },
+          { name: "controls", selector: { select: { mode: "dropdown", options: [{ value: "basic", label: "Resume and Pause" }, { value: "full", label: "Everything" }, { value: "none", label: "Nothing, it only shows" }] } } },
         ],
         computeLabel: (s) => ({ name: "Name", icon: "Icon", ribbon: "Show today's ribbon", vertical: "Vertical", tab: "Opens on", entity: "Cadence status entity",
           storyline: "Another storyline, such as exterior (empty: the first)", controls: "What can be done to that storyline",
@@ -2249,7 +2250,7 @@
         const whose = name || (st === "off" ? "Cadence" : ""); // (off is said of Cadence, not of the chapter)
         primary = whose || (m.chapter ? m.chapter.name : "Cadence");
         const dry = this._story.sid && m.dry_run ? ["dry run"] : []; // early in the line, where it is not cut off; the first storyline has its badge
-        const lead = st === "hold" ? holdPaused(m) : st === "off" ? offUnder(primary, this.hass, m) : SHORT[st], bits = [lead, ...dry];
+        const lead = st === "hold" ? holdShort(m) : st === "off" ? offUnder(primary, this.hass, m) : SHORT[st], bits = [lead, ...dry];
         if (m.variant && st !== "off" && !isDefault(m.chapter?.id)) bits.push(m.variant.label);
         if (m.next && st !== "off" && st !== "hold") bits.push(`next ${m.next.name}${m.next.at && !m.next.pending ? ` ${fmtT(this.hass, m.next.at)}` : ""}`);
         if (whose && m.chapter) bits.splice(1 + dry.length, 0, m.chapter.name);
